@@ -530,8 +530,10 @@ export class App {
     }
     el.querySelector('.cta').addEventListener('click', () => location.reload());
     g.hud.root.appendChild(el);
-    // The mouse is needed for the button.
-    if (!this.unlockedForResult) setTimeout(() => this.input.unlock(), 1200);
+    // The mouse is needed for the button: let go a moment after the screen
+    // comes up (and again if the game still holds it when the screen is drawn
+    // afresh with the server's rewards).
+    if (!this.unlockedForResult || this.input.locked) setTimeout(() => this.input.unlock(), this.unlockedForResult ? 0 : 1200);
     this.unlockedForResult = true;
     return true;
   }

@@ -191,8 +191,10 @@ export class Game {
       update: (dt) => this.update(dt),
       render: (fdt, alpha) => this.render(fdt, alpha),
     });
+    // (Not once the battle is decided: the mouse is then for the results
+    // screen, and a click that took it back left the player with no cursor.)
     this.app.canvas.addEventListener('click', () => {
-      if (!this.paused) this.input.lock();
+      if (!this.paused && !this.mode?.over) this.input.lock();
     });
     // Tank crews start in their tank.
     if (cls === 'tanker') this._deployInTank(player);

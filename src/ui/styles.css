@@ -976,7 +976,8 @@ button.ps-row:hover { background: rgba(226, 172, 70, 0.08); }
 }
 
 /* Battle results */
-.battle-result { position: absolute; inset: 0; z-index: 12; display: grid; place-items: center; padding: 16px; background: radial-gradient(ellipse at center, rgba(10, 11, 9, 0.55), rgba(8, 9, 7, 0.88)); animation: br-in 0.8s ease-out; }
+/* (It takes the mouse's clicks itself: the battle display it sits in lets them all through to the picture.) */
+.battle-result { position: absolute; inset: 0; z-index: 12; pointer-events: auto; display: grid; place-items: center; padding: 16px; background: radial-gradient(ellipse at center, rgba(10, 11, 9, 0.55), rgba(8, 9, 7, 0.88)); animation: br-in 0.8s ease-out; }
 @keyframes br-in { from { opacity: 0; } to { opacity: 1; } }
 .br-box { width: min(620px, 100%); text-align: center; padding: 26px 24px 22px; background: rgba(13, 14, 12, 0.9); border: 1px solid rgba(255, 255, 255, 0.09); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5); }
 .br-kind { font-family: var(--cond); font-size: 13px; letter-spacing: 0.28em; text-transform: uppercase; color: var(--ink-dim); }

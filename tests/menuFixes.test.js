@@ -131,3 +131,17 @@ test('the battle chat closes when the mouse is let go, giving the game its keys 
   assert.equal(input.enabled, true);
   chat.dispose();
 });
+
+test('the results screen at the end of a battle takes the mouse: its button can be clicked, and no click takes the cursor away', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const css = await readFile(new URL('../src/ui/styles.css', import.meta.url), 'utf8');
+  // The battle display lets every click through to the picture; the results
+  // screen sits inside it and must say for itself that it takes them.
+  assert.match(css, /\n\.hud \{[^}]*pointer-events: none/, 'the battle display lets clicks through');
+  const rule = css.match(/\n\.battle-result \{[^}]*\}/)?.[0] || '';
+  assert.match(rule, /pointer-events: auto/, 'the results screen takes them');
+  // And a click on the picture does not take the mouse back once the battle is decided.
+  const game = await readFile(new URL('../src/game/game.js', import.meta.url), 'utf8');
+  const click = game.match(/canvas\.addEventListener\('click', \(\) => \{[^}]*\}/)?.[0] || '';
+  assert.match(click, /mode\?\.over/, 'no taking the mouse back after the battle');
+});
