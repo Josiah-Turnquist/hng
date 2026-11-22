@@ -17,22 +17,32 @@
 //   roster  { k: 'r', s: [[id, team, name, faction, cls, look seed, variant, loadout]] }   who is in the battle
 //           (look: the face and uniform; a bot's comes from his number, as now)
 //   snapshot{ k: 's', t: tick, tm: battle time, s: soldiers, v: vehicles, p: points, m: [clock tenths, sudden death], e: events, a: last input seq applied }
+//   pickups { k: 'p', l: [[id, gun, x, y, z, yaw, ammunition]] }   the weapons lying on the ground, all of them:
+//           sent when the list changes (dropped, picked up, gone after its time) and to a player joining or back
+//   arms    { k: 'a', q: last input seq applied, t: pickup taken, c: its slot, w: [[gun, pickup it came from, ammunition] | null], all }
+//           to one player, when he picked a weapon up (and, all: 1, when he is back after a dropped connection):
+//           what he carries, slot by slot, as the server has it
+//   scavenged { k: 'n', g: gun, n: rounds }   to one player: Scavenger took rounds for his main weapon
 //
 //   encodeInput(frame) / decodeInput(msg)
 //   new RemoteInput()       // the server's stand-in for a player's keyboard and mouse
 //   snapshot(game, tick)    // the battle as the server sends it
 //   readSnapshot(msg)       // and back into objects, in the browser
+//   pickupList(game) / readPickups(msg)    armsOf(soldier, ...) / readArms(msg)
+//   gunState(weapon) / setGunState(weapon, state)   a gun's ammunition, as they carry it
 //   watchEvents(game)       // shots, deaths and blasts as they happen: .take() empties the list
 //   stateHash(game)         // a short fingerprint of the battle, for record and playback
 import { DEFAULT_BINDINGS } from '../core/input.js';
 import { AMMO } from '../weapons/ammo.js';
 import { SHELLS } from '../vehicles/defs.js';
+import { WEAPONS } from '../weapons/defs.js';
 
 // (2: the hello names the soldier; rewards 'g', leaving 'l', a vehicle's aim.
 // 3: the map key, a new action at the end of the list; how hard a soldier
 // bleeds; which points are closed for coming back in; a vehicle's speed,
-// engine, damage and guns, vehicleState. 5: the gun's line on foot, g.)
-export const PROTOCOL_VERSION = 5;
+// engine, damage and guns, vehicleState. 5: the gun's line on foot, g.
+// 6: weapons on the ground, p, a and n.)
+export const PROTOCOL_VERSION = 6;
 export const ACTION_LIST = Object.keys(DEFAULT_BINDINGS);
 const ACTION_NO = Object.fromEntries(ACTION_LIST.map((a, i) => [a, i]));
 
@@ -296,6 +306,76 @@ export function scores(game) {
 // Who is in the battle, sent when someone joins or leaves.
 export function roster(game) {
   return { k: 'r', s: game.soldiers.map((x) => [x.id, x.team, x.name, x.faction, x.cls, x.look?.seed ?? x.id * 7919 + 13, x.look?.variant ?? 0, x.weapons.map((w) => w?.def.id ?? null)]) };
+}
+
+// --- Weapons on the ground (game/pickups.js) -------------------------------------------
+
+// A gun's ammunition, as it lies or as he carries it: [rounds in the magazine,
+// a round in the chamber, its bolt (1 held back, 2 still to be worked, 4 held
+// open on an empty magazine), clips, loose rounds, uses left (-1: not
+// counted), its fire mode, then the rounds in each spare magazine].
+export function gunState(w) {
+  const bolt = (w.boltBack ? 1 : 0) | (w.needsCycle ? 2 : 0) | (w.boltLocked ? 4 : 0);
+  return [w.mag | 0, w.chambered ? 1 : 0, bolt, w.clips | 0, w.loose | 0, w.uses ?? -1, w.modeIndex | 0, ...(w.spareMags || []).map((n) => n | 0)];
+}
+
+// And back onto a weapon of the same kind: ready, as if just picked up. A
+// value that is missing or makes no sense counts as none.
+export function setGunState(w, st) {
+  if (!w || !Array.isArray(st)) return w;
+  const n = (i, most) => Math.max(0, Math.min(most, Number.isFinite(st[i]) ? Math.round(st[i]) : 0));
+  const d = w.def;
+  const cap = d.capacity || 0;
+  w.fill();
+  w.mag = n(0, cap);
+  w.chambered = !!n(1, 1);
+  const bolt = n(2, 7);
+  w.boltBack = !!(bolt & 1);
+  w.needsCycle = !!(bolt & 2);
+  w.boltLocked = !!(bolt & 4);
+  w.clips = n(3, 99);
+  w.loose = n(4, 999);
+  if (w.kit) w.uses = d.uses == null ? null : n(5, 99);
+  w.modeIndex = n(6, Math.max(0, (d.modes?.length || 1) - 1));
+  if (w.spareMags) w.spareMags = st.slice(7, 40).map((_, i) => n(7 + i, cap));
+  return w;
+}
+
+// Every weapon lying on the ground.
+export function pickupList(game) {
+  return { k: 'p', l: (game.pickups?.list || []).map((d) => [d.id, d.w.def.id, cm(d.x), cm(d.y), cm(d.z), ang(d.yaw), gunState(d.w)]) };
+}
+
+// And back: [{ id, gun, x, y, z, yaw, state }] (a row that makes no sense is left out).
+export function readPickups(m) {
+  const out = [];
+  for (const r of Array.isArray(m?.l) ? m.l : []) {
+    if (!Array.isArray(r) || !Number.isInteger(r[0]) || typeof r[1] !== 'string' || !Object.hasOwn(WEAPONS, r[1])) continue;
+    if (![r[2], r[3], r[4]].every(Number.isFinite)) continue;
+    out.push({ id: r[0], gun: r[1], x: r[2] / 100, y: r[3] / 100, z: r[4] / 100, yaw: finite(r[5]) / 10000, state: Array.isArray(r[6]) ? r[6] : [] });
+  }
+  return out;
+}
+
+// What a player carries, slot by slot, for his own browser: seq, the last of
+// his inputs the server has used; taken, the weapon he picked up (and slot,
+// where it went); all: every slot as the server has it, ammunition too.
+export function armsOf(s, { seq = 0, taken = null, slot = -1, all = false } = {}) {
+  const m = { k: 'a', q: seq, t: taken?.id ?? 0, c: slot, w: s.weapons.map((w) => (w ? [w.def.id, w.fromPickup || 0, gunState(w)] : null)) };
+  if (all) m.all = 1;
+  return m;
+}
+
+// And back: { seq, taken, slot, all, weapons: [{ gun, from, state } | null | undefined] }
+// (undefined: a slot that makes no sense, left as it is). Null if it isn't one.
+export function readArms(m) {
+  if (!m || m.k !== 'a' || !Array.isArray(m.w)) return null;
+  const weapons = m.w.slice(0, 10).map((x) => {
+    if (x === null) return null;
+    if (!Array.isArray(x) || typeof x[0] !== 'string' || !Object.hasOwn(WEAPONS, x[0])) return undefined;
+    return { gun: x[0], from: Number.isInteger(x[1]) ? x[1] : 0, state: Array.isArray(x[2]) ? x[2] : [] };
+  });
+  return { seq: finite(Number(m.q)), taken: Number.isInteger(m.t) ? m.t : 0, slot: Number.isInteger(m.c) ? m.c : -1, all: !!m.all, weapons };
 }
 
 // The name a round's ammunition goes by in a message, and back.

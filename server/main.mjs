@@ -8,7 +8,7 @@
 //   /play     the WebSocket a player's browser plays over
 //
 // A player's first message says who he is and which soldier he brings:
-//   { k: 'h', v: PROTOCOL_VERSION, token: <Neon Auth sign-in token>, soldier: { faction, cls, loadout } }
+//   { k: 'h', v: PROTOCOL_VERSION, token: <Neon Auth sign-in token>, soldier: { faction, cls, loadout, badges } }
 // The server checks the token (src/server/auth.js), puts him in the battle
 // (src/server/room.js) and sends him 'w' (welcome), 'r' (who is in it) and
 // then snapshots 's'; he sends inputs 'i'. 'x' is a refusal ({ k: 'x', why }),
@@ -58,6 +58,7 @@ import { ATT } from '../src/server/battle.js';
 import { MAP } from '../src/war/warMap.js';
 import { fitLoadout } from '../src/ui/roster.js';
 import { tankFor } from '../src/game/ribbons.js';
+import { badgesOf } from '../src/game/badges.js';
 import { openProgressStore } from '../src/server/progressStore.js';
 import { PROTOCOL_VERSION } from '../src/net/protocol.js';
 
@@ -414,7 +415,7 @@ export function startServer({ port = Number(process.env.PORT || 8080), battleSiz
         } else if (held) held.release(who.id);
         if (s.rejoin) return gonePlace();
         missed.delete(who.id);
-        let me = { faction: s.faction, cls: s.cls, loadout: s.loadout, tank: s.tank, soldierId: typeof s.id === 'string' ? s.id.slice(0, 64) : null };
+        let me = { faction: s.faction, cls: s.cls, loadout: s.loadout, tank: s.tank, badges: s.badges, soldierId: typeof s.id === 'string' ? s.id.slice(0, 64) : null };
         // Soldiers kept here: his army, class and what he may carry are the
         // kept soldier's, not what the browser says.
         if (store) {
@@ -431,7 +432,7 @@ export function startServer({ port = Number(process.env.PORT || 8080), battleSiz
           }
           if (ws.readyState !== 1) return;
           if (!kept) return refuse('Your soldier could not be loaded. Try again in a moment.', true);
-          me = { ...me, faction: kept.faction, cls: kept.cls, loadout: fitLoadout(kept, s.loadout), tank: kept.cls === 'tanker' ? tankFor(kept, s.tank) : null };
+          me = { ...me, faction: kept.faction, cls: kept.cls, loadout: fitLoadout(kept, s.loadout), tank: kept.cls === 'tanker' ? tankFor(kept, s.tank) : null, badges: badgesOf(kept) };
         }
         const r = s.war ? (await warReady, await warRoomFor(me.faction, s.war)) : await roomFor(me.faction, social.partyRoom(who.id));
         if (ws.readyState !== 1) return;

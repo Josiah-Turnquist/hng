@@ -2,6 +2,11 @@
 // him, with what ammunition he had left in it and for it; anyone on foot can
 // pick it up (the player with the use key), leaving the gun he carried in that
 // slot in its place. Dropped weapons stay a couple of minutes.
+//
+// Online, the game server's list is the one that counts: it keeps this list
+// for its battle and tells each browser (server/room.js, net/protocol.js
+// pickupList), and a browser's list only mirrors it (net/online.js), so there
+// nothing drops, goes or is scavenged by itself.
 import { badgeValue } from './badges.js';
 import { Weapon } from '../weapons/weapon.js';
 import { rand } from '../core/math.js';
@@ -15,6 +20,9 @@ export class Pickups {
   constructor(game) {
     this.game = game;
     this.list = []; // { id, w, x, y, z, yaw, t }
+    this.changed = false; // (the list changed since the game server last told the browsers)
+    this.onTake = null; // (s, d, slot): someone picked one up (the game server tells him)
+    this.onScavenge = null; // (s, rounds): Scavenger took ammunition (the same)
   }
 
   // A weapon put down at (x, z).
@@ -24,6 +32,7 @@ export class Pickups {
     const d = { id: ++ids.pickup, w, x, y, z, yaw, t: this.game.time };
     this.list.push(d);
     while (this.list.length > MAX) this.list.shift();
+    this.changed = true;
     return d;
   }
 
@@ -31,12 +40,14 @@ export class Pickups {
   // when he comes back. (A grenade he was cooking falls too: throwing.js.)
   dropFrom(s) {
     const w = s.weapons[0];
-    if (!w || s.vehicle) return null;
+    if (!w || s.vehicle || this.game.online) return null;
     w.setTrigger(false);
     if (w.state === 'reloading') w.cancelReload();
     // (His own loadout gun, armed as his badges have it, even if he died holding one he picked up.)
     s.weapons[0] = s._arm?.(s.loadout?.[0], 0) || new Weapon(w.def);
     s.gunDropped = true;
+    // (Another gun in his hands now: on the game server, everyone is told.)
+    if (s.weapons[0].def.id !== w.def.id) this.game.rosterChanged = true;
     const a = rand() * Math.PI * 2,
       r = 0.4 + rand() * 0.4;
     return this.put(w, s.body.x + Math.cos(a) * r, s.body.z + Math.sin(a) * r);
@@ -68,6 +79,7 @@ export class Pickups {
     const i = this.list.indexOf(d);
     if (i < 0) return null;
     this.list.splice(i, 1);
+    this.changed = true;
     const slot = this.slotFor(d.w);
     const old = s.weapons[slot];
     if (old) {
@@ -76,21 +88,31 @@ export class Pickups {
       this.put(old, d.x, d.z, d.yaw);
     }
     s.weapons[slot] = d.w;
+    // (Which one it was, so the game server and his browser can tell they agree: net/online.js.)
+    d.w.fromPickup = d.id;
     s._updateLoad?.();
+    // (Seen in his hands by everyone, on the game server.)
+    this.game.rosterChanged = true;
+    this.onTake?.(s, d, slot);
     return slot;
   }
 
   update() {
+    if (this.game.online) return;
     const t = this.game.time;
-    if (this.list.length && t - this.list[0].t > LIFE) this.list = this.list.filter((d) => t - d.t <= LIFE);
-    this._scavenge();
+    if (this.list.length && t - this.list[0].t > LIFE) {
+      this.list = this.list.filter((d) => t - d.t <= LIFE);
+      this.changed = true;
+    }
+    this._scavenge(this.game.player?.soldier);
+    // (Each player in a battle on the game server.)
+    for (const p of this.game.remotePlayers || []) this._scavenge(p.soldier);
   }
 
   // Scavenger (a combat badge, game/badges.js): walking past a fallen man's gun
   // the player takes part of a magazine for his own main weapon from it, once
   // per gun.
-  _scavenge() {
-    const s = this.game.player?.soldier;
+  _scavenge(s) {
     const share = badgeValue(s, 'scavenger', 0);
     if (!share || !s.alive || s.vehicle) return;
     const w = s.weapons[0];
@@ -98,7 +120,10 @@ export class Pickups {
     for (const d of this.list) {
       if (d.scavenged || Math.hypot(d.x - s.body.x, d.z - s.body.z) > 2) continue;
       d.scavenged = true;
-      if (w.addRounds?.(Math.ceil(w.def.capacity * share))) this.game.hud?.flash?.('Ammunition taken', 1.2);
+      const n = Math.ceil(w.def.capacity * share);
+      if (!w.addRounds?.(n)) continue;
+      if (s === this.game.player?.soldier) this.game.hud?.flash?.('Ammunition taken', 1.2);
+      this.onScavenge?.(s, n);
     }
   }
 }

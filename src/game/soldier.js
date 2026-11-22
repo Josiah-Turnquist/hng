@@ -301,7 +301,10 @@ export class Soldier {
   // up (those stay with the life they were picked up in).
   rearm() {
     this.loadout.forEach((id, i) => {
-      if (this.weapons[i]?.def.id !== (id || undefined)) this.weapons[i] = this._arm(id, i);
+      if (this.weapons[i]?.def.id === (id || undefined)) return;
+      this.weapons[i] = this._arm(id, i);
+      // (On the game server, everyone is told what he carries now.)
+      if (this.game) this.game.rosterChanged = true;
     });
     this._updateLoad();
   }

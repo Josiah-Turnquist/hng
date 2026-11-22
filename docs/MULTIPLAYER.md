@@ -588,6 +588,21 @@ the game's own, never among what every object has ("constructor"). And as a
 last resort the server logs a fault in one request, or in one second of the
 war, and carries on for everyone else. Tests: `tests/sweepServer.test.js`.
 
+**Weapons on the ground online (November 2026).** As offline, a soldier
+killed in an online battle drops his main weapon with the ammunition left in
+it, it lies there two minutes, and anyone on foot can pick it up with the use
+key. The game server decides all of it: its battle keeps the list
+(`src/game/pickups.js`), and each browser is sent the whole list (which gun,
+where, which way it lies, its ammunition) whenever it changes and when a
+player joins or comes back, not in every snapshot. A browser only shows that
+list. A player who presses use by a gun has it in his hands at once, and the
+server, running his keys, picks it up for him there too; it then tells him
+what he carries, slot by slot, and tells everyone else through the roster. If
+the server took nothing for that key (someone else got there first), his
+browser puts his own gun back. Scavenger is worked out on the server too,
+which tells his browser the rounds it took. Tests:
+`tests/onlinePickups.test.js`.
+
 **Phase 5: run it for real (ongoing).**
 More than one game server, battles started on demand, health checks, logs and
 charts, database backups, report, kick and ban tools, a privacy policy and terms.

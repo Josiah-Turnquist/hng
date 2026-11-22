@@ -49,6 +49,8 @@ test('battles in threads of their own: join, play, a second battle, rewards, a d
     const wa = await a.next((m) => m.k === 'w');
     assert.ok(srv.room() instanceof RoomProxy, 'the battle runs in its own thread');
     await a.next((m) => m.k === 's');
+    // The weapons lying on the ground come from the thread too.
+    assert.ok(Array.isArray((await a.next((m) => m.k === 'p')).l));
 
     // A German: the same battle, on the other side.
     const b = await connect(srv.port);

@@ -12,6 +12,10 @@
 //   right the same way (a little at a time, or at once when far off).
 // - Shots, deaths and blasts come as events and are drawn: tracers, impacts,
 //   the kill feed. Only the server decides hits, health, deaths and points.
+// - Weapons on the ground are the server's: its list is mirrored here
+//   (game.pickups.list), so they are drawn and offered as offline. A pick-up
+//   is done here at once on his key, and put right by what the server says he
+//   carries (or, if it took nothing for that key, undone).
 //
 //   const conn = await connect(soldier)          // { ws, welcome, roster, inbox } or throws
 //   game.online = new OnlineBattle(game, conn, { reconnect })    // once the world is built
@@ -19,13 +23,14 @@
 //     connection drops, to get him back into his soldier, which the server
 //     holds for a minute)
 //   (Game calls online.update(dt) each step and online.sendInput() each frame)
-import { ACTION_LIST, encodeInput, readSnapshot, ammoOf, applyVehicleState, PROTOCOL_VERSION } from './protocol.js';
+import { ACTION_LIST, encodeInput, readSnapshot, ammoOf, applyVehicleState, readPickups, readArms, setGunState, PROTOCOL_VERSION } from './protocol.js';
 import { token } from './auth.js';
 import { Shown, MIN_DELAY } from './shown.js';
 import { Soldier } from '../game/soldier.js';
 import { attachSoldierModel } from '../game/soldierView.js';
 import { WEAPONS } from '../weapons/defs.js';
 import { AMMO } from '../weapons/ammo.js';
+import { Weapon } from '../weapons/weapon.js';
 import { charModel } from '../vehicles/effects.js';
 import * as THREE from 'three';
 
@@ -112,6 +117,27 @@ export class OnlineBattle {
     // Every round fired here is drawn only: the server fires the real one.
     const fire = game.projectiles.fire.bind(game.projectiles);
     game.projectiles.fire = (o) => fire({ ...o, visual: true });
+    // Weapons on the ground: the server's list (_pickups), and his own pick-ups
+    // done here at once, each kept until the server has had that key (_arms,
+    // _unguess). (His own gun, left lying here meanwhile, has a number of its
+    // own below 0, never one of the server's.)
+    this.pickupRows = [];
+    this.guesses = []; // [{ seq, id, slot, old, prev, left }]
+    this.localPick = 0;
+    const pk = game.pickups;
+    if (pk) {
+      const take = pk.take.bind(pk);
+      pk.take = (s, d) => {
+        const old = s.weapons[pk.slotFor(d.w)] || null;
+        const prev = s.current;
+        const slot = take(s, d);
+        if (slot === null || s !== this.me) return slot;
+        const left = old ? pk.list.at(-1) : null;
+        if (left) left.id = -++this.localPick;
+        this.guesses.push({ seq: this.seq + 1, id: d.id, slot, old, prev, left });
+        return slot;
+      };
+    }
     this._attach(ws, inbox);
   }
 
@@ -173,10 +199,14 @@ export class OnlineBattle {
       this.shown.arrived(snap.time, performance.now() / 1000);
       this._events(snap.events);
       this._self(snap);
+      this._unguess(snap.ack);
       this._driven(snap);
       this._points(snap);
       if (snap.allVehicles) this._dropGone(snap);
     } else if (m.k === 'r') this._roster(m.s);
+    else if (m.k === 'p') this._pickups(m);
+    else if (m.k === 'a') this._arms(m);
+    else if (m.k === 'n') this._scavenged(m);
     else if (m.k === 'c') this._scores(m.s);
     else if (m.k === 't') this.onChat?.(m);
     else if (m.k === 'g') {
@@ -226,6 +256,11 @@ export class OnlineBattle {
       }
       s.name = name;
       s.team = team;
+      // What he carries: a weapon he picked up, or his own again once back in.
+      if (Array.isArray(loadout))
+        loadout.forEach((id, i) => {
+          if ((s.weapons[i]?.def.id ?? null) !== (id ?? null) && (id == null || WEAPONS[id])) s.weapons[i] = id ? s._arm(id, i) : null;
+        });
     }
     // Gone from the battle.
     for (const [id, s] of this.puppets) {
@@ -262,6 +297,11 @@ export class OnlineBattle {
       me.deathTime = 0;
       me.weapon?.setTrigger(false);
       this.history.length = 0;
+      // His main weapon lies where he fell (the server's, told in its list: no
+      // second one is dropped here); his own kind for when he is back in.
+      if (!me.vehicle && me.weapons[0]) me.weapons[0] = me._arm(me.loadout?.[0], 0) || new Weapon(me.weapons[0].def);
+      this.guesses.length = 0;
+      this._mirror();
       return;
     }
     if (!me.alive && st.alive) {
@@ -303,6 +343,99 @@ export class OnlineBattle {
         q.z += ez;
       }
     } else if (err > 0.05) this.correct = { x: ex, z: ez, left: 0.25 };
+  }
+
+  // --- Weapons on the ground ------------------------------------------------------------
+
+  // The server's list of them.
+  _pickups(m) {
+    this.pickupRows = readPickups(m);
+    this._mirror();
+  }
+
+  // game.pickups.list as the server has it, but for what he has picked up
+  // here that the server has not answered yet (and his own gun he left for it).
+  // Each is drawn and offered as offline (pickupView.js, hud.js). A gun he
+  // carries is never on the ground too.
+  _mirror() {
+    const pk = this.game.pickups;
+    if (!pk) return;
+    const held = new Set(this.me.weapons.map((w) => w?.fromPickup).filter(Boolean));
+    for (const g of this.guesses) held.add(g.id);
+    const was = new Map(pk.list.map((d) => [d.id, d]));
+    const list = [];
+    for (const r of this.pickupRows) {
+      if (held.has(r.id)) continue;
+      let d = was.get(r.id);
+      if (!d || d.w.def.id !== r.gun) d = { id: r.id, w: setGunState(new Weapon(WEAPONS[r.gun]), r.state), x: r.x, y: r.y, z: r.z, yaw: r.yaw, t: this.game.time };
+      list.push(d);
+    }
+    for (const g of this.guesses) if (g.left) list.push(g.left);
+    pk.list = list;
+  }
+
+  // What he carries, slot by slot, as the server has it (after a pick-up, or
+  // back after a dropped connection: all). A slot that differs here (another
+  // gun, or another one of the same kind) takes the server's, with its
+  // ammunition; one that agrees is left as it is (he may have fired since).
+  _arms(m) {
+    const a = readArms(m);
+    if (!a) return;
+    const me = this.me;
+    this.guesses = a.all ? [] : this.guesses.filter((g) => g.seq > a.seq);
+    const changed = new Set();
+    a.weapons.forEach((x, i) => {
+      if (x === undefined || i >= me.weapons.length) return;
+      const have = me.weapons[i];
+      if (x === null) {
+        if (have) changed.add(i);
+        me.weapons[i] = null;
+        return;
+      }
+      if (have && have.def.id === x.gun && (have.fromPickup || 0) === x.from) {
+        if (a.all) setGunState(have, x.state);
+        return;
+      }
+      const w = setGunState(new Weapon(WEAPONS[x.gun]), x.state);
+      if (x.from) w.fromPickup = x.from;
+      me.weapons[i] = w;
+      changed.add(i);
+    });
+    if (changed.size) me._updateLoad?.();
+    // (In his hands, as on the server: the one he picked up, if that is what changed.)
+    if (changed.has(a.slot) && me.weapons[a.slot]) {
+      this._hold(a.slot);
+      this.game.hud?.flash?.(`Picked up ${me.weapons[a.slot].def.name}`, 1.5);
+    } else if (changed.has(me.current)) this._hold(me.weapons[me.current] ? me.current : 0);
+    this._mirror();
+  }
+
+  // Each pick-up done here whose key the server has used without answering
+  // with what he carries: it took nothing (someone else got there first, or
+  // it was out of his reach there). Undone, latest first.
+  _unguess(ack) {
+    if (!this.guesses.length || this.guesses[0].seq > ack) return;
+    const me = this.me;
+    const due = this.guesses.filter((g) => g.seq <= ack).reverse();
+    this.guesses = this.guesses.filter((g) => g.seq > ack);
+    for (const g of due) {
+      me.weapons[g.slot] = g.old;
+      if (me.current === g.slot) this._hold(me.weapons[g.prev] ? g.prev : me.weapons[g.slot] ? g.slot : 0);
+    }
+    me._updateLoad?.();
+    this._mirror();
+  }
+
+  _hold(slot) {
+    this.me.current = -1;
+    this.game.player._equip(slot);
+  }
+
+  // Scavenger took rounds for his main weapon, on the server: here too.
+  _scavenged(m) {
+    const w = this.me.weapons[0];
+    const n = Math.min(200, Number(m.n) || 0);
+    if (w && w.def.id === m.g && n > 0 && w.addRounds?.(Math.round(n))) this.game.hud?.flash?.('Ammunition taken', 1.2);
   }
 
   // In or out of a vehicle: done here at once on his key, and put right when

@@ -9,7 +9,7 @@
 //
 //   const room = new BattleRoom({ perSide, attackers, defenders, send })
 //   await room.ready
-//   room.join(client, { userId, name, faction, cls, loadout, soldierId, tank })   -> soldier id or throws
+//   room.join(client, { userId, name, faction, cls, loadout, soldierId, tank, badges })   -> soldier id or throws
 //   room.input(client, message); room.leaving(client); room.leave(client)
 //   room.gone(client)       // his connection closed: held for him if he didn't mean to go
 //   room.holding(userId) -> held soldier's id or null; room.heldSoldier(userId) -> his roster's id for it
@@ -25,7 +25,7 @@
 // client: any object; send(client, text) sends it a message.
 import { makeBattle, addPlayer, running, ATT, DEF } from './battle.js';
 import { Recorder, TICK, CHECK_EVERY } from './record.js';
-import { snapshot, roster, scores, watchEvents, PROTOCOL_VERSION } from '../net/protocol.js';
+import { snapshot, roster, scores, watchEvents, pickupList, armsOf, PROTOCOL_VERSION } from '../net/protocol.js';
 import { BotBrain } from '../ai/bot.js';
 import { battleReward } from '../game/rewards.js';
 import { cleanChat, chatAllowed } from './social.js';
@@ -61,6 +61,12 @@ export class BattleRoom {
     this.ready = makeBattle(this.opts).then((g) => {
       this.g = g;
       this.events = watchEvents(g);
+      // Weapons on the ground: a player who picks one up is told what he
+      // carries now, and one Scavenger took rounds for is told how many (each
+      // after the step: _step).
+      this.took = [];
+      g.pickups.onTake = (s, d, slot) => this.took.push({ s, d, slot });
+      g.pickups.onScavenge = (s, n) => this.took.push({ s, n });
       this.emptyFor = 0;
       this.overFor = 0;
       this._start();
@@ -81,14 +87,14 @@ export class BattleRoom {
     return faction === this.opts.attackers ? ATT : faction === this.opts.defenders ? DEF : null;
   }
 
-  join(client, { userId, name, faction, cls = 'infantry', loadout = null, soldierId = null, tank = null }) {
+  join(client, { userId, name, faction, cls = 'infantry', loadout = null, soldierId = null, tank = null, badges = null }) {
     const g = this.g;
     const team = this.sideOf(faction);
     if (team === null) throw new Error(`This battle is ${this.opts.attackers} against ${this.opts.defenders}`);
     if (typeof cls !== 'string' || !Object.hasOwn(DEFAULT_LOADOUT, faction) || !Object.hasOwn(DEFAULT_LOADOUT[faction], cls)) throw new Error('Unknown class');
     for (const [, p] of this.players) if (p.userId === userId) throw new Error('You are already in this battle');
     if (this.held.has(userId)) this.release(userId);
-    const who = { faction, cls, team, name, loadout: checkLoadout(faction, cls, loadout), tank: cls === 'tanker' ? (TANK_IDS[faction].includes(tank) ? tank : TANK_IDS[faction][0]) : null };
+    const who = { faction, cls, team, name, loadout: checkLoadout(faction, cls, loadout), tank: cls === 'tanker' ? (TANK_IDS[faction].includes(tank) ? tank : TANK_IDS[faction][0]) : null, badges: serverBadges(badges) };
     const pc = addPlayer(g, who);
     this.rec?.join(this.tick, who, pc.soldier.id);
     this.players.set(client, { pc, userId, name, soldierId, queue: [], budget: INPUTS_PER_SECOND });
@@ -102,6 +108,10 @@ export class BattleRoom {
     this.send(client, JSON.stringify({ k: 'w', v: PROTOCOL_VERSION, you: pc.soldier.id, map: g.mapDef.id ?? 'town', seed: this.opts.seed, side: pc.soldier.team, attackers: this.opts.attackers, defenders: this.opts.defenders, war: this.opts.war, back, tick: this.tick, rate: 1 / TICK }));
     this._broadcast(JSON.stringify(roster(g)));
     if (this._scores) this.send(client, this._scores);
+    // The weapons lying on the ground; and back after a dropped connection,
+    // what he carries as the server has it (a pick-up may have been lost on the way).
+    this.send(client, JSON.stringify(pickupList(g)));
+    if (back) this.send(client, JSON.stringify(armsOf(pc.soldier, { seq: pc.input.seq, all: true })));
   }
 
   // --- A dropped connection ---
@@ -273,6 +283,20 @@ export class BattleRoom {
       }
     }
     g.update(TICK);
+    // A weapon picked up (or ammunition scavenged): he is told what he carries
+    // now, then everyone what lies on the ground (and the roster below, what
+    // he is seen carrying).
+    for (const x of this.took.splice(0)) {
+      for (const [client, p] of this.players) {
+        if (p.pc.soldier !== x.s) continue;
+        if (x.d) this.send(client, JSON.stringify(armsOf(x.s, { seq: p.pc.input.seq, taken: x.d, slot: x.slot })));
+        else this.send(client, JSON.stringify({ k: 'n', g: x.s.weapons[0]?.def.id ?? '', n: x.n }));
+      }
+    }
+    if (g.pickups.changed) {
+      g.pickups.changed = false;
+      this._broadcast(JSON.stringify(pickupList(g)));
+    }
     // Someone gone from the battle (a bot that made room for a player): everyone is told.
     if (g.rosterChanged) {
       g.rosterChanged = false;
@@ -353,6 +377,15 @@ export class BattleRoom {
     clearTimeout(this._timer);
     this.onClose?.(this);
   }
+}
+
+// The combat badges the server plays by, of those he wears: so far only
+// Scavenger (rounds from the weapons on the ground, game/pickups.js). The
+// others are not played by on the server yet.
+export function serverBadges(badges) {
+  if (!Array.isArray(badges)) return [];
+  const b = badges.find((x) => x?.id === 'scavenger' && Number.isFinite(x.value));
+  return b ? [{ id: 'scavenger', value: Math.max(0, Math.min(1, b.value)) }] : [];
 }
 
 // A loadout the player's browser asked for, if it is one his army and class may

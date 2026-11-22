@@ -113,7 +113,7 @@ A review of the whole game, area by area, each fault tried before and after. Wha
 - **The war** (`war/war.js`): a team set down where a battle is on joins it; enemy teams left on one point fight for it; an army knocked out loses the battles it is in.
 - **Menus**: a window is taken away through one function (`shutWindow` in `ui/frontend.js`) so its Esc key never outlives it; keys typed into a text box are not the game's (`core/input.js` `typing`), and the keys are forgotten as a battle starts (`Input.clear`).
 
-Known and left alone: online battles have no dropped guns and binoculars mark nobody there (the game server sets up neither, and there are no messages for them yet); two tanks in the town can still wedge for good against things the route grid does not know about.
+Known and left alone: online, binoculars mark nobody (the game server does not set them up, and there are no messages for them yet); two tanks in the town can still wedge for good against things the route grid does not know about.
 
 ## Vehicles and what they got stuck on (November 2026)
 

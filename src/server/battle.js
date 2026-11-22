@@ -25,6 +25,7 @@ import { DEFAULT_LOADOUT } from '../weapons/defs.js';
 import { PlayerController } from '../game/player.js';
 import { RemoteInput, decodeInput } from '../net/protocol.js';
 import { RibbonTally } from '../game/ribbons.js';
+import { Pickups } from '../game/pickups.js';
 
 // Minimal browser stand-ins for the village's canvas-painted signs and the HUD.
 const ctx2d = new Proxy({}, { get: (t, k) => (k in t ? t[k] : typeof k === 'string' && /^(create|measure)/.test(k) ? () => ({ addColorStop() {}, width: 10 }) : () => {}), set: (t, k, v) => ((t[k] = v), true) });
@@ -139,6 +140,8 @@ export async function makeBattle({ perSide = 8, minutes = 30, seed = 1, attacker
   const noop = () => {};
   g.effects = { impact: noop, spawn: noop, muzzle: noop, explosion: noop, bulletHole: noop, flashLight: noop };
   g.hud = { flash: noop, hint: noop, hitMarker: noop, killFeed: noop, damage: noop, setDeploy: noop, root: el() };
+  // Weapons dropped by the dead, as in the game (the server tells each browser: room.js).
+  g.pickups = new Pickups(g);
   g.projectiles = new ProjectileSystem({ world: world.collision, atmosphere: world.atmosphere, dynamicRaycast: (ox, oy, oz, dx, dy, dz, max, p) => g._raycastDynamic(ox, oy, oz, dx, dy, dz, max, p) });
   g.projectiles.onImpact = (p, info) => g._onImpact(p, info);
   g.projectiles.onExpire = (p, why) => g._onExpire(p, why);
@@ -195,8 +198,9 @@ export async function makeBattle({ perSide = 8, minutes = 30, seed = 1, attacker
 // a soldier with the player's controls and no screen. Returns his controller;
 // his soldier's number is what his messages and the snapshots name him by.
 // What he does is tallied for his ribbons (s.tally), and when he came in kept
-// (s.joinedAt), for his rewards (game/rewards.js).
-export function addPlayer(g, { faction = 'US', cls = 'infantry', loadout = null, team = ATT, name = 'Player', tank = null } = {}) {
+// (s.joinedAt), for his rewards (game/rewards.js). badges: the combat badges
+// he wears that the server plays by ([{ id, value }], room.js serverBadges).
+export function addPlayer(g, { faction = 'US', cls = 'infantry', loadout = null, team = ATT, name = 'Player', tank = null, badges = [] } = {}) {
   // A bot on his side makes room: he fights on until he falls, then is gone
   // (game/modes/assault.js). A fallen one goes first, and tank crews last.
   // (Not the battle's own stand-in "player": he always comes back.)
@@ -204,7 +208,7 @@ export function addPlayer(g, { faction = 'US', cls = 'infantry', loadout = null,
   const bot = bots.find((b) => !b.alive && !b.tankCrew) || bots.find((b) => !b.tankCrew) || bots[0];
   // (The bot is told to go only once the player's soldier is made: a join
   // that fails costs his side nobody.)
-  const s = new Soldier(g, { faction, cls, loadout: loadout || DEFAULT_LOADOUT[faction][cls], team, name, x: 0, z: 0 });
+  const s = new Soldier(g, { faction, cls, loadout: loadout || DEFAULT_LOADOUT[faction][cls], team, name, x: 0, z: 0, badges });
   if (bot) bot.retire = true;
   s.remote = true;
   s.tankId = tank;
