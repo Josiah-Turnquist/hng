@@ -284,6 +284,29 @@ battle is still a real fight.
   again when someone presses Quick battle (a few seconds' wait for the first
   player).
 
+### Putting a new version up (December 2026)
+
+- **Every push is tried first.** `.github/workflows/tests.yml` runs all the
+  tests (`node tools/runTests.mjs`, which `npm test` uses too), builds the
+  one-file copy, and opens the game in a browser to press through every menu
+  screen (`tools/clickthrough.mjs`). Railway's "Wait for CI" setting makes it
+  wait for that before it puts a push live.
+- **A battle is not cut off by an update.** Railway starts the new copy of the
+  server, sends every new visitor to it, and only then tells the old copy to
+  stop, allowing it `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` before it is cut off.
+  In that time the old copy lets the war and the menus go to the new one (the
+  browsers' menu connections are closed and come back on the new copy), opens
+  no more battles, and plays the ones it has to their end (`drain` in
+  `server/main.mjs`). Any battle still going when the time runs out has what
+  its players earned so far kept, as before. So that setting should be a
+  little longer than a battle: 1900 seconds for half-hour battles.
+- **What is lost in the hand-over.** The new copy loads the war as last saved
+  (every 30 seconds), so up to half a minute of the war's moves can be undone
+  by an update. A war battle being fought online on the old copy is played out
+  for its players' rewards, but the war settles that battle by itself. A
+  player whose connection drops in a battle on the old copy cannot get back
+  into it (his browser reaches the new copy, which does not have the battle).
+
 ## Costs
 
 Railway charges by use: $20 per virtual processor per month, $10 per GB of
