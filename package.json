@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server/main.mjs",
     "build": "node tools/build.mjs",
-    "test": "node --test tests/*.test.js",
+    "test": "node tools/runTests.mjs",
     "shot": "node tools/shot.mjs",
     "battle": "node server/battle.mjs",
     "replay": "node server/replay.mjs",

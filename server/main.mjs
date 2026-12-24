@@ -91,6 +91,10 @@ export function startServer({ port = Number(process.env.PORT || 8080), battleSiz
   let warOpening = 0; // war battles being made
   const inPlay = new Map(); // user id -> { ws, room, soldierId }: the connection he plays over
   const missed = new Map(); // user id -> his battle's result, not yet seen (his connection was down)
+  // A newer copy of the server has taken over (drain, below): this one opens no
+  // more battles and keeps no menus, and only plays its battles out.
+  let draining = false;
+  const UPDATING = 'The game is being updated. Try again in a moment.';
 
   // The game's files, read once and kept, each also squeezed (gzip): the page
   // loads hundreds of small code files, so this makes it much quicker.
@@ -136,6 +140,7 @@ export function startServer({ port = Number(process.env.PORT || 8080), battleSiz
   // others against the Germans).
   // (party: the battle his party is in, if it has a place for him: that one.)
   async function roomFor(faction, party = null) {
+    if (draining) throw new Error(UPDATING);
     const army = ['US', 'GE', 'SU'].includes(faction) ? faction : 'US';
     if (party && !party.closed && !party.isOver && party.sideOf(army) !== null && party.playersOn(party.sideOf(army)) < party.opts.perSide) return party;
     const open = [...rooms].filter((r) => !r.closed && !r.isOver && r.sideOf(army) !== null && r.playersOn(r.sideOf(army)) < r.opts.perSide);
@@ -165,6 +170,7 @@ export function startServer({ port = Number(process.env.PORT || 8080), battleSiz
   // The online battle for a battle of the shared war: the one open for it if
   // his side has room, else a new one (counted with the others, MAX_BATTLES).
   async function warRoomFor(faction, ask) {
+    if (draining) throw new Error(UPDATING);
     const number = Number(ask?.number);
     const id = Number(ask?.id);
     const b = war.battleFor(number, id, faction);
@@ -281,6 +287,8 @@ export function startServer({ port = Number(process.env.PORT || 8080), battleSiz
   lobby.on('connection', (ws) => {
     ws.on('pong', () => (ws.alive = true));
     ws.on('error', () => {});
+    // (The menus are the newer copy's now: the browser tries again and finds it.)
+    if (draining) return ws.close(4002, 'moved');
     let who = null;
     let since = 0;
     let zone = null;
@@ -459,28 +467,53 @@ export function startServer({ port = Number(process.env.PORT || 8080), battleSiz
     ws.on('error', () => {});
   });
 
+  // A new version of the game has gone up beside this one and takes every new
+  // visitor from now on. This copy lets the war and the menus go to it (the
+  // browsers' menu connections are closed and come back on the new copy), opens
+  // no more battles, and plays the ones it has to their end: a battle is not
+  // cut off because the game was updated. Resolves when the last battle has
+  // closed, or after limitMs, whichever is first.
+  async function drain(limitMs = 0) {
+    if (draining) return;
+    draining = true;
+    log(`a newer copy has taken over: ${rooms.size + opening.size + warOpening} battle(s) play on here to their end (${Math.round(limitMs / 60000)} minutes at most)`);
+    war.letGo();
+    for (const ws of lobby.clients) ws.close(4002, 'moved');
+    const end = Date.now() + limitMs;
+    while (rooms.size + opening.size + warOpening > 0 && Date.now() < end) await new Promise((r) => setTimeout(r, 250));
+    log(rooms.size ? `${rooms.size} battle(s) still going when the time ran out: what their players earned so far is kept` : 'every battle here has ended');
+  }
+
   return new Promise((ok) =>
     http.listen(port, () => {
       log(`Game server on port ${http.address().port}`);
-      ok({ http, wss, war, warReady, port: http.address().port, room: () => [...rooms].at(-1) ?? null, rooms: () => [...rooms], finish: () => Promise.all([...rooms].map((r) => r.finish())).then(() => Promise.all([telemetry.stop(), war.stop()])), close: () => new Promise((done) => { for (const r of rooms) r.close(); telemetry.stop(); war.stop(); wss.close(); lobby.close(); store?.close().catch(() => {}); http.close(done); }) });
+      ok({ http, wss, war, warReady, port: http.address().port, room: () => [...rooms].at(-1) ?? null, rooms: () => [...rooms], drain, finish: () => Promise.all([...rooms].map((r) => r.finish())).then(() => Promise.all([telemetry.stop(), war.stop()])), close: () => new Promise((done) => { for (const r of rooms) r.close(); telemetry.stop(); war.stop(); wss.close(); lobby.close(); store?.close().catch(() => {}); http.close(done); }) });
     }),
   );
 }
 
-// Run as the game server: when Railway stops it (a new version going up), the
-// players' battles so far are kept before it goes (eight seconds at most).
+// Run as the game server. When Railway puts a new version up, it starts the
+// new copy, sends every new visitor to it, and only then tells this one to stop
+// (SIGTERM), giving it RAILWAY_DEPLOYMENT_DRAINING_SECONDS before it is cut
+// off. Battles being fought here are played to their end in that time (drain,
+// above); any still going when it runs out have what their players earned so
+// far kept, as before.
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   // Whatever goes wrong in one player's request or one battle, the server
   // stays up for everyone else: it is said in the log and the game goes on.
   process.on('unhandledRejection', (e) => console.error('Something went wrong (the server carries on):', e));
   process.on('uncaughtException', (e) => console.error('Something went wrong (the server carries on):', e));
   const server = await startServer();
+  // (Ten seconds are kept back for saving what the players earned.)
+  const allowed = Number(process.env.RAILWAY_DEPLOYMENT_DRAINING_SECONDS) || 0;
   let stopping = false;
   for (const sig of ['SIGTERM', 'SIGINT']) {
     process.on(sig, async () => {
       if (stopping) return;
       stopping = true;
-      console.log(`${sig}: keeping the players' battles before stopping`);
+      console.log(`${sig}: stopping (${allowed} seconds allowed)`);
+      // (Ctrl+C on your own computer stops at once.)
+      if (sig === 'SIGTERM' && allowed > 20) await server.drain((allowed - 10) * 1000);
       await Promise.race([server.finish(), new Promise((r) => setTimeout(r, 8000))]);
       process.exit(0);
     });

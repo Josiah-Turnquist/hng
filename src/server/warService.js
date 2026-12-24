@@ -19,7 +19,7 @@
 //   w.setGeneral(userId, army | null, name)       // (admin page)
 //   w.battleFor(number, id, army) -> battle or throws; w.opened / result / closedEarly
 //   w.heroFunds(number, army, n)                  // warfunds his heroes earned
-//   await w.stop()
+//   await w.stop()        w.letGo(): a newer copy of the server has the war now
 import { newWar, nextWar, tick, save, load, buy, deploy, deployProblem, order, withdraw, upgrade, upgradeProblem, battleOf, teamOf, resolveBattle, ARMIES, TEAMS, teamType } from '../war/war.js';
 import { MAP } from '../war/warMap.js';
 
@@ -124,7 +124,7 @@ export class WarService {
   }
 
   async save() {
-    if (!this.store || !this.war) return;
+    if (!this.store || !this.war || this.gone) return;
     try {
       await this.store.saveWar(save(this.war));
     } catch (e) {
@@ -286,6 +286,15 @@ export class WarService {
     this._use(this.war ? nextWar(this.war) : newWar({ army: null }));
     this.log(`war ${this.war.number} begins (started on the admin page)`);
     return this.save();
+  }
+
+  // A newer copy of the server runs the war now (it loaded the kept war when it
+  // started): this one stops, and never saves its own over the newer one's.
+  letGo() {
+    this.gone = true;
+    this.stopped = true;
+    clearInterval(this.timer);
+    this.watchers.clear();
   }
 
   async stop() {

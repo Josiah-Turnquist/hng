@@ -1,0 +1,47 @@
+# Every push is tried before anyone plays it: all the tests, then a browser
+# that opens the game and presses its way through every menu screen.
+# Railway can be told to wait for this before it puts a push live
+# (the service's Settings, "Wait for CI").
+name: Tests
+on:
+  push:
+  workflow_dispatch:
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  tests:
+    name: All the tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: node tools/runTests.mjs
+      - name: The one-file copy of the game still builds
+        run: npm run build
+  menus:
+    name: Every menu screen in a browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: A browser to press the buttons with
+        run: npm install --no-save --no-audit --no-fund playwright@1.63.0 && npx playwright install --with-deps chromium
+      - run: node tools/clickthrough.mjs shots/clickthrough
+      - name: Keep the pictures of each screen
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: menu-screens
+          path: shots/clickthrough
+          if-no-files-found: ignore
