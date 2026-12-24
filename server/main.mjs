@@ -214,9 +214,43 @@ export function startServer({ port = Number(process.env.PORT || 8080), battleSiz
     return p;
   }
 
+  // What every answer tells the browser, so that a fault in a page can do less
+  // harm: files are what they say they are and nothing else; the game is never
+  // shown inside another site's page (where a click could be stolen); over a
+  // safe connection, it is always asked for over one. And for the pages
+  // themselves, PAGE_RULES: code comes from the game's own address only (the
+  // one piece written into the page, the list of where its code lives, is let
+  // through by its fingerprint), so text that got into a page by mistake, a
+  // player's name say, can never run as code.
+  const SAFE = { 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin', 'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()' };
+  const pageRules = new Map();
+  async function rulesFor(path) {
+    if (pageRules.has(path)) return pageRules.get(path);
+    const f = await fileFor(path);
+    const inline = [...String(f.raw).matchAll(/<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => `'sha256-${createHash('sha256').update(m[1]).digest('base64')}'`);
+    const rules = [
+      "default-src 'self'",
+      `script-src 'self' ${inline.join(' ')}`.trim(),
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+      "font-src 'self' data: https://fonts.gstatic.com",
+      "img-src 'self' data: blob:",
+      "media-src 'self' data: blob:",
+      "connect-src 'self' ws: wss:",
+      "worker-src 'self' blob:",
+      "object-src 'none'",
+      "base-uri 'self'",
+      "form-action 'self'",
+      "frame-ancestors 'none'",
+    ].join('; ');
+    pageRules.set(path, rules);
+    return rules;
+  }
+
   const http = createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://x');
+      for (const [k, v] of Object.entries(SAFE)) res.setHeader(k, v);
+      if (req.headers['x-forwarded-proto'] === 'https') res.setHeader('Strict-Transport-Security', 'max-age=15552000');
       if (url.pathname === '/health') return res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok');
       if (url.pathname === '/api/config') return res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify({ online: true, protocol: PROTOCOL_VERSION, devNames, progress: !!store, version: VERSION, started: STARTED }));
       if (url.pathname.startsWith('/api/auth/')) {
@@ -244,6 +278,7 @@ export function startServer({ port = Number(process.env.PORT || 8080), battleSiz
       // the latest game; three.js and the models may be kept a while.
       const fresh = path === 'index.html' || path === 'admin.html' || path.startsWith(`src${sep}`) || path.startsWith('src/');
       const headers = { 'Content-Type': f.type, 'Cache-Control': fresh ? 'no-cache' : 'public, max-age=300', ETag: f.etag, Vary: 'Accept-Encoding' };
+      if (f.type.startsWith('text/html')) headers['Content-Security-Policy'] = await rulesFor(path);
       if (req.headers['if-none-match'] === f.etag) return res.writeHead(304, headers).end();
       const gz = f.gz && /\bgzip\b/.test(req.headers['accept-encoding'] || '');
       if (gz) headers['Content-Encoding'] = 'gzip';

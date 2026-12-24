@@ -23,12 +23,64 @@
 //
 // Neon not reached (a dropped connection, its service waking up) is tried once
 // more at once; why it failed goes to the log.
+//
+// Guessing at passwords is slowed here: after TRIES wrong passwords for one
+// email address in TRY_MINUTES, further tries for that address are refused
+// until the time has passed (the address is kept as a scrambled mark, in
+// memory only, and forgotten then). New accounts are held to SIGN_UPS in the
+// same time over the whole server, so a script cannot make them without end.
+// Nothing here goes by a player's internet address: the game keeps none.
+import { createHash } from 'node:crypto';
+
 export const NEON_AUTH_COOKIE_PREFIX = '__Secure-neon-auth';
+export const TRIES = 8;
+export const TRY_MINUTES = 10;
+export const SIGN_UPS = 200;
+
+// What has been tried lately. now: the clock (a test's own).
+export class SignInLimits {
+  constructor({ now = () => Date.now() } = {}) {
+    this.now = now;
+    this.wrong = new Map(); // scrambled email -> [time of each wrong password]
+    this.made = []; // time of each new account
+  }
+  _recent(list) {
+    const since = this.now() - TRY_MINUTES * 60000;
+    while (list.length && list[0] < since) list.shift();
+    return list;
+  }
+  key(email) {
+    return createHash('sha256').update(String(email).trim().toLowerCase()).digest('base64url').slice(0, 22);
+  }
+  blocked(email) {
+    const list = this.wrong.get(this.key(email));
+    return !!list && this._recent(list).length >= TRIES;
+  }
+  wrongPassword(email) {
+    const k = this.key(email);
+    const list = this._recent(this.wrong.get(k) || []);
+    list.push(this.now());
+    this.wrong.set(k, list);
+    // (Kept small whatever is thrown at it: the oldest marks go first.)
+    if (this.wrong.size > 20000) for (const [key, l] of this.wrong) if (!this._recent(l).length || this.wrong.size > 20000) this.wrong.delete(key);
+  }
+  rightPassword(email) {
+    this.wrong.delete(this.key(email));
+  }
+  signUpsFull() {
+    return this._recent(this.made).length >= SIGN_UPS;
+  }
+  signedUp() {
+    this.made.push(this.now());
+  }
+}
+const LIMITS = new SignInLimits();
+const tooMany = (res, message) => res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': String(TRY_MINUTES * 60) }).end(JSON.stringify({ message, code: 'TOO_MANY_TRIES' }));
 const REQUEST_HEADERS = ['user-agent', 'authorization', 'referer', 'content-type', 'x-neon-client-info'];
 const ANSWER_HEADERS = ['content-type', 'content-encoding', 'date', 'set-auth-jwt', 'set-auth-token', 'x-neon-ret-request-id'];
 const MAX_BODY = 64 * 1024;
 
-export async function proxyAuth(req, res, path, baseUrl, { log = console.log, origin = null } = {}) {
+export async function proxyAuth(req, res, path, baseUrl, { log = console.log, origin = null, limits = LIMITS } = {}) {
   // Only Neon Auth's own paths (letters, numbers, dashes and slashes).
   if (!/^[a-z0-9][a-z0-9/_-]*$/i.test(path) || path.includes('..')) return res.writeHead(404).end();
   // Anything that changes something must come from the game's own page.
@@ -47,6 +99,26 @@ export async function proxyAuth(req, res, path, baseUrl, { log = console.log, or
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     body = await readBody(req);
     if (body === null) return res.writeHead(413).end();
+  }
+  // Signing in and making an account, counted (see the top of this file).
+  const signIn = req.method === 'POST' && /^sign-in\/email\/?$/i.test(path);
+  const signUp = req.method === 'POST' && /^sign-up\/email\/?$/i.test(path);
+  let email = null;
+  if (signIn) {
+    try {
+      email = JSON.parse(String(body))?.email;
+    } catch {
+      /* (Not ours to read: passed on as it is.) */
+    }
+    if (typeof email !== 'string' || !email) email = null;
+    if (email && limits.blocked(email)) {
+      log('sign-in: too many wrong passwords for one address; refused for a while');
+      return tooMany(res, `Too many wrong passwords. Wait ${TRY_MINUTES} minutes and try again.`);
+    }
+  }
+  if (signUp && limits.signUpsFull()) {
+    log('sign-in: more new accounts than are allowed in the time; refused for a while');
+    return tooMany(res, 'A great many accounts are being made just now. Try again in a few minutes.');
   }
   let answer;
   try {
@@ -87,6 +159,11 @@ export async function proxyAuth(req, res, path, baseUrl, { log = console.log, or
     res.writeHead(502, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ error: 'The sign-in service could not be reached', code: 'NETWORK_ERROR' }));
   }
+  if (email) {
+    if (answer.ok) limits.rightPassword(email);
+    else if (answer.status === 401 || answer.status === 403) limits.wrongPassword(email);
+  }
+  if (signUp && answer.ok) limits.signedUp();
   res.writeHead(answer.status, out);
   res.end(bytes);
 }

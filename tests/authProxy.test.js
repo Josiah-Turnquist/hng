@@ -85,3 +85,71 @@ test('sign-in requests are passed on to the sign-in service and back', async () 
     upstream.close();
   }
 });
+
+test('wrong passwords for one address are counted, and further tries refused for a while', async () => {
+  const { SignInLimits, TRIES, TRY_MINUTES } = await import('../src/server/authProxy.js');
+  let asked = 0;
+  const upstream = createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => (body += d));
+    req.on('end', () => {
+      asked++;
+      const ok = /"password":"right"/.test(body);
+      res.writeHead(ok ? 200 : 401, { 'Content-Type': 'application/json' }).end(JSON.stringify(ok ? { user: { id: 'u1' } } : { code: 'INVALID_EMAIL_OR_PASSWORD' }));
+    });
+  });
+  await new Promise((r) => upstream.listen(0, r));
+  let clock = 1e12;
+  const limits = new SignInLimits({ now: () => clock });
+  const { proxyAuth } = await import('../src/server/authProxy.js');
+  const front = createServer((req, res) => proxyAuth(req, res, req.url.slice('/api/auth/'.length), `http://localhost:${upstream.address().port}`, { log: () => {}, limits }));
+  await new Promise((r) => front.listen(0, r));
+  const base = `http://localhost:${front.address().port}`;
+  const tryIt = (email, password) => fetch(`${base}/api/auth/sign-in/email`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ email, password }) });
+  try {
+    for (let i = 0; i < TRIES; i++) assert.equal((await tryIt('Able@Example.com', 'wrong')).status, 401);
+    // One more, even with the right password and written differently: refused here, never passed on.
+    const before = asked;
+    const r = await tryIt(' able@example.com', 'right');
+    assert.equal(r.status, 429);
+    assert.equal((await r.json()).code, 'TOO_MANY_TRIES');
+    assert.equal(asked, before, 'the sign-in service is not asked');
+    // Another player is not held up by it.
+    assert.equal((await tryIt('baker@example.com', 'right')).status, 200);
+    // After the time has passed he may try again, and a right password clears the count.
+    clock += TRY_MINUTES * 60000 + 1000;
+    assert.equal((await tryIt('able@example.com', 'right')).status, 200);
+    for (let i = 0; i < TRIES - 1; i++) assert.equal((await tryIt('able@example.com', 'wrong')).status, 401);
+    assert.equal((await tryIt('able@example.com', 'right')).status, 200, 'not yet too many');
+    for (let i = 0; i < TRIES - 1; i++) assert.equal((await tryIt('able@example.com', 'wrong')).status, 401);
+    assert.equal((await tryIt('able@example.com', 'right')).status, 200, 'the right password began the count again');
+  } finally {
+    front.close();
+    upstream.close();
+  }
+});
+
+test('every answer carries the headers that keep a faulty page from doing harm', async () => {
+  const srv = await startServer({ port: 0, check: signInChecker({ jwksUrl: null }), log: () => {} });
+  try {
+    const page = await fetch(`http://localhost:${srv.port}/`);
+    assert.equal(page.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(page.headers.get('x-frame-options'), 'DENY');
+    const rules = page.headers.get('content-security-policy');
+    assert.match(rules, /script-src 'self' 'sha256-[A-Za-z0-9+/=]+'(;|$)/, 'code from the game only, and the one piece written into the page');
+    assert.doesNotMatch(rules.split(';').find((r) => r.includes('script-src')), /unsafe/);
+    assert.match(rules, /frame-ancestors 'none'/);
+    // The fingerprint is of the page as it is served.
+    const { createHash } = await import('node:crypto');
+    const inline = (await page.text()).match(/<script type="importmap">([\s\S]*?)<\/script>/)[1];
+    assert.ok(rules.includes(createHash('sha256').update(inline).digest('base64')));
+    const code = await fetch(`http://localhost:${srv.port}/src/main.js`);
+    assert.equal(code.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(code.headers.get('content-security-policy'), null, 'the page rules go with pages');
+    assert.equal(page.headers.get('strict-transport-security'), null, 'not over a plain connection (your own computer)');
+    const safe = await fetch(`http://localhost:${srv.port}/api/config`, { headers: { 'X-Forwarded-Proto': 'https' } });
+    assert.match(safe.headers.get('strict-transport-security'), /max-age=\d+/);
+  } finally {
+    await srv.close();
+  }
+});
