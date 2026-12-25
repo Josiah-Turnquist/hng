@@ -68,11 +68,19 @@ test('a uniform asked for in a print is made of it; without, it is as before', (
 
 test("pockets are of the garment's cloth, not of their buttons' metal", () => {
   const b = buildOutfit('GE', 'infantry', 1, 0, 'rifle').b;
-  // (Four pockets with a button each: about 240 vertices of metal a pocket was the fault.
-  // Counted from the knees up: his boots have hobnails and a heel iron.)
-  let metal = 0;
-  for (let i = 0; i < b.count; i++) if (b.mat[i * 2] === CELL.metal && b.pos[i * 3 + 1] > 0.5) metal++;
-  assert.ok(metal > 0 && metal < 1100, `${metal} metal vertices`);
+  // (Measured as area on the chest: all its buttons, slides and rings come to
+  // a few dozen square cm, one breast pocket of metal to over 150 by itself.)
+  let area = 0;
+  const at = (i) => b.pos.slice(i * 3, i * 3 + 3);
+  for (let t = 0; t < b.idx.length; t += 3) {
+    if (b.mat[b.idx[t] * 2] !== CELL.metal) continue;
+    const [p, q, r] = [at(b.idx[t]), at(b.idx[t + 1]), at(b.idx[t + 2])];
+    if (p[1] < 1.1 || p[1] > 1.5 || p[2] > 0) continue;
+    const u = q.map((v, i) => v - p[i]),
+      w = r.map((v, i) => v - p[i]);
+    area += Math.hypot(u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]) / 2;
+  }
+  assert.ok(area > 0 && area < 0.01, `${(area * 1e4).toFixed(1)} square cm of metal on the chest`);
 });
 
 test('a soldier model takes a print by its id, at every level of detail', () => {

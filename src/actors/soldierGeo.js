@@ -212,6 +212,335 @@ export function footWeights(side, y0 = 0.1, y1 = 0.17) {
 }
 
 // ---------------------------------------------------------------------------
+// Where a builder's parts come near each other: space in cubes `size` across,
+// at(x, y, z, own) true if another part than `own` that casts shadows is in the
+// cube there or one beside it.
+// And how much surface there is about each spot, spread out softly: haze().
+class Near {
+  constructor(b, size) {
+    // (x and z from -0.5, y from -0.1: what lies further out goes in the last.)
+    const nx = (this.nx = Math.ceil(1.0 / size) + 2),
+      ny = (this.ny = Math.ceil(2.1 / size) + 2),
+      nz = (this.nz = Math.ceil(1.0 / size) + 2);
+    const inv = (this.inv = 1 / size);
+    // The part in each cube: 0 none yet, -1 several.
+    const one = new Int16Array(nx * ny * nz);
+    const { pos: P, idx, prim } = b;
+    const every = new Int16Array(one.length); // (the same, of all parts)
+    // (The surface about is kept in cubes twice as wide: it is spread out anyway.)
+    const hx = (this.hx = (nx >> 1) + 2),
+      hy = (this.hy = (ny >> 1) + 2),
+      hz = (this.hz = (nz >> 1) + 2);
+    let thick = new Float32Array(hx * hy * hz);
+    let last = -1,
+      quiet = false,
+      casts = true;
+    for (let t = 0; t < idx.length; t += 3) {
+      if (prim[idx[t]] !== last) {
+        quiet = b.noShadow.has((last = prim[idx[t]]));
+        casts = !b.under.has(last);
+      }
+      if (quiet) continue;
+      const pr = last + 1;
+      const a = idx[t] * 3,
+        c = idx[t + 1] * 3,
+        d = idx[t + 2] * 3;
+      const ux = P[c] - P[a],
+        uy = P[c + 1] - P[a + 1],
+        uz = P[c + 2] - P[a + 2],
+        vx = P[d] - P[a],
+        vy = P[d + 1] - P[a + 1],
+        vz = P[d + 2] - P[a + 2];
+      const long = Math.max(Math.abs(ux), Math.abs(uy), Math.abs(uz), Math.abs(vx), Math.abs(vy), Math.abs(vz), Math.abs(ux - vx), Math.abs(uy - vy), Math.abs(uz - vz));
+      const n = Math.min(16, Math.ceil(long * inv));
+      const mx = uy * vz - uz * vy,
+        my = uz * vx - ux * vz,
+        mz = ux * vy - uy * vx;
+      const share = (Math.sqrt(mx * mx + my * my + mz * mz) * 0.25 * inv * inv) / (n * (n + 1));
+      for (let r = 0; r < n; r++)
+        for (let q = 0; q < n - r; q++) {
+          const u = (r + 1 / 3) / n,
+            v = (q + 1 / 3) / n,
+            w = 1 - u - v;
+          const x = P[a] * w + P[c] * u + P[d] * v,
+            y = P[a + 1] * w + P[c + 1] * u + P[d + 1] * v,
+            z = P[a + 2] * w + P[c + 2] * u + P[d + 2] * v;
+          const i = Math.min(nx - 1, Math.max(0, ((x + 0.5) * inv) | 0)),
+            j = Math.min(ny - 1, Math.max(0, ((y + 0.1) * inv) | 0)),
+            l = Math.min(nz - 1, Math.max(0, ((z + 0.5) * inv) | 0));
+          thick[((i >> 1) * hy + (j >> 1)) * hz + (l >> 1)] += share;
+          const k = (i * ny + j) * nz + l;
+          if (every[k] === 0) every[k] = pr;
+          else if (every[k] !== pr) every[k] = -1;
+          if (!casts) continue;
+          if (one[k] === 0) one[k] = pr;
+          else if (one[k] !== pr) one[k] = -1;
+        }
+    }
+    // Each cube's part told to the 26 about it.
+    const wide = (this.wide = new Int16Array(one.length)),
+      all = (this.all = new Int16Array(one.length));
+    const about = [];
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let l = -1; l <= 1; l++) about.push((i * ny + j) * nz + l);
+    const edge = (ny + 1) * nz + 1;
+    for (let k = edge; k < one.length - edge; k++) {
+      const pe = every[k];
+      if (pe === 0) continue;
+      const pr = one[k];
+      for (let q = 0; q < 27; q++) {
+        const m = k + about[q];
+        const e = all[m];
+        if (e !== pe && e !== -1) all[m] = e === 0 ? pe : -1;
+        if (pr === 0) continue;
+        const w = wide[m];
+        if (w !== pr && w !== -1) wide[m] = w === 0 ? pr : -1;
+      }
+    }
+    // Spread over the neighbours, along each axis in turn.
+    let next = new Float32Array(thick.length);
+    for (const step of [1, hz, hz * hy]) {
+      for (let k = step; k < thick.length - step; k++) next[k] = 0.25 * (thick[k - step] + thick[k + step]) + 0.5 * thick[k];
+      [thick, next] = [next, thick];
+    }
+    this.thick = thick;
+  }
+  haze(x, y, z) {
+    const { hx: nx, hy: ny, hz: nz, thick: T } = this;
+    const inv = 0.5 * this.inv;
+    const fx = Math.min(nx - 1.01, Math.max(0, (x + 0.5) * inv - 0.5)),
+      fy = Math.min(ny - 1.01, Math.max(0, (y + 0.1) * inv - 0.5)),
+      fz = Math.min(nz - 1.01, Math.max(0, (z + 0.5) * inv - 0.5));
+    const i = fx | 0,
+      j = fy | 0,
+      k = fz | 0;
+    const u = fx - i,
+      v = fy - j,
+      w = fz - k;
+    const q = (i * ny + j) * nz + k,
+      r = q + nz,
+      s = q + nz * ny,
+      t = s + nz;
+    return (1 - u) * ((1 - v) * ((1 - w) * T[q] + w * T[q + 1]) + v * ((1 - w) * T[r] + w * T[r + 1])) + u * ((1 - v) * ((1 - w) * T[s] + w * T[s + 1]) + v * ((1 - w) * T[t] + w * T[t + 1]));
+  }
+  cell(x, y, z) {
+    const { inv, nx, ny, nz } = this;
+    const i = Math.min(nx - 1, Math.max(0, ((x + 0.5) * inv) | 0)),
+      j = Math.min(ny - 1, Math.max(0, ((y + 0.1) * inv) | 0)),
+      k = Math.min(nz - 1, Math.max(0, ((z + 0.5) * inv) | 0));
+    return (i * ny + j) * nz + k;
+  }
+  // Is there anything there for this part to shade: another part of any kind?
+  near(x, y, z, own) {
+    const w = this.all[this.cell(x, y, z)];
+    return w !== 0 && w !== own + 1;
+  }
+  at(x, y, z, own) {
+    const w = this.wide[this.cell(x, y, z)];
+    return w !== 0 && w !== own + 1;
+  }
+}
+
+// Edges of a mesh, each once, with a value: A and B its ends, V the value.
+class Edges {
+  constructor() {
+    this.A = []; // (the lower-numbered end)
+    this.B = [];
+    this.V = [];
+    this.at = new Int32Array(1 << 14).fill(-1);
+  }
+  // Where the edge is, or -1. (this.slot: where it would go.)
+  find(i, j) {
+    if (i > j) [i, j] = [j, i];
+    const { A, B, at } = this;
+    let h = (Math.imul(i, 0x9e3779b1) ^ Math.imul(j, 0x85ebca6b)) >>> 18;
+    while (at[h] >= 0 && (A[at[h]] !== i || B[at[h]] !== j)) h = (h + 1) & 0x3fff;
+    this.slot = h;
+    return at[h];
+  }
+  add(i, j, v) {
+    if (this.find(i, j) >= 0 || this.V.length > 0x3000) return;
+    this.at[this.slot] = this.V.length;
+    this.A.push(Math.min(i, j));
+    this.B.push(Math.max(i, j));
+    this.V.push(v);
+  }
+}
+
+// The surfaces of a builder's parts as small patches of one size, for its
+// contact shadows (SkinBuilder.bakeOutfit): one patch per part in each cube
+// `size` across, found again by where it is. reach: how far one casts shade.
+// where: only where another part is near (a Near of the same builder), as
+// nothing else can cast on anything there.
+class Patches {
+  constructor(b, size, reach, gain, where = null) {
+    this.reach = reach;
+    this.gain = gain;
+    const P = b.pos,
+      N = b.nor,
+      idx = b.idx;
+    // (A table of the cubes already taken, open addressed: far quicker than a Map.)
+    const mask = (1 << 17) - 1;
+    const keyA = new Int32Array(mask + 1).fill(-1),
+      keyB = new Int32Array(mask + 1);
+    const px = [],
+      py = [],
+      pz = [],
+      nx = [],
+      ny = [],
+      nz = [],
+      part = [];
+    const inv = 1 / size;
+    let last = -1,
+      quiet = false;
+    for (let t = 0; t < idx.length; t += 3) {
+      const i = idx[t],
+        pr = b.prim[i];
+      if (pr !== last) quiet = b.noShadow.has((last = pr)) || b.under.has(pr);
+      if (quiet) continue;
+      const a = i * 3,
+        c = idx[t + 1] * 3,
+        d = idx[t + 2] * 3;
+      const ux = P[c] - P[a],
+        uy = P[c + 1] - P[a + 1],
+        uz = P[c + 2] - P[a + 2],
+        vx = P[d] - P[a],
+        vy = P[d + 1] - P[a + 1],
+        vz = P[d + 2] - P[a + 2];
+      const wx = ux - vx,
+        wy = uy - vy,
+        wz = uz - vz;
+      const long = Math.sqrt(Math.max(ux * ux + uy * uy + uz * uz, vx * vx + vy * vy + vz * vz, wx * wx + wy * wy + wz * wz));
+      let mx = uy * vz - uz * vy,
+        my = uz * vx - ux * vz,
+        mz = ux * vy - uy * vx;
+      const n = Math.min(24, Math.ceil(long * inv));
+      if (n < 3 && where && !where.near(P[a], P[a + 1], P[a + 2], pr)) continue;
+      const l = Math.sqrt(mx * mx + my * my + mz * mz);
+      if (l < 1e-10) continue;
+      const f = (mx * N[a] + my * N[a + 1] + mz * N[a + 2] < 0 ? -1 : 1) / l;
+      mx *= f;
+      my *= f;
+      mz *= f;
+      // Points spread over the triangle, no further apart than a patch.
+      // (Told apart by part and by which way they face, so the two sides of a
+      // strap are two patches.)
+      const side = Math.abs(mx) > Math.abs(my) && Math.abs(mx) > Math.abs(mz) ? (mx > 0 ? 0 : 1) : Math.abs(my) > Math.abs(mz) ? (my > 0 ? 2 : 3) : mz > 0 ? 4 : 5;
+      const kb = pr * 6 + side;
+      for (let r = 0; r < n; r++)
+        for (let q = 0; q < n - r; q++) {
+          const s = (r + 1 / 3) / n,
+            e = (q + 1 / 3) / n;
+          const x = P[a] + ux * s + vx * e,
+            y = P[a + 1] + uy * s + vy * e,
+            z = P[a + 2] + uz * s + vz * e;
+          if (where && !where.near(x, y, z, pr)) continue;
+          const ka = ((((x + 1) * inv) | 0) * 400 + (((y + 0.5) * inv) | 0)) * 400 + (((z + 1) * inv) | 0);
+          let h = (Math.imul(ka, 0x9e3779b1) ^ Math.imul(kb, 0x85ebca6b)) >>> 15;
+          while (keyA[h] !== -1 && (keyA[h] !== ka || keyB[h] !== kb)) h = (h + 1) & mask;
+          if (keyA[h] !== -1 || px.length > mask * 0.8) continue;
+          keyA[h] = ka;
+          keyB[h] = kb;
+          px.push(x);
+          py.push(y);
+          pz.push(z);
+          nx.push(mx);
+          ny.push(my);
+          nz.push(mz);
+          part.push(pr);
+        }
+    }
+    // Sorted into cubes the reach across: x from
+    // -0.5, y from -0.1, z from -0.5 (what is further out goes in the last).
+    const m = px.length;
+    const H = (this.H = 1 / reach);
+    const G = (this.G = [Math.ceil(1.0 * H) + 1, Math.ceil(2.1 * H) + 1, Math.ceil(1.0 * H) + 1]);
+    const cellOf = (x, y, z) => {
+      const i = Math.min(G[0] - 1, Math.max(0, ((x + 0.5) * H) | 0)),
+        j = Math.min(G[1] - 1, Math.max(0, ((y + 0.1) * H) | 0)),
+        k = Math.min(G[2] - 1, Math.max(0, ((z + 0.5) * H) | 0));
+      return (i * G[1] + j) * G[2] + k;
+    };
+    const start = (this.start = new Uint32Array(G[0] * G[1] * G[2] + 1));
+    const cell = new Uint32Array(m);
+    for (let i = 0; i < m; i++) start[(cell[i] = cellOf(px[i], py[i], pz[i])) + 1]++;
+    for (let i = 1; i < start.length; i++) start[i] += start[i - 1];
+    const fill = start.slice();
+    const D = (this.D = new Float32Array(m * 6));
+    const Q = (this.Q = new Uint32Array(m));
+    for (let i = 0; i < m; i++) {
+      const at = fill[cell[i]]++;
+      D[at * 6] = px[i];
+      D[at * 6 + 1] = py[i];
+      D[at * 6 + 2] = pz[i];
+      D[at * 6 + 3] = nx[i];
+      D[at * 6 + 4] = ny[i];
+      D[at * 6 + 5] = nz[i];
+      Q[at] = part[i];
+    }
+    this.count = m;
+    this.area = size * size;
+  }
+
+  // How much of the light at a point (facing n) the other parts near it hide.
+  at(px, py, pz, nx, ny, nz, own) {
+    const { reach, start, D, Q, H, area } = this;
+    const [GX, GY, GZ] = this.G;
+    const r2 = reach * reach,
+      cube = 1 / H;
+    // (A thin strap hardly rises over the cloth beside it, and still shades it:
+    // everything stands a little higher than it does.)
+    const lift = 0.07 * reach,
+      floor = -0.5 * lift;
+    // In the grid's own measure.
+    const X = px + 0.5,
+      Y = py + 0.1,
+      Z = pz + 0.5;
+    const i1 = Math.min(GX - 1, ((X + reach) * H) | 0),
+      j1 = Math.min(GY - 1, ((Y + reach) * H) | 0);
+    let o = 0;
+    for (let i = Math.max(0, ((X - reach) * H) | 0); i <= i1; i++) {
+      const xa = i * cube - X,
+        xb = xa + cube;
+      const dx = xa > 0 ? xa : xb < 0 ? -xb : 0;
+      const mx = nx > 0 ? xb * nx : xa * nx;
+      for (let j = Math.max(0, ((Y - reach) * H) | 0); j <= j1; j++) {
+        const ya = j * cube - Y,
+          yb = ya + cube;
+        const dy = ya > 0 ? ya : yb < 0 ? -yb : 0;
+        const left = r2 - dx * dx - dy * dy;
+        if (left <= 0) continue;
+        // The stretch of this column within reach, and not behind the surface.
+        let z1 = Math.sqrt(left),
+          z0 = -z1;
+        const m = mx + (ny > 0 ? yb * ny : ya * ny);
+        if (nz > 0.05) z0 = Math.max(z0, (floor - m) / nz);
+        else if (nz < -0.05) z1 = Math.min(z1, (floor - m) / nz);
+        else if (m + 0.05 * reach < floor) continue;
+        if (z0 >= z1) continue;
+        const row = (i * GY + j) * GZ;
+        const e = start[row + Math.max(0, Math.min(GZ, (((Z + z1) * H) | 0) + 1))];
+        for (let q = start[row + Math.max(0, Math.min(GZ, ((Z + z0) * H) | 0))]; q < e; q++) {
+          if (Q[q] === own) continue;
+          const a = q * 6;
+          const ex = D[a] - px,
+            ey = D[a + 1] - py,
+            ez = D[a + 2] - pz;
+          const d2 = ex * ex + ey * ey + ez * ez;
+          if (d2 >= r2) continue;
+          const up = ex * nx + ey * ny + ez * nz + lift;
+          if (up <= lift * 0.5) continue;
+          const d = Math.sqrt(d2) + 1e-6;
+          const facing = Math.abs(ex * D[a + 3] + ey * D[a + 4] + ez * D[a + 5]) / d;
+          const near = 1 - d2 / r2;
+          o += (Math.min(1, up / (d + lift)) * (0.4 + 0.6 * facing) * near * near) / (d2 + area);
+        }
+      }
+    }
+    return o * this.area * this.gain * 0.55;
+  }
+}
+
+// ---------------------------------------------------------------------------
 export class SkinBuilder {
   constructor(texWorld = 1) {
     this.pos = [];
@@ -234,6 +563,7 @@ export class SkinBuilder {
     this.primId = 0;
     this.shadowless = false; // parts that cast no contact shadow (thin cords)
     this.noShadow = new Set();
+    this.under = new Set(); // parts with nothing beneath them to shade (sleeves, trouser legs): shaded, but not casting
   }
 
   get count() {
@@ -271,9 +601,9 @@ export class SkinBuilder {
     this.pos.push(x, y, z);
     this.nor.push(nx, ny, nz);
     this.uv.push(u, v);
-    _col.copy(this.color);
-    if (this.colorFn) this.colorFn(x, y, z, _col, nx, ny, nz);
-    this.col.push(_col.r, _col.g, _col.b);
+    let c = this.color;
+    if (this.colorFn) this.colorFn(x, y, z, (c = _col.copy(c)), nx, ny, nz);
+    this.col.push(c.r, c.g, c.b);
     this.weights(x, y, z, WS);
     this.si.push(WS[0], WS[1], WS[2], WS[3]);
     this.sw.push(WS[4], WS[5], WS[6], WS[7]);
@@ -423,7 +753,8 @@ export class SkinBuilder {
   // put the vertices where the detail is). With wrapU the last u should equal
   // the first one plus a period (the seam is shared). Normals point away from
   // `center` (or follow the surface orientation if null), flip reverses them.
-  grid(us, vs, fn, { center = null, wrapU = false, flip = false, uvScale = 1, normal = null, uv = null } = {}) {
+  // shade(i, j): how much of its color the point in column i, row j keeps.
+  grid(us, vs, fn, { center = null, wrapU = false, flip = false, uvScale = 1, normal = null, uv = null, shade = null } = {}) {
     const base = this.count;
     const nu = us.length - 1,
       nv = vs.length - 1;
@@ -500,7 +831,13 @@ export class SkinBuilder {
         const k = NS[q + 3] ? (flip ? -1 : 1) : sign;
         // (uv: a painted layout instead: (i, j, lengths along the row, lengths down the column) => [u, v].)
         const t = uv ? uv(i, j, uacc, vacc) : null;
+        const sh = shade ? shade(i, j) : 1;
+        if (sh !== 1) {
+          _keep.copy(this.color);
+          this.color.multiplyScalar(sh);
+        }
         this.vertex(p.x, p.y, p.z, NS[q] * k, NS[q + 1] * k, NS[q + 2] * k, t ? t[0] : uacc[i] * s, t ? t[1] : vacc[j] * s);
+        if (sh !== 1) this.color.copy(_keep);
       }
     }
     for (let j = 0; j < nv; j++) {
@@ -518,27 +855,34 @@ export class SkinBuilder {
   // Adds two triangles for quad a-b-c-d, choosing the winding that agrees with
   // the stored vertex normals and the shorter diagonal. Skips degenerate ones.
   _quad(a, b, c, d) {
-    const P = this.pos,
-      N = this.nor;
-    const tri = (i, j, k) => {
-      _v.set(P[j * 3] - P[i * 3], P[j * 3 + 1] - P[i * 3 + 1], P[j * 3 + 2] - P[i * 3 + 2]);
-      _w.set(P[k * 3] - P[i * 3], P[k * 3 + 1] - P[i * 3 + 1], P[k * 3 + 2] - P[i * 3 + 2]);
-      _n.crossVectors(_v, _w);
-      if (_n.lengthSq() < 1e-16) return;
-      const nx = N[i * 3] + N[j * 3] + N[k * 3],
-        ny = N[i * 3 + 1] + N[j * 3 + 1] + N[k * 3 + 1],
-        nz = N[i * 3 + 2] + N[j * 3 + 2] + N[k * 3 + 2];
-      if (_n.x * nx + _n.y * ny + _n.z * nz >= 0) this.idx.push(i, j, k);
-      else this.idx.push(i, k, j);
-    };
+    const P = this.pos;
     const d2 = (i, j) => (P[i * 3] - P[j * 3]) ** 2 + (P[i * 3 + 1] - P[j * 3 + 1]) ** 2 + (P[i * 3 + 2] - P[j * 3 + 2]) ** 2;
     if (d2(a, c) <= d2(b, d) * 1.02) {
-      tri(a, b, c);
-      tri(a, c, d);
+      this._tri(a, b, c);
+      this._tri(a, c, d);
     } else {
-      tri(a, b, d);
-      tri(b, c, d);
+      this._tri(a, b, d);
+      this._tri(b, c, d);
     }
+  }
+  _tri(i, j, k) {
+    const P = this.pos,
+      N = this.nor;
+    const a = i * 3,
+      b = j * 3,
+      c = k * 3;
+    const ux = P[b] - P[a],
+      uy = P[b + 1] - P[a + 1],
+      uz = P[b + 2] - P[a + 2],
+      vx = P[c] - P[a],
+      vy = P[c + 1] - P[a + 1],
+      vz = P[c + 2] - P[a + 2];
+    const x = uy * vz - uz * vy,
+      y = uz * vx - ux * vz,
+      z = ux * vy - uy * vx;
+    if (x * x + y * y + z * z < 1e-16) return;
+    if (x * (N[a] + N[b] + N[c]) + y * (N[a + 1] + N[b + 1] + N[c + 1]) + z * (N[a + 2] + N[b + 2] + N[c + 2]) >= 0) this.idx.push(i, j, k);
+    else this.idx.push(i, k, j);
   }
 
   // Generalized tube through rings { c: [x,y,z], rx, rz, side? }. The cross-
@@ -642,48 +986,84 @@ export class SkinBuilder {
     return this;
   }
 
-  // Flat strap (rectangular cross-section) along a path of points, lying on a
-  // surface whose outward normal at each point is given by normalFn(point).
-  // Low-poly builders drop the edges (one quad strip on top).
-  strap(points, width, thick, normalFn, { flat = false } = {}) {
+  // Strap along a path of points, lying on a surface whose outward normal at
+  // each point is given by normalFn(point): a flat face with its edges rounded
+  // off, darker down the sides, its ends closed. The side it lies on is not
+  // built; under: true builds it too, for a strap that hangs free.
+  // edge: how light the rounded edge is (1 as the face; web is bound in the
+  // weave there and a little darker, worn leather paler).
+  // Low-poly builders (and flat: true) make one quad strip.
+  strap(points, width, thick, normalFn, { flat = false, coarse = false, under = false, edge = 0.86 } = {}) {
     const P = points.map((p) => (p.isVector3 ? p : new THREE.Vector3(...p)));
-    const base = this.count;
     const s = 1 / this.texWorld;
-    let acc = 0;
-    const corners = flat || this.lowPoly ? [[-1, 1], [1, 1]] : [[-1, -1], [1, -1], [1, 1], [-1, 1]];
-    const nf = corners.length === 2 ? 1 : 4;
-    const per = nf * 2;
-    for (let k = 0; k < P.length; k++) {
-      const a = P[Math.max(0, k - 1)],
-        b = P[Math.min(P.length - 1, k + 1)];
-      const T = new THREE.Vector3().subVectors(b, a).normalize();
-      const N = normalFn(P[k], k).clone();
+    const plain = flat || this.lowPoly;
+    // The section: [across (share of the width), up (share of the thickness),
+    // the normal's share across and up, shade].
+    const bev = Math.min(0.24, (thick * 0.9) / width);
+    const row = plain
+      ? [[-0.5, 1, 0, 1, 1], [0.5, 1, 0, 1, 1]]
+      : coarse
+        ? [[-0.5, 0, -1, 0.3, 0.7], [-0.46, 1, -0.4, 1, 1], [0.46, 1, 0.4, 1, 1], [0.5, 0, 1, 0.3, 0.7]]
+        : [[-0.5, 0, -1, 0.15, 0.55], [-0.5, 0.55, -0.8, 0.6, edge], [bev - 0.5, 1, -0.2, 1, 1], [0.5 - bev, 1, 0.2, 1, 1], [0.5, 0.55, 0.8, 0.6, edge], [0.5, 0, 1, 0.15, 0.55]];
+    const cols = row.length;
+    // Sections along the strap; the ends come down to the surface.
+    const at = [];
+    for (let k = 0; k < P.length; k++) at.push([k, 1]);
+    if (!plain && !coarse) {
+      at.unshift([0, 0]);
+      at.push([P.length - 1, 0]);
+    }
+    const base = this.count;
+    const T = new THREE.Vector3(),
+      N = new THREE.Vector3(),
+      S = new THREE.Vector3(),
+      p = new THREE.Vector3(),
+      n = new THREE.Vector3();
+    _keep.copy(this.color);
+    let acc = 0,
+      last = 0;
+    for (const [k, up] of at) {
+      T.subVectors(P[Math.min(P.length - 1, k + 1)], P[Math.max(0, k - 1)]).normalize();
+      N.copy(normalFn(P[k], k));
       N.addScaledVector(T, -T.dot(N)).normalize();
-      const S = new THREE.Vector3().crossVectors(T, N).normalize();
-      if (k > 0) acc += P[k].distanceTo(P[k - 1]);
-      for (let f = 0; f < nf; f++) {
-        const c0 = corners[f],
-          c1 = corners[(f + 1) % corners.length];
-        const fn = nf === 1 ? N.clone() : new THREE.Vector3()
-          .addScaledVector(S, (c0[0] + c1[0]) / 2)
-          .addScaledVector(N, (c0[1] + c1[1]) / 2)
-          .normalize();
-        for (const c of [c0, c1]) {
-          const p = P[k]
-            .clone()
-            .addScaledVector(S, (c[0] * width) / 2)
-            .addScaledVector(N, ((c[1] + 1) * thick) / 2);
-          this.vertex(p.x, p.y, p.z, fn.x, fn.y, fn.z, (c[0] * width * 0.5 + f * width) * s, acc * s);
-        }
+      S.crossVectors(T, N).normalize();
+      if (k !== last) acc += P[k].distanceTo(P[last]);
+      last = k;
+      for (const [x, y, nx, ny, sh] of row) {
+        p.copy(P[k]).addScaledVector(S, x * width).addScaledVector(N, y * thick * up);
+        n.set(0, 0, 0).addScaledVector(S, nx).addScaledVector(N, ny);
+        if (!up) n.addScaledVector(T, k ? 1 : -1);
+        n.normalize();
+        this.color.copy(_keep);
+        if (sh !== 1 || !up) this.color.multiplyScalar(up ? sh : 0.6);
+        this.vertex(p.x, p.y, p.z, n.x, n.y, n.z, x * width * s, acc * s);
       }
     }
-    for (let k = 0; k < P.length - 1; k++) {
-      for (let f = 0; f < nf; f++) {
-        const a = base + k * per + f * 2,
-          b = a + 1,
-          c = a + per,
-          d = c + 1;
-        this._quad(a, b, d, c);
+    this.color.copy(_keep);
+    for (let k = 0; k < at.length - 1; k++) {
+      for (let f = 0; f < cols - 1; f++) {
+        const a = base + k * cols + f,
+          c = a + cols;
+        this._quad(a, a + 1, c + 1, c);
+      }
+    }
+    if (under && !this.lowPoly) {
+      const b2 = this.count;
+      acc = 0;
+      for (let k = 0; k < P.length; k++) {
+        T.subVectors(P[Math.min(P.length - 1, k + 1)], P[Math.max(0, k - 1)]).normalize();
+        N.copy(normalFn(P[k], k));
+        N.addScaledVector(T, -T.dot(N)).normalize();
+        S.crossVectors(T, N).normalize();
+        if (k) acc += P[k].distanceTo(P[k - 1]);
+        for (const x of [-0.5, 0.5]) {
+          p.copy(P[k]).addScaledVector(S, x * width);
+          this.vertex(p.x, p.y, p.z, -N.x, -N.y, -N.z, x * width * s, acc * s);
+        }
+      }
+      for (let k = 0; k < P.length - 1; k++) {
+        const a = b2 + k * 2;
+        this._quad(a, a + 1, a + 3, a + 2);
       }
     }
     return this;
@@ -704,7 +1084,7 @@ export class SkinBuilder {
     return this;
   }
 
-  // Contact shadows: darken each vertex by the other parts' surfaces close in
+  // Creases of the skin: darken each vertex by the other parts' surfaces close in
   // front of it (a strap on a jacket, a pouch on a belt, the collar on the neck
   // band). radius: reach (m). Cheap stand-in for baked ambient occlusion.
   bakeContact(radius = 0.035, strength = 0.55) {
@@ -713,61 +1093,101 @@ export class SkinBuilder {
       N = this.nor,
       C = this.col,
       prim = this.prim;
-    const cell = radius;
-    const grid = new Map();
-    const key = (x, y, z) => (x + 512) * 1048576 + (y + 512) * 1024 + (z + 512);
-    for (let i = 0; i < n; i++) {
-      if (this.noShadow.has(prim[i])) continue;
-      const k = key(Math.floor(P[i * 3] / cell), Math.floor(P[i * 3 + 1] / cell), Math.floor(P[i * 3 + 2] / cell));
-      // (Each cell's vertices kept by part: a vertex is only shaded by other
-      // parts, and most of its neighbours are of its own.)
-      let c = grid.get(k);
-      if (!c) grid.set(k, (c = { parts: [], lists: [] }));
-      let at = c.parts.indexOf(prim[i]);
-      if (at < 0) {
-        at = c.parts.push(prim[i]) - 1;
-        c.lists.push([]);
+    // Space in cubes `radius` across, with one empty one all round so none has
+    // to ask if it is at the edge, and the vertices sorted into them, side by
+    // side in memory: position, normal, part, own number.
+    const inv = 1 / radius;
+    const lo = [Infinity, Infinity, Infinity],
+      hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < n; i++)
+      for (let k = 0; k < 3; k++) {
+        const v = P[i * 3 + k];
+        if (v < lo[k]) lo[k] = v;
+        if (v > hi[k]) hi[k] = v;
       }
-      c.lists[at].push(i);
+    const [NX, NY, NZ] = lo.map((v, k) => (n ? Math.floor((hi[k] - v) * inv) : 0) + 3);
+    const start = new Uint32Array(NX * NY * NZ + 1),
+      only = new Int32Array(NX * NY * NZ).fill(-1); // the one part in a cube that casts, -2 several
+    const cellOf = new Uint32Array(n);
+    for (let i = 0; i < n; i++) {
+      const k = ((((P[i * 3] - lo[0]) * inv + 1) | 0) * NY + (((P[i * 3 + 1] - lo[1]) * inv + 1) | 0)) * NZ + (((P[i * 3 + 2] - lo[2]) * inv + 1) | 0);
+      cellOf[i] = k;
+      start[k + 1]++;
+      if (only[k] !== prim[i] && !this.noShadow.has(prim[i])) only[k] = only[k] === -1 ? prim[i] : -2;
+    }
+    const filled = [];
+    for (let k = 1; k < start.length; k++) {
+      if (start[k]) filled.push(k - 1);
+      start[k] += start[k - 1];
+    }
+    const fill = start.slice();
+    const D = new Float64Array(n * 6),
+      part = new Int32Array(n),
+      own = new Uint32Array(n);
+    for (let i = 0; i < n; i++) {
+      const q = fill[cellOf[i]]++;
+      part[q] = this.noShadow.has(prim[i]) ? -1 : prim[i];
+      own[q] = i;
+      const a = q * 6,
+        b = i * 3;
+      D[a] = P[b];
+      D[a + 1] = P[b + 1];
+      D[a + 2] = P[b + 2];
+      D[a + 3] = N[b];
+      D[a + 4] = N[b + 1];
+      D[a + 5] = N[b + 2];
     }
     const occ = new Float32Array(n);
-    for (let i = 0; i < n; i++) {
-      const px = P[i * 3],
-        py = P[i * 3 + 1],
-        pz = P[i * 3 + 2];
-      const nx = N[i * 3],
-        ny = N[i * 3 + 1],
-        nz = N[i * 3 + 2];
-      const gx = Math.floor(px / cell),
-        gy = Math.floor(py / cell),
-        gz = Math.floor(pz / cell);
-      let o = 0;
-      const pi = prim[i];
+    const r2 = radius * radius;
+    const near = [];
+    for (const cube of filled) {
+      // The cubes about this one with anything that casts in them. (A vertex is
+      // only shaded by other parts, and most of its neighbours are of its own.)
+      near.length = 0;
+      let one = -1;
       for (let dx = -1; dx <= 1; dx++)
         for (let dy = -1; dy <= 1; dy++)
           for (let dz = -1; dz <= 1; dz++) {
-            const c = grid.get(key(gx + dx, gy + dy, gz + dz));
-            if (!c) continue;
-            for (let g = 0; g < c.parts.length; g++) {
-              if (c.parts[g] === pi) continue;
-              const l = c.lists[g];
-              for (let q = 0; q < l.length; q++) {
-                const j = l[q];
-                const ex = P[j * 3] - px,
-                  ey = P[j * 3 + 1] - py,
-                  ez = P[j * 3 + 2] - pz;
-                const d2 = ex * ex + ey * ey + ez * ez;
-                if (d2 > radius * radius || d2 < 1e-10) continue;
-                const d = Math.sqrt(d2);
-                const front = (ex * nx + ey * ny + ez * nz) / d; // occluder in front of the surface
-                if (front < 0.05) continue;
-                // The occluding surface faces back toward us (its underside).
-                const facing = -(ex * N[j * 3] + ey * N[j * 3 + 1] + ez * N[j * 3 + 2]) / d;
-                o += front * (0.35 + 0.65 * Math.max(0, facing)) * (1 - d / radius);
-              }
-            }
+            const c = cube + (dx * NY + dy) * NZ + dz;
+            if (only[c] === -1) continue;
+            near.push(c);
+            one = one === -1 || one === only[c] ? only[c] : -2;
           }
-      occ[i] = o;
+      for (let v = start[cube]; v < start[cube + 1]; v++) {
+        const i = own[v],
+          pi = prim[i];
+        if (one === pi) continue;
+        const px = D[v * 6],
+          py = D[v * 6 + 1],
+          pz = D[v * 6 + 2],
+          nx = D[v * 6 + 3],
+          ny = D[v * 6 + 4],
+          nz = D[v * 6 + 5];
+        let o = 0;
+        for (let k = 0; k < near.length; k++) {
+          const c = near[k];
+          if (only[c] === pi) continue;
+          const to = start[c + 1];
+          for (let q = start[c]; q < to; q++) {
+            if (part[q] === pi || part[q] < 0) continue;
+            const j = q * 6;
+            const ex = D[j] - px,
+              ey = D[j + 1] - py,
+              ez = D[j + 2] - pz;
+            const toward = ex * nx + ey * ny + ez * nz;
+            if (toward <= 0) continue;
+            const d2 = ex * ex + ey * ey + ez * ez;
+            if (d2 > r2 || d2 < 1e-10) continue;
+            const d = Math.sqrt(d2);
+            const front = toward / d; // occluder in front of the surface
+            if (front < 0.05) continue;
+            // The occluding surface faces back toward us (its underside).
+            const facing = -(ex * D[j + 3] + ey * D[j + 4] + ez * D[j + 5]) / d;
+            o += front * (0.35 + 0.65 * Math.max(0, facing)) * (1 - d / radius);
+          }
+        }
+        occ[i] = o;
+      }
     }
     for (let i = 0; i < n; i++) {
       const a = 1 - strength * (1 - Math.exp(-occ[i] * 0.9));
@@ -776,6 +1196,165 @@ export class SkinBuilder {
       C[i * 3 + 2] *= a;
     }
     return this;
+  }
+
+  // Contact shadows of an outfit: every vertex is darkened by the surfaces of the other
+  // parts that stand close in front of it and to the side of it: a strap on a
+  // jacket, a pouch on a belt, the collar on the shoulders, a pack on the
+  // back. A cheap stand-in for baked ambient occlusion, over the finished
+  // outfit in its bind pose.
+  //   The parts' surfaces are first broken into small patches of the same
+  // size (one per part in each cube of space), so a shadow is as deep beside a
+  // long smooth strap as beside a finely built buckle: the dark line along an
+  // edge. The soft shade round a pouch or under a pack is from how much
+  // surface there is about a spot a little way out in front of the vertex
+  // (`out` metres; soft: how dark it makes it).
+  //   Where the shadow changes faster than the mesh can show, the mesh is
+  // split along those edges, up to `splits` new points, so the line beside a
+  // strap is a line and not a row of blots.
+  bakeOutfit({ strength = 0.8, near = 0.02, out = near * 2.1, soft = 1.8, splits = 0, minEdge = 0.009, cut = null, from = 0 } = {}) {
+    const close = new Near(this, near);
+    const small = new Patches(this, near * 0.75, near, 1.0, close);
+    const occ = new Float64Array(this.count + splits);
+    const P = this.pos,
+      N = this.nor,
+      C = this.col,
+      prim = this.prim;
+    const shadowAt = (i) => {
+      let o = 0;
+      const at = i * 3;
+      const x = P[at],
+        y = P[at + 1],
+        z = P[at + 2],
+        nx = N[at],
+        ny = N[at + 1],
+        nz = N[at + 2];
+      if (close.at(x, y, z, prim[i])) o = small.at(x, y, z, nx, ny, nz, prim[i]);
+      const h = close.haze(x + nx * out, y + ny * out, z + nz * out) - 0.07;
+      if (h > 0) o += h * soft;
+      return o > 0 ? 1 - Math.exp(-o) : 0;
+    };
+    for (let i = from; i < this.count; i++) occ[i] = shadowAt(i);
+    if (splits) this._splitShadows(occ, shadowAt, splits, minEdge, cut);
+    for (let i = from; i < this.count; i++) {
+      const a = 1 - strength * occ[i];
+      C[i * 3] *= a;
+      // (The light left in a crease of cloth has bounced off it: a touch warmer.)
+      C[i * 3 + 1] *= a * (0.97 + 0.03 * a);
+      C[i * 3 + 2] *= a * (0.92 + 0.08 * a);
+    }
+    return this;
+  }
+
+  // Splits the mesh's edges where the shadow steps from one end to the other,
+  // the worst ones. The surface keeps its shape: the new points lie on the
+  // old edges, with everything halfway between their ends.
+  // (cut: a test of the material's cell, for which surfaces are split at all.)
+  _splitShadows(occ, shadowAt, budget, minEdge, cut) {
+    const P = this.pos,
+      mat = this.mat;
+    const idx = this.idx;
+    const n = this.count;
+    const edges = new Edges(); // (value: how much each needs splitting)
+    const min2 = minEdge * minEdge;
+    for (let t = 0; t < idx.length; t += 3) {
+      const o0 = occ[idx[t]],
+        o1 = occ[idx[t + 1]],
+        o2 = occ[idx[t + 2]];
+      if (Math.max(o0, o1, o2) - Math.min(o0, o1, o2) < 0.12 || (cut && !cut(mat[idx[t] * 2]))) continue;
+      for (let e = 0; e < 3; e++) {
+        const i = idx[t + e],
+          j = idx[t + ((e + 1) % 3)];
+        const d = Math.abs(occ[i] - occ[j]);
+        if (d < 0.12) continue;
+        const a = i * 3,
+          b = j * 3;
+        const l2 = (P[a] - P[b]) ** 2 + (P[a + 1] - P[b + 1]) ** 2 + (P[a + 2] - P[b + 2]) ** 2;
+        if (l2 < min2) continue;
+        edges.add(i, j, d * d * l2);
+      }
+    }
+    const { A, B, V } = edges;
+    if (!V.length) return;
+    let least = 0;
+    if (V.length > budget) least = Float64Array.from(V).sort()[V.length - budget];
+    // (Only triangles with two ends of a split edge are looked at again.)
+    const end = new Uint8Array(n);
+    for (let k = 0; k < V.length; k++) {
+      if (V[k] < least || budget <= 0) {
+        V[k] = -1;
+        continue;
+      }
+      budget--;
+      end[A[k]] = end[B[k]] = 1;
+      V[k] = this._midpoint(A[k], B[k]);
+      occ[V[k]] = shadowAt(V[k]);
+    }
+    const of = (i, j) => {
+      const k = end[i] && end[j] ? edges.find(i, j) : -1;
+      return k < 0 || V[k] < 0 ? undefined : V[k];
+    };
+    const was = idx.length;
+    for (let t = 0; t < was; t += 3) {
+      let a = idx[t],
+        b = idx[t + 1],
+        c = idx[t + 2];
+      if (end[a] + end[b] + end[c] < 2) continue;
+      let ab = of(a, b),
+        bc = of(b, c),
+        ca = of(c, a);
+      const k = (ab !== undefined) + (bc !== undefined) + (ca !== undefined);
+      if (!k) continue;
+      if (k === 3) {
+        idx[t + 1] = ab;
+        idx[t + 2] = ca;
+        idx.push(ab, b, bc, ca, bc, c, ab, bc, ca);
+        continue;
+      }
+      // (Turned so that the split edge, or the one not split, is a-b.)
+      while (k === 1 ? ab === undefined : ab !== undefined) {
+        [a, b, c] = [b, c, a];
+        [ab, bc, ca] = [bc, ca, ab];
+      }
+      idx[t] = k === 1 ? a : c;
+      idx[t + 1] = k === 1 ? ab : ca;
+      idx[t + 2] = k === 1 ? c : bc;
+      if (k === 1) idx.push(ab, b, c);
+      else idx.push(ca, a, bc, a, b, bc);
+    }
+  }
+
+  // A new vertex halfway between two: place, normal, cloth, color and bones.
+  _midpoint(i, j) {
+    const half = (list, k) => {
+      for (let q = 0; q < k; q++) list.push((list[i * k + q] + list[j * k + q]) / 2);
+    };
+    const m = this.count;
+    half(this.pos, 3);
+    const N = this.nor;
+    _n.set(N[i * 3] + N[j * 3], N[i * 3 + 1] + N[j * 3 + 1], N[i * 3 + 2] + N[j * 3 + 2]);
+    if (_n.lengthSq() < 1e-8) _n.set(N[i * 3], N[i * 3 + 1], N[i * 3 + 2]);
+    _n.normalize();
+    N.push(_n.x, _n.y, _n.z);
+    half(this.uv, 2);
+    half(this.col, 3);
+    const w = [];
+    for (const v of [i, j])
+      for (let q = 0; q < 4; q++) {
+        const s = this.sw[v * 4 + q],
+          bone = this.si[v * 4 + q];
+        if (!s) continue;
+        let k = 0;
+        while (k < w.length && w[k] !== bone) k += 2;
+        if (k < w.length) w[k + 1] += s;
+        else w.push(bone, s);
+      }
+    setN(WS, w);
+    this.si.push(WS[0], WS[1], WS[2], WS[3]);
+    this.sw.push(WS[4], WS[5], WS[6], WS[7]);
+    this.mat.push(this.mat[i * 2], (this.mat[i * 2 + 1] + this.mat[j * 2 + 1]) / 2);
+    this.prim.push(this.prim[i]);
+    return m;
   }
 
   // Ambient occlusion from spheres standing in for the body and the larger
@@ -791,7 +1370,45 @@ export class SkinBuilder {
     const P = this.pos,
       N = this.nor,
       C = this.col;
+    const skip = inside === 'skip';
+    // (With 'skip', a sphere more than eight times its radius away is too far
+    // off to show. Vertices come in runs of neighbours, so the far ones are
+    // left out for a whole run at once.)
+    const S = new Float64Array(spheres.length * 4);
+    let used = 0;
+    const run = 40;
     for (let i = from; i < to; i++) {
+      if ((i - from) % run === 0) {
+        let x0 = Infinity,
+          y0 = Infinity,
+          z0 = Infinity,
+          x1 = -Infinity,
+          y1 = -Infinity,
+          z1 = -Infinity;
+        for (let q = i * 3, e = Math.min(to, i + run) * 3; q < e; q += 3) {
+          x0 = Math.min(x0, P[q]);
+          x1 = Math.max(x1, P[q]);
+          y0 = Math.min(y0, P[q + 1]);
+          y1 = Math.max(y1, P[q + 1]);
+          z0 = Math.min(z0, P[q + 2]);
+          z1 = Math.max(z1, P[q + 2]);
+        }
+        used = 0;
+        for (const s of spheres) {
+          const r2 = s[3] * s[3];
+          if (skip) {
+            const dx = Math.max(x0 - s[0], 0, s[0] - x1),
+              dy = Math.max(y0 - s[1], 0, s[1] - y1),
+              dz = Math.max(z0 - s[2], 0, s[2] - z1);
+            if (dx * dx + dy * dy + dz * dz > r2 * 64) continue;
+          }
+          S[used] = s[0];
+          S[used + 1] = s[1];
+          S[used + 2] = s[2];
+          S[used + 3] = r2;
+          used += 4;
+        }
+      }
       const px = P[i * 3],
         py = P[i * 3 + 1],
         pz = P[i * 3 + 2];
@@ -799,17 +1416,17 @@ export class SkinBuilder {
         ny = N[i * 3 + 1],
         nz = N[i * 3 + 2];
       let vis = 1;
-      for (let k = 0; k < spheres.length; k++) {
-        const s = spheres[k];
-        const ex = s[0] - px,
-          ey = s[1] - py,
-          ez = s[2] - pz;
+      for (let k = 0; k < used; k += 4) {
+        const ex = S[k] - px,
+          ey = S[k + 1] - py,
+          ez = S[k + 2] - pz;
+        const toward = ex * nx + ey * ny + ez * nz;
+        if (toward <= 0) continue;
         const d2 = ex * ex + ey * ey + ez * ez;
-        const r2 = s[3] * s[3];
-        if (d2 <= r2 * 1.02 && inside === 'skip') continue; // inside it: its own surface
-        const d = Math.sqrt(d2);
-        const c = (ex * nx + ey * ny + ez * nz) / d;
-        if (c <= 0) continue;
+        const r2 = S[k + 3];
+        // (Not if inside it: its own surface.)
+        if (skip && (d2 <= r2 * 1.02 || d2 > r2 * 64)) continue;
+        const c = toward / Math.sqrt(d2);
         vis *= 1 - Math.min(0.95, (r2 / Math.max(d2, r2 * 1.02)) * c);
       }
       const a = 1 - strength * (1 - vis);

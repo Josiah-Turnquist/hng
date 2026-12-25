@@ -21,7 +21,9 @@ const _q = new THREE.Quaternion();
 
 // ---------------------------------------------------------------------------
 // A local frame (position + rotation): X right (as seen facing the surface),
-// Y up, Z out of the surface.
+// Y up, Z out of the surface. hold(): what is built in this frame, and in
+// frames taken from it, all moves as one piece with the body at this spot (a
+// mess tin strapped to a pack stays on the pack however he bends).
 export class Frame {
   constructor(p = new THREE.Vector3(), q = new THREE.Quaternion()) {
     this.p = p;
@@ -36,7 +38,13 @@ export class Frame {
   // A child frame offset by (x, y, z) and rotated by euler angles (rx, ry, rz).
   sub(x, y, z, rx = 0, ry = 0, rz = 0) {
     const q = this.q.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)));
-    return new Frame(this.point(x, y, z), q);
+    const f = new Frame(this.point(x, y, z), q);
+    f.held = this.held;
+    return f;
+  }
+  hold() {
+    this.held = weightsAt(torsoWeights, this.p.x, this.p.y, this.p.z);
+    return this;
   }
   quat(rx = 0, ry = 0, rz = 0) {
     return this.q.clone().multiply(_q.setFromEuler(new THREE.Euler(rx, ry, rz)));
@@ -72,21 +80,27 @@ export function torsoFrame(g, theta, y, out = 0, { tilt = 0, plumb = true } = {}
 // its top edge at yTop, `gap` behind the fullest point of the garment over the
 // w x h area the load covers. X to the wearer's right, Z out of the back.
 export function backFrame(g, yTop, w, h, gap = 0.01) {
-  let z = 0;
+  // (Leaning in at the top with the slope of the upper back.)
   const p = new THREE.Vector3();
+  const back = [];
   for (let j = 0; j <= 4; j++) {
+    let z = 0;
     const y = yTop - (h * j) / 4;
     for (let i = 0; i <= 4; i++) {
       const th = torsoTheta((i / 4 - 0.5) * w, y, 1);
       torsoPoint(th, y, p, g ? garmentOffset(g, th, y) : 0);
       z = Math.max(z, p.z);
     }
+    back.push(z);
   }
-  return new Frame(V(0, yTop, z + gap), new THREE.Quaternion());
+  const lean = Math.min(0.17, Math.max(0, (Math.max(...back) - back[0]) / (h * 0.5)));
+  let z = -1;
+  for (let j = 0; j <= 4; j++) z = Math.max(z, back[j] - (lean * h * j) / 4);
+  return new Frame(V(0, yTop, z + gap), new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), -Math.atan(lean))).hold();
 }
 
 // The weights of the torso at a frame's origin, for a rigid item there.
-export const rigidAt = (f) => weightsAt(torsoWeights, f.p.x, f.p.y, f.p.z);
+export const rigidAt = (f) => f.held || weightsAt(torsoWeights, f.p.x, f.p.y, f.p.z);
 
 // A band around the torso garment between y0 and y1 (belts, waistbands).
 export function torsoBand(b, g, y0, y1, thick, { nu = 28, lod = 0, extra = 0 } = {}) {
@@ -95,6 +109,8 @@ export function torsoBand(b, g, y0, y1, thick, { nu = 28, lod = 0, extra = 0 } =
   for (let i = 0; i <= n; i++) us.push(i / n);
   const rows = lod ? [y0, y1] : [y0, y0 + 0.002, y1 - 0.002, y1];
   const rowsOut = lod ? [thick, thick] : [0.0005, thick, thick, 0.0005];
+  // (Drawn tight, over the folds it gathers in the cloth.)
+  const folds = !lod && g?.folded;
   b.bones(torsoWeights);
   b.part();
   b.grid(
@@ -103,50 +119,141 @@ export function torsoBand(b, g, y0, y1, thick, { nu = 28, lod = 0, extra = 0 } =
     (u, j, out) => {
       const th = -PI / 2 + (u - 0.5) * 2 * PI;
       const y = rows[j];
-      const off = (g ? garmentOffset({ ...g, flare: 0, blouse: 0 }, th, y) : 0) + extra;
-      torsoPoint(th, y, out, off + rowsOut[j]);
+      const off = (g ? garmentOffset(drawnIn(g), th, y) : 0) + extra;
+      torsoPoint(th, y, out, off + rowsOut[j] + (folds ? 0.0038 + 0.6 * Math.max(0, garmentFolds(g, th, y)) : 0));
     },
     { center: V(0, (y0 + y1) / 2, 0), wrapU: true },
   );
 }
 
+// What already lies on a garment, so that the next thing put on goes over it
+// (a strap over a pocket and its flap, a bandolier over the straps): how far
+// it stands off the cloth, on a grid round the torso and up it.
+const OVER_N = 120,
+  OVER_M = 92,
+  OVER_Y = 0.62,
+  OVER_D = 0.01;
+const overCell = (t, y) => {
+  const i = Math.round(((t / (2 * PI)) % 1) * OVER_N + OVER_N) % OVER_N,
+    j = Math.min(OVER_M - 1, Math.max(0, Math.round((y - OVER_Y) / OVER_D)));
+  return j * OVER_N + i;
+};
+export function layOver(g, t, y, h) {
+  if (!g) return;
+  g.over ??= new Float32Array(OVER_N * OVER_M);
+  const c = overCell(t, y);
+  if (h > g.over[c]) g.over[c] = h;
+}
+export const overAt = (g, t, y) => (g?.over ? g.over[overCell(t, y)] : 0);
+
+// The control points of a strap going straight over a shoulder, from the front
+// of the chest to the back (s: 1 the right shoulder, -1 the left; x: how far
+// out from the middle; to: the same behind). Given point by point: left to
+// itself a path swings out round the shoulder's end.
+export function overShoulder(s, x = 0.1, to = x) {
+  const at = (u, y, side) => ({ x: s * lerp(x, to, u), y, side });
+  return [at(0, 1.425, -1), at(0.2, 1.46, -1), at(0.35, 1.478, -1), { t: s < 0 ? PI : 0, y: 1.4885 }, at(0.65, 1.478, 1), at(0.8, 1.46, 1), at(1, 1.425, 1)];
+}
+
+// The same for a strap or belt hung round the neck: up the left side of the
+// chest, x from the middle, behind the neck under the collar, and down the right.
+export const roundNeck = (x) => [
+  { x: -x, y: 1.43, side: -1 },
+  { x: -x * 1.06, y: 1.465, side: -1 },
+  { x: -x * 1.1, y: 1.484, side: -1 },
+  { t: PI, y: 1.4955 },
+  { t: PI * 0.62, y: 1.496 },
+  { t: PI * 0.38, y: 1.496 },
+  { t: 0, y: 1.4955 },
+  { x: x * 1.1, y: 1.484, side: -1 },
+  { x: x * 1.06, y: 1.465, side: -1 },
+  { x, y: 1.43, side: -1 },
+];
+// A garment as a belt draws it in: without its fullness and flare (loose: worn
+// over a short jacket's fullness, which it does not gather).
+export const drawnIn = (g) => (g ? { ...g, flare: 0, blouse: g.loose ? g.blouse : 0 } : g);
+
 // Path over the torso through control points {x, y, side} (side -1 front, 1
-// back) or {t, y}; returns {t, y, p} samples `out` off the garment.
+// back) or {t, y}; returns {t, y, p} samples `out` off the garment, `step`
+// apart. The corners at the control points are rounded off (soft: how far
+// round them, in cm; 0 leaves them). over: half the width of a strap that is
+// to lie over whatever is already there (layOver).
 function cpTheta(c) {
   return c.t !== undefined ? c.t : torsoTheta(c.x, c.y, c.side);
 }
-export function torsoPath(g, cps, out, step = 0.03) {
-  const pts = [];
-  const at = (t, y) => {
+export function torsoPath(g, cps, out, step = 0.03, { soft = 5, over = 0 } = {}) {
+  // (The highest fold under a strap's width.)
+  const dt = over / 0.15;
+  const fold = (t, y) => (over ? Math.max(garmentFolds(g, t, y), garmentFolds(g, t - dt, y), garmentFolds(g, t + dt, y)) : garmentFolds(g, t, y));
+  const at = (t, y, more) => {
     // (Over the cloth's folds, where they are in the mesh: a strap lies on
     // their crests, so most of a fold's height is added.)
     // (A strap presses into the fullness over the belt, but not out of sight.)
-    const off = g ? garmentOffset({ ...g, blouse: (g.blouse ?? 0) * 0.75 }, t, y) + (g.folded ? 0.8 * garmentFolds(g, t, y) : 0) : 0;
-    return torsoPoint(t, y, new THREE.Vector3(), off + out);
+    const off = g ? garmentOffset({ ...g, blouse: (g.blouse ?? 0) * 0.92 }, t, y) + (g.folded ? 0.85 * fold(t, y) : 0) : 0;
+    return torsoPoint(t, y, new THREE.Vector3(), off + out + more);
   };
+  // About a centimetre apart first, then smoothed.
+  let q = [];
+  const a = new THREE.Vector3(),
+    b = new THREE.Vector3();
   for (let i = 0; i < cps.length - 1; i++) {
-    const t0 = cpTheta(cps[i]);
+    const t0 = q.length ? q[q.length - 1].next : cpTheta(cps[i]);
     let t1 = cpTheta(cps[i + 1]);
     while (t1 - t0 > PI) t1 -= 2 * PI;
     while (t1 - t0 < -PI) t1 += 2 * PI;
-    const p0 = at(t0, cps[i].y),
-      p1 = at(t1, cps[i + 1].y);
-    const n = Math.max(1, Math.ceil(p0.distanceTo(p1) / step));
-    for (let k = 0; k < n; k++) {
-      const f = k / n;
-      const t = t0 + (t1 - t0) * f,
-        y = cps[i].y + (cps[i + 1].y - cps[i].y) * f;
-      pts.push({ t, y, p: at(t, y) });
-    }
+    const n = Math.max(1, Math.ceil(torsoPoint(t0, cps[i].y, a).distanceTo(torsoPoint(t1, cps[i + 1].y, b)) / 0.011));
+    for (let k = 0; k < n; k++) q.push({ t: t0 + ((t1 - t0) * k) / n, y: cps[i].y + ((cps[i + 1].y - cps[i].y) * k) / n, next: t1 });
   }
   const last = cps[cps.length - 1];
-  pts.push({ t: cpTheta(last), y: last.y, p: at(cpTheta(last), last.y) });
+  q.push({ t: q[q.length - 1].next, y: last.y });
+  for (let r = 0; r < soft; r++) {
+    q = q.map((c, i) => {
+      if (!i || i === q.length - 1) return c;
+      const p = q[i - 1],
+        n = q[i + 1];
+      return { t: (p.t + 2 * c.t + n.t) / 4, y: (p.y + 2 * c.y + n.y) / 4 };
+    });
+  }
+  // What it has to go over: the highest thing under its width, rising and
+  // falling no faster than a strap can bend.
+  const lift = q.map((c) => {
+    if (!over || !g?.over) return 0;
+    return Math.max(overAt(g, c.t, c.y), overAt(g, c.t - dt, c.y), overAt(g, c.t + dt, c.y), overAt(g, c.t, c.y - over), overAt(g, c.t, c.y + over));
+  });
+  if (over) {
+    for (let i = 1; i < q.length; i++) lift[i] = Math.max(lift[i], lift[i - 1] - 0.005);
+    for (let i = q.length - 2; i >= 0; i--) lift[i] = Math.max(lift[i], lift[i + 1] - 0.005);
+  }
+  // Then only as many points as the strap needs: close together where it
+  // bends, up to `step` apart where it runs straight.
+  const all = q.map((c, i) => ({ t: c.t, y: c.y, h: lift[i], p: at(c.t, c.y, lift[i]) }));
+  if (!over) {
+    const every = Math.max(1, Math.round(step / 0.011));
+    return all.filter((c, i) => i % every === 0 || i === all.length - 1);
+  }
+  const pts = [all[0]];
+  const chord = new THREE.Vector3(),
+    off = new THREE.Vector3();
+  const slack = step > 0.05 ? 0.004 : 0.0011;
+  let from = 0;
+  for (let i = 1; i < all.length; i++) {
+    let far = all[i].p.distanceTo(all[from].p) > step * 1.6;
+    if (!far) {
+      chord.copy(all[i].p).sub(all[from].p).normalize();
+      for (let k = from + 1; k < i && !far; k++) {
+        off.copy(all[k].p).sub(all[from].p);
+        far = off.addScaledVector(chord, -off.dot(chord)).length() > slack;
+      }
+    }
+    if (far && i - 1 > from) pts.push(all[(from = i - 1)]);
+  }
+  pts.push(all[all.length - 1]);
   return pts;
 }
 
-// A strap lying on the garment through control points.
-export function torsoStrap(b, g, cps, width, thick, { out = 0.002, lod = 0 } = {}) {
-  const path = torsoPath(g, cps, out, lod ? 0.12 : 0.035);
+// A strap lying on the garment, and on what is already on it, through control points.
+export function torsoStrap(b, g, cps, width, thick, { out = 0.002, lod = 0, edge, flat = false } = {}) {
+  const path = torsoPath(g, cps, out, lod ? 0.09 : 0.034, { over: width * 0.45 });
   const normals = path.map((q) => torsoNormal(q.t, q.y, new THREE.Vector3()));
   b.bones(torsoWeights);
   b.part();
@@ -155,7 +262,19 @@ export function torsoStrap(b, g, cps, width, thick, { out = 0.002, lod = 0 } = {
     width,
     thick,
     (p, k) => normals[k],
+    { edge, coarse: !!lod, flat },
   );
+  const half = width * 0.4;
+  for (let i = 0; i < path.length - 1; i++) {
+    const p = path[i],
+      n = path[i + 1];
+    for (let k = 0; k < 4; k++) {
+      const t = lerp(p.t, n.t, k / 4),
+        y = lerp(p.y, n.y, k / 4),
+        h = lerp(p.h, n.h, k / 4) + out + thick;
+      for (const [dt, dy] of [[0, 0], [half / 0.15, 0], [-half / 0.15, 0], [0, half], [0, -half]]) layOver(g, t + dt, y + dy, h);
+    }
+  }
   return path;
 }
 
@@ -248,7 +367,8 @@ export function buildHelmet(b, kind, st, { lod = 0, net = false, scrim = false, 
   b.part();
   const vin = [];
   for (let j = 0; j <= (lod ? 2 : 3); j++) vin.push(0.4 + (j / (lod ? 2 : 3)) * 0.6);
-  b.grid(us, vin, (u, v, o) => helmetPoint(spec, u, v, o, fam === 'US' ? 0.006 : 0.0045), { center: hc, wrapU: true, flip: true });
+  // (Closed against the shell at the rim; darker the deeper in.)
+  b.grid(us, vin, (u, v, o) => helmetPoint(spec, u, v, o, v > 0.99 ? 0.0006 : fam === 'US' ? 0.006 : 0.0045), { center: hc, wrapU: true, flip: true, shade: (i, j) => 0.45 + 0.55 * (j / (vin.length - 1)) });
   if (lod) return;
   // Rolled rim (M1: stainless rim with the seam at the back; M40: rolled edge;
   // M42 and FJ: plain cut edge).
@@ -348,13 +468,13 @@ function buildChinStrap(b, fam, kind, st, chin, spec) {
       if (isUS) pts.push(V(s * 0.076, -0.13, base.z - 0.017));
     }
     const P = pts.map((p) => p.clone().add(hcx));
-    b.strap(P, w, 0.0022, (p) => p.clone().sub(hcx).normalize());
+    b.strap(P, w, 0.0022, (p) => p.clone().sub(hcx).normalize(), { under: chin !== 'back' });
     if (chin === 'loose' && isUS) {
       // Buckle / ball hook at the end.
       b.material(CELL.metal);
       b.paint(0x55524a);
       const e = P[P.length - 1];
-      b.box(e, [0.004, 0.02, 0.018], { r: 0.002 });
+      b.box(e, [0.004, 0.018, 0.016], { r: 0.002 });
       b.material(CELL.webbing);
       b.paint(st.chinstrap ?? st.strap);
     }
@@ -722,87 +842,241 @@ export function buildTankHelmet(b, kind, st, { lod = 0, goggles = false, color }
 // Equipment items. Each takes a frame on the body (see torsoFrame) and builds
 // the item hanging from it; geometry is rigid with the body weights there.
 
-// Generic pouch: body box, a flap over the top front, and a fastener
-// ('snap' lift-the-dot, 'strap' leather tab and buckle, 'button', 'none').
-export function pouch(b, f, { w, h, d, flap = 0.5, color, flapColor = null, fastener = 'snap', cell = CELL.webbing, lod = 0, r = 0.006, rounded = 0, metal = 0x56544c } = {}) {
+// A filled pouch or bag: flat against the body, its corners rounded, its front
+// bulging with what is in it, a little fuller toward the bottom. The frame is
+// at its top against the body (X across, Y up, Z out); it hangs down from
+// there. Its back is not built.
+//   w, h, d: width, height and depth; r: corner radius seen from above; rt,
+//   rb: the same at the top and the bottom edge; bulge: how far the middle of
+//   the front stands out past d; taper: how much narrower the bottom is than
+//   the top (share of w); from: where down it starts (what a flap hides).
+//   round: more points round the corners, for the bigger bags.
+export function filled(b, f, { x = 0, y = 0, z = 0, w, h, d, r = 0.01, rt = 0.006, rb = 0.01, bulge = 0.004, taper = 0, from = 0, round = false, lod = 0, lean = 0 }) {
+  r = Math.min(r, w * 0.48, d * 0.9);
+  const plan = lod
+    ? [[-1, 0, 0], [-1, 0, -r], [-1, r, 0], [1, -r, 0], [1, 0, -r], [1, 0, 0]]
+    : round
+      ? [[-1, 0, 0], [-1, 0, -r], [-1, 0.09 * r, -0.62 * r], [-1, 0.36 * r, -0.2 * r], [-1, r, 0], [-0.4, 0, 0], [0.4, 0, 0], [1, -r, 0], [1, -0.36 * r, -0.2 * r], [1, -0.09 * r, -0.62 * r], [1, 0, -r], [1, 0, 0]]
+      : [[-1, 0, 0], [-1, 0, -r], [-1, 0.29 * r, -0.29 * r], [-1, r, 0], [0, 0, 0], [1, -r, 0], [1, -0.29 * r, -0.29 * r], [1, 0, -r], [1, 0, 0]];
+  // Rows: [height, how much of the depth, how far in from the sides].
+  const rows = [];
+  if (!from) {
+    rows.push([0, 0, rt], [0, (d - rt) / d, rt]);
+    if (!lod) rows.push([-0.29 * rt, 1 - (0.29 * rt) / d, 0.29 * rt]);
+    rows.push([-rt, 1, 0]);
+    if (round && !lod) rows.push([-h * 0.3, 1, 0]);
+  } else rows.push([-from, 1, 0]);
+  if (!lod) rows.push([-lerp(from, h, 0.62), 1, 0]);
+  rows.push([rb - h, 1, 0]);
+  if (!lod) rows.push([0.29 * rb - h, 1 - (0.29 * rb) / d, 0.29 * rb]);
+  rows.push([-h, (d - rb) / d, rb], [-h, 0, rb]);
+  const us = plan.map((_, i) => i),
+    vs = rows.map((_, j) => j);
+  b.grid(
+    us,
+    vs,
+    (i, j, o) => {
+      const [sx, dx, dz] = plan[i],
+        [ry, kd, inset] = rows[j];
+      const t = -ry / h;
+      const hw = (w / 2) * (1 - taper * t) - inset;
+      const back = i === 0 || i === plan.length - 1;
+      const full = back ? 0 : (d + dz) * kd;
+      const belly = back || Math.abs(sx) === 1 ? 0 : bulge * Math.sin(PI * Math.min(1, 0.12 + t * 0.8)) * kd;
+      o.copy(f.point(x + sx * hw + dx, y + ry, z + full + belly + (back ? 0 : lean * t), o));
+    },
+    {
+      center: f.point(x, y - h / 2, z + d * 0.3),
+      // (Darker where it meets the body.)
+      shade: (i, j) => ((i === 0 || i === plan.length - 1 ? 0.6 : 1) * (j === rows.length - 1 ? 0.6 : 1)),
+    },
+  );
+}
+
+// The flap of a pouch: from its back edge over the top and down the front, with
+// the thickness of its cloth or leather and its lower edge standing off the
+// front. fh: how far down the front it comes; shape: its lower edge, 'round'
+// (corners rounded), 'point' (drawn down to the middle) or 'square'; side: how
+// far it comes down at the sides (share of fh); t: how far it stands off.
+export function flapOver(b, f, { x = 0, y = 0, z = 0, w, d, fh, r = 0.008, bulge = 0.003, shape = 'round', side = 0.5, t = 0.0025, lod = 0 }) {
+  const W = w / 2 + t,
+    D = d + t;
+  r = Math.min(r + t, W * 0.6);
+  const cols = [[-W, D * 0.3, -1], [-W, D - r, -1], [-W + 0.29 * r, D - 0.29 * r, -0.9], [-W + r, D, -0.75], [0, D + bulge, 0], [W - r, D, 0.75], [W - 0.29 * r, D - 0.29 * r, 0.9], [W, D - r, 1], [W, D * 0.3, 1]];
+  const low = (k) => {
+    const a = Math.abs(k);
+    if (a >= 1) return side;
+    if (shape === 'point') return 1 - 0.42 * a;
+    if (shape === 'square') return a > 0.8 ? lerp(1, side, 0.35) : 1;
+    return a > 0.8 ? lerp(1, side, 0.7) : a > 0.5 ? 0.93 : 1;
+  };
+  const top = 0.45 * r;
+  const rows = lod ? [0, 1, 3, 4] : [0, 1, 2, 3, 4, 5];
+  b.grid(
+    cols.map((_, i) => i),
+    rows,
+    (i, j, o) => {
+      const [cx, cz, k] = cols[i];
+      const e = Math.max(top * 1.4, fh * low(k));
+      const yy = j === 0 ? t : j === 1 ? t : j === 2 ? t - 0.35 * top : j === 3 ? -top : -e;
+      const zz = j === 0 ? 0 : j === 1 ? Math.max(0, cz - top) : j === 2 ? cz - 0.3 * top : j === 5 ? cz - t - 0.0015 : cz;
+      const xx = j < 2 ? cx * (1 - (0.6 * top) / W) : j === 5 && Math.abs(k) === 1 ? cx - Math.sign(cx) * (t + 0.001) : cx;
+      o.copy(f.point(x + xx, y + yy, z + zz, o));
+    },
+    { center: f.point(x, y - fh * 0.6, z + d * 0.3), shade: (i, j) => (j === 5 ? 0.45 : j === 4 ? 0.9 : j === 0 ? 0.7 : 1) },
+  );
+}
+
+// A round button, stud or snap on a frame at (x, y, z): a raised rim round a
+// dished middle. h: how far it stands up; dish: how dark the middle is.
+export function button(b, f, x, y, z, r, { h = 0.0028, seg = 8, dish = 0.62, dome = false } = {}) {
+  const ring = dome ? [[1, 0], [0.95, 0.45], [0.6, 0.88], [0, 1]] : [[1, 0], [0.9, 1], [0.62, 0.55], [0, 0.5]];
+  const us = [];
+  for (let i = 0; i <= seg; i++) us.push((i / seg) * 2 * PI + PI / seg);
+  b.grid(
+    us,
+    ring.map((_, j) => j),
+    (a, j, o) => o.copy(f.point(x + Math.cos(a) * r * ring[j][0], y + Math.sin(a) * r * ring[j][0], z + h * ring[j][1], o)),
+    { center: f.point(x, y, z - r), wrapU: true, shade: (i, j) => (j === 0 ? 0.55 : !dome && j > 1 ? dish : 1.12) },
+  );
+}
+
+// An open buckle frame (a wire or stamped rectangle with a bar and tongue) on
+// a frame at (x, y, z), w across the strap by h along it.
+export function wireBuckle(b, f, x, y, z, w, h, { t = 0.0028, tongue = true } = {}) {
+  const ring = [];
+  const c = Math.min(w, h) * 0.22;
+  for (const [sx, sy] of [[-1, 1], [1, 1], [1, -1], [-1, -1]]) {
+    const cx = sx * (w / 2 - c * 0.3),
+      cy = sy * (h / 2 - c * 0.3);
+    ring.push(f.point(x + cx, y + cy, z + t * 0.5));
+  }
+  for (let i = 0; i < 4; i++) b.cylinder(ring[i], ring[(i + 1) % 4], t * 0.62, t * 0.62, { seg: 5, caps: false });
+  if (tongue) f.box(b, x, y, z + t * 1.1, t * 1.1, h * 0.98, t * 0.8, { r: 0.0008 });
+}
+
+// Generic pouch: a filled body, a flap over the top front, and a fastener
+// ('snap' lift-the-dot, 'strap' leather tab and stud, 'button', 'none').
+export function pouch(b, f, { w, h, d, flap = 0.5, color, flapColor = null, fastener = 'snap', cell = CELL.webbing, lod = 0, r = 0.008, metal = 0x56544c, bulge = 0.004, shape = null, taper = 0, round = false } = {}) {
   b.bones(rigidAt(f));
   b.material(cell);
   b.paint(color);
   b.part();
-  f.box(b, 0, -h / 2, d / 2, w, h, d, { r: Math.max(r, rounded), seg: [8, 3] });
+  if (lod === 2) {
+    f.box(b, 0, -h / 2, d / 2, w, h, d);
+    return;
+  }
+  const fh = h * flap;
+  filled(b, f, { w, h, d, r, rb: r, bulge, lod, from: flap && !lod ? fh * 0.6 : 0, taper, round });
   if (lod) return;
-  // Flap: a slightly wider shell over the top and down the front.
   if (flap) {
     b.paint(flapColor ?? color);
     b.part();
-    const fh = h * flap;
-    f.box(b, 0, -fh / 2 + 0.002, d / 2 + 0.002, w + 0.004, fh + 0.006, d + 0.005, { r: 0.004, seg: [8, 3] });
+    flapOver(b, f, { w, d, fh, r, bulge: bulge * 0.7, shape: shape ?? (cell === CELL.leather ? 'square' : 'round'), side: cell === CELL.leather ? 0.35 : 0.6 });
+    b.part();
+    const z = d + bulge * 0.7 + 0.002;
     if (fastener === 'snap') {
       b.material(CELL.metal);
       b.paint(metal);
-      f.cyl(b, [0, -fh + 0.008, d + 0.004], [0, -fh + 0.008, d + 0.0065], 0.0045, 0.004, { seg: 6 });
+      button(b, f, 0, -fh + 0.01, z, 0.0058, { h: 0.003, seg: 6, dome: true });
     } else if (fastener === 'strap') {
+      // The tab from under the flap's edge down to its stud.
+      const out = f.dir(0, 0, 1);
       b.material(CELL.leather);
-      b.paint(flapColor ?? color);
-      f.box(b, 0, -fh - 0.008, d + 0.004, 0.014, 0.03, 0.003, { r: 0.0015 });
+      b.paint(cell === CELL.leather ? (flapColor ?? color) : 0x33261b);
+      const zb = d + bulge + 0.001;
+      b.strap([f.point(0, -fh * 0.72, z + 0.0005), f.point(0, -fh - 0.004, z), f.point(0, -fh - 0.026, zb)], 0.014, 0.0028, () => out);
       b.material(CELL.metal);
       b.paint(metal);
-      f.box(b, 0, -fh - 0.018, d + 0.006, 0.016, 0.012, 0.002, { r: 0.001 });
+      button(b, f, 0, -fh - 0.017, zb + 0.0028, 0.0042, { h: 0.0026, seg: 6, dome: true });
     } else if (fastener === 'button') {
-      b.material(CELL.metal);
-      b.paint(metal);
-      f.ell(b, 0, -fh + 0.007, d + 0.0045, 0.006, 0.006, 0.0028, { nu: 8, nv: 3 });
+      b.material(CELL.paint, 0.2);
+      b.paint(0x2e2b22);
+      button(b, f, 0, -fh + 0.012, z, 0.0075, { h: 0.003, seg: 8 });
     }
     b.material(cell);
   }
 }
 
 // Buckle or plate on a belt (frame on the belt surface).
-export function buckle(b, f, { w = 0.05, h = 0.045, color = 0x6e6e66, frame = false, lod = 0, star = false } = {}) {
+//   kind: 'plate' (a stamped rectangular plate), 'eagle' (the German box
+//   buckle with its roundel), 'star' (the Soviet one with the star), 'frame'
+//   (an open frame with a tongue), 'hook' (the US belt's hook and T fitting).
+export function buckle(b, f, { w = 0.05, h = 0.045, color = 0x6e6e66, frame = false, lod = 0, star = false, kind = null } = {}) {
+  kind ??= frame ? 'frame' : star ? 'star' : 'plate';
   b.bones(rigidAt(f));
   b.material(CELL.metal);
   b.paint(color);
   b.part();
-  if (frame && !lod) {
-    // Open frame buckle with a tongue.
-    const t = 0.005;
-    f.box(b, 0, h / 2 - t / 2, 0.003, w, t, 0.004, { r: 0.0015 });
-    f.box(b, 0, -h / 2 + t / 2, 0.003, w, t, 0.004, { r: 0.0015 });
-    f.box(b, -w / 2 + t / 2, 0, 0.003, t, h, 0.004, { r: 0.0015 });
-    f.box(b, w / 2 - t / 2, 0, 0.003, t, h, 0.004, { r: 0.0015 });
-    f.box(b, 0, 0, 0.0035, 0.004, h - 2 * t, 0.003, { r: 0.001 });
-  } else {
+  if (lod) {
     f.box(b, 0, 0, 0.003, w, h, 0.005, { r: 0.002 });
-    if (star && !lod) {
-      b.paint(new THREE.Color(color).multiplyScalar(0.8));
-      starDecal(b, f.point(0, 0, 0.0058), f.dir(0, 0, 1), h * 0.8);
+    return;
+  }
+  if (kind === 'frame') {
+    wireBuckle(b, f, 0, 0, 0.001, w, h, { t: 0.0042 });
+    return;
+  }
+  if (kind === 'hook') {
+    // The US web belt's fitting: a T on one end through the loop of the other.
+    b.strap([f.point(-w / 2, 0, 0.0008), f.point(-w * 0.12, 0, 0.0016)], h * 0.92, 0.0026, () => f.dir(0, 0, 1));
+    b.strap([f.point(w * 0.12, 0, 0.0008), f.point(w / 2, 0, 0.0008)], h * 0.92, 0.0026, () => f.dir(0, 0, 1));
+    f.cyl(b, [-w * 0.16, -h * 0.4, 0.004], [-w * 0.16, h * 0.4, 0.004], 0.0021, 0.0021, { seg: 6 });
+    f.cyl(b, [w * 0.13, -h * 0.4, 0.004], [w * 0.13, h * 0.4, 0.004], 0.0021, 0.0021, { seg: 6 });
+    f.box(b, 0, 0, 0.0048, w * 0.42, h * 0.3, 0.0022, { r: 0.001 });
+    return;
+  }
+  // A plate pressed from sheet, its edge turned back.
+  filled(b, f, { y: h / 2, w, h, d: 0.0045, r: 0.004, rt: 0.0022, rb: 0.0022, bulge: 0.0012 });
+  const z = 0.0052;
+  if (kind === 'eagle') {
+    // The roundel: a rope rim round the eagle.
+    const ring = [];
+    for (let i = 0; i <= 14; i++) {
+      const a = (i / 14) * 2 * PI;
+      ring.push({ c: f.point(Math.cos(a) * 0.0195, Math.sin(a) * 0.0195, z), rx: 0.0013, rz: 0.0013 });
     }
+    b.tube(ring, { seg: 4, side: f.dir(0, 0, 1).toArray() });
+    b.paint(new THREE.Color(color).multiplyScalar(1.35));
+    for (const d of [-1, 1]) f.box(b, d * 0.0072, 0.003, z + 0.0006, 0.0125, 0.0058, 0.0016, { r: 0.0012, rot: [0, 0, d * 0.32] });
+    f.ell(b, 0, -0.0005, z + 0.0004, 0.0035, 0.0085, 0.0016, { nu: 6, nv: 3 });
+  } else if (kind === 'star') {
+    b.paint(new THREE.Color(color).multiplyScalar(0.6));
+    starDecal(b, f.point(0, 0, z + 0.0007), f.dir(0, 0, 1), h * 0.86);
+    b.paint(new THREE.Color(color).multiplyScalar(1.25));
+    starDecal(b, f.point(0, 0, z + 0.0014), f.dir(0, 0, 1), h * 0.74);
   }
 }
 
-// US M1910 canteen in its cover (khaki duck, two lift-the-dot flaps) on the
-// M1910 hanger; 0.95 l aluminum canteen with nested cup, 19 x 14 x 8 cm in the cover.
+// US M1910 canteen in its cover (khaki duck, two flaps over the shoulders of
+// the bottle, each on a lift-the-dot) on the M1910 hanger; 0.95 l aluminum
+// canteen with nested cup, 19 x 14 x 8 cm in the cover.
 export function canteenUS(b, f, st, lod) {
   b.bones(rigidAt(f));
+  const cloth = st.canteen ?? 0x857a58;
   b.material(CELL.duck);
-  b.paint(st.canteen ?? 0x857a58);
+  b.paint(cloth);
   b.part();
-  f.box(b, 0, -0.1, 0.04, 0.14, 0.19, 0.08, { r: 0.03, seg: lod ? null : [12, 6] });
+  if (lod === 2) return f.box(b, 0, -0.1, 0.04, 0.14, 0.19, 0.08);
+  filled(b, f, { y: -0.012, w: 0.145, h: 0.182, d: 0.07, r: 0.034, rt: 0.03, rb: 0.03, bulge: 0.009, taper: 0.06, round: true, lod });
   if (lod) return;
-  // Flaps and snaps.
-  b.part();
+  // The flaps, meeting in the middle, bound with tape.
   for (const s of [-1, 1]) {
-    f.box(b, s * 0.034, -0.03, 0.0805, 0.062, 0.05, 0.004, { r: 0.004, rot: [0.08, 0, 0] });
+    b.part();
+    flapOver(b, f, { x: s * 0.035, y: -0.013, w: 0.062, d: 0.074, fh: 0.062, r: 0.02, bulge: 0.003, side: 0.7 });
     b.material(CELL.metal);
     b.paint(0x4c4a42);
-    f.cyl(b, [s * 0.034, -0.048, 0.082], [s * 0.034, -0.048, 0.085], 0.004, 0.0036, { seg: 8 });
+    button(b, f, s * 0.033, -0.064, 0.0805, 0.0058, { h: 0.003, seg: 7, dish: 0.8 });
     b.material(CELL.duck);
-    b.paint(st.canteen ?? 0x857a58);
+    b.paint(cloth);
   }
-  // Hanger.
+  // The cap (black plastic) between them, and the wire hanger in the belt.
+  b.material(CELL.paint, 0.2);
+  b.paint(0x1d1c1a);
+  b.part();
+  f.cyl(b, [0, -0.02, 0.036], [0, 0.006, 0.036], 0.0165, 0.0155, { seg: 10 });
   b.material(CELL.metal);
   b.paint(0x3e3d38);
-  f.box(b, 0, 0.004, 0.012, 0.05, 0.016, 0.004, { r: 0.0015 });
+  for (const s of [-1, 1]) f.box(b, s * 0.014, 0.002, 0.007, 0.004, 0.03, 0.003, { r: 0.001 });
 }
 
 // German M31 Feldflasche: aluminum bottle in a brown felt cover with a leather
@@ -812,39 +1086,67 @@ export function canteenGE(b, f, st, lod) {
   b.material(CELL.wool);
   b.paint(st.felt ?? 0x5e4632);
   b.part();
-  f.box(b, 0, -0.105, 0.035, 0.115, 0.165, 0.07, { r: 0.03, seg: lod ? null : [12, 6] });
-  b.material(CELL.paint);
+  if (lod === 2) return f.box(b, 0, -0.1, 0.035, 0.115, 0.19, 0.07);
+  filled(b, f, { y: -0.03, w: 0.12, h: 0.165, d: 0.06, r: 0.03, rt: 0.034, rb: 0.026, bulge: 0.01, round: true, lod });
+  // The cup over the neck: oval, tapering up, with a turned rim.
+  b.material(CELL.paint, 0.15);
   b.paint(0x1e1d1b);
   b.part();
-  f.box(b, 0, -0.02, 0.036, 0.1, 0.045, 0.07, { r: 0.012 });
+  const o = f.dir(0, 0, 1).toArray();
+  b.tube(
+    [
+      { c: f.point(0, -0.052, 0.034), rx: 0.0335, rz: 0.05, side: o },
+      { c: f.point(0, -0.047, 0.034), rx: 0.0335, rz: 0.05, side: o },
+      { c: f.point(0, -0.044, 0.034), rx: 0.031, rz: 0.0475, side: o },
+      { c: f.point(0, -0.002, 0.034), rx: 0.027, rz: 0.042, side: o },
+      { c: f.point(0, 0.002, 0.034), rx: 0.022, rz: 0.037, side: o },
+      { c: f.point(0, 0.002, 0.034), rx: 0.0002, rz: 0.0002, side: o },
+    ],
+    { seg: lod ? 6 : 12 },
+  );
   if (lod) return;
+  // Its strap: up the front and over the cup, a buckle, and a snap hook.
+  const out = f.dir(0, 0, 1),
+    up = f.dir(0, 1, 0);
   b.material(CELL.leather);
   b.paint(st.leather ?? 0x1e1b18);
   b.part();
-  f.box(b, 0, -0.08, 0.0725, 0.018, 0.2, 0.004, { r: 0.0015 });
+  b.strap([f.point(0, -0.19, 0.056), f.point(0, -0.15, 0.0715), f.point(0, -0.1, 0.072), f.point(0, -0.06, 0.071), f.point(0, -0.03, 0.0665), f.point(0, -0.002, 0.062), f.point(0, 0.005, 0.045), f.point(0, 0.006, 0.014)], 0.016, 0.0026, (p, k) => (k < 6 ? out : up));
   b.material(CELL.metal);
   b.paint(0x5a5a54);
-  f.box(b, 0, -0.03, 0.0745, 0.022, 0.016, 0.003, { r: 0.001 });
+  wireBuckle(b, f, 0, -0.085, 0.0745, 0.024, 0.018, { t: 0.0026 });
 }
 
-// Soviet canteen (glass or aluminum, 0.75 l) in a khaki cloth cover.
+// Soviet canteen (glass or aluminum, 0.75 l) in a khaki cloth cover: round
+// shouldered, the neck standing out of the cover with its stopper, a cloth
+// loop to the belt and a button closing the cover.
 export function canteenSU(b, f, st, lod) {
   b.bones(rigidAt(f));
+  const cloth = st.canteen ?? 0x6e6a4c;
   b.material(CELL.duck);
-  b.paint(st.canteen ?? 0x6e6a4c);
+  b.paint(cloth);
   b.part();
-  f.box(b, 0, -0.1, 0.04, 0.12, 0.17, 0.07, { r: 0.034, seg: lod ? null : [12, 6] });
+  if (lod === 2) return f.box(b, 0, -0.1, 0.04, 0.12, 0.17, 0.07);
+  filled(b, f, { y: -0.028, w: 0.124, h: 0.165, d: 0.058, r: 0.03, rt: 0.042, rb: 0.03, bulge: 0.012, round: true, lod });
   if (lod) return;
+  b.part();
+  const out = f.dir(0, 0, 1);
+  b.strap([f.point(-0.028, 0.02, 0.006), f.point(-0.028, -0.02, 0.03), f.point(-0.028, -0.05, 0.062), f.point(-0.028, -0.09, 0.0695)], 0.024, 0.0026, () => out);
+  b.strap([f.point(0.028, 0.02, 0.006), f.point(0.028, -0.02, 0.03), f.point(0.028, -0.05, 0.062), f.point(0.028, -0.09, 0.0695)], 0.024, 0.0026, () => out);
+  b.material(CELL.paint, 0.2);
+  b.paint(0x2e2b22);
+  for (const s of [-1, 1]) button(b, f, s * 0.028, -0.08, 0.072, 0.0062, { seg: 7 });
   b.material(CELL.metal);
-  b.paint(0x5a5850);
-  f.cyl(b, [0, -0.012, 0.04], [0, 0.012, 0.04], 0.012, 0.011, { seg: 8 });
+  b.paint(0x6d6b62);
+  f.cyl(b, [0, -0.036, 0.034], [0, 0.0, 0.034], 0.0135, 0.0125, { seg: 9 });
+  b.paint(0x4e4b42);
+  f.cyl(b, [0, -0.006, 0.034], [0, 0.012, 0.034], 0.0155, 0.015, { seg: 9 });
 }
 
 // US first aid pouch (M1942): 11 x 9 x 4.5 cm with a lift-the-dot flap.
 export function firstAidUS(b, f, st, lod) {
-  pouch(b, f, { w: 0.09, h: 0.11, d: 0.045, flap: 0.45, color: st.web, lod, r: 0.008 });
+  pouch(b, f, { w: 0.095, h: 0.108, d: 0.036, flap: 0.46, color: st.web, lod, r: 0.012, bulge: 0.007, shape: 'point' });
 }
-
 
 // The blade of an entrenching tool, or the cover it is carried in, flat against
 // the body: square across the top, drawn in to its point below, its face bowed
@@ -1000,40 +1302,69 @@ export function bayonet(b, f, { len = 0.3, color = 0x23231f, grip = 0x3a2a1a, lo
     b.part();
     g.box(b, 0, -0.04, 0.0, 0.035, 0.08, 0.012, { r: 0.004 });
   }
-  b.material(CELL.paint);
+  // The scabbard: an oval steel or fibre sheath, narrowing to its ball tip.
+  b.material(CELL.paint, 0.2);
   b.paint(color);
   b.part();
-  g.box(b, 0, -len / 2 - 0.01, 0.012, 0.03, len, 0.016, { r: 0.007, seg: lod ? null : [8, 6] });
+  const o = g.dir(1, 0, 0).toArray();
+  b.tube(
+    [
+      { c: g.point(0, 0, 0.012), rx: 0.0165, rz: 0.0095, side: o },
+      { c: g.point(0, -0.012, 0.012), rx: 0.0165, rz: 0.0095, side: o },
+      { c: g.point(0, -0.016, 0.012), rx: 0.015, rz: 0.0082, side: o },
+      { c: g.point(0, -len * 0.7, 0.012), rx: 0.0135, rz: 0.0076, side: o },
+      { c: g.point(0, -len, 0.012), rx: 0.0095, rz: 0.0062, side: o },
+    ],
+    { seg: lod ? 5 : 8, capEnd: 0.7 },
+  );
   if (lod) return;
-  // Hilt sticking out of the top.
+  // Hilt sticking out of the top: two wood or plastic scales with rivets, the
+  // guard, the pommel.
   b.material(CELL.leather);
   b.paint(grip);
-  g.box(b, 0, 0.055, 0.012, 0.022, 0.1, 0.02, { r: 0.006 });
+  b.part();
+  b.tube(
+    [
+      { c: g.point(0, 0.01, 0.012), rx: 0.0115, rz: 0.0098, side: o },
+      { c: g.point(0, 0.05, 0.012), rx: 0.0125, rz: 0.0105, side: o },
+      { c: g.point(0, 0.088, 0.012), rx: 0.0115, rz: 0.0095, side: o },
+    ],
+    { seg: 8 },
+  );
   b.material(CELL.metal);
   b.paint(0x4a4a44);
-  g.box(b, 0, 0.004, 0.012, 0.05, 0.008, 0.016, { r: 0.002 });
-  g.ell(b, 0, -len - 0.01, 0.012, 0.016, 0.012, 0.009);
+  g.box(b, 0, 0.004, 0.012, 0.048, 0.007, 0.017, { r: 0.002 });
+  g.box(b, 0.002, 0.099, 0.012, 0.028, 0.022, 0.018, { r: 0.005 });
+  for (const y of [0.03, 0.068]) button(b, g, 0, y, 0.0215, 0.0032, { h: 0.0016, seg: 6, dome: true });
 }
 
-// German M31 Brotbeutel: canvas bag 27 x 25 x 8 cm with a large flap and two leather straps.
+// German M31 Brotbeutel: canvas bag 27 x 25 x 8 cm, its large flap held down by
+// two leather straps, hung from the belt by two loops and a hook. Its frame
+// holds: what hangs on the bag (bottle, mess tin) moves with it.
 export function breadBag(b, f, st, lod) {
   b.bones(rigidAt(f));
   b.material(CELL.duck);
   b.paint(st.bag);
   b.part();
-  f.box(b, 0, -0.12, 0.04, 0.26, 0.22, 0.075, { r: 0.03, seg: lod ? null : [12, 6] });
+  if (lod === 2) return f.box(b, 0, -0.12, 0.04, 0.26, 0.22, 0.075);
+  filled(b, f, { y: -0.012, w: 0.255, h: 0.215, d: 0.05, r: 0.028, rt: 0.02, rb: 0.03, bulge: 0.016, taper: -0.05, round: true, lod, from: lod ? 0 : 0.05 });
   if (lod) return;
   b.part();
-  f.box(b, 0, -0.07, 0.0805, 0.262, 0.15, 0.006, { r: 0.006, rot: [0.03, 0, 0] });
-  b.material(CELL.leather);
-  b.paint(st.leather);
+  flapOver(b, f, { y: -0.008, w: 0.257, d: 0.052, fh: 0.165, r: 0.03, bulge: 0.014, side: 0.8 });
+  const out = f.dir(0, 0, 1);
   for (const s of [-1, 1]) {
-    f.box(b, s * 0.075, -0.1, 0.085, 0.016, 0.08, 0.003, { r: 0.0012 });
-    b.material(CELL.metal);
-    b.paint(0x5a5a52);
-    f.box(b, s * 0.075, -0.135, 0.087, 0.018, 0.014, 0.002, { r: 0.001 });
     b.material(CELL.leather);
     b.paint(st.leather);
+    b.part();
+    b.strap([f.point(s * 0.075, -0.118, 0.0655), f.point(s * 0.075, -0.16, 0.066), f.point(s * 0.075, -0.196, 0.0665)], 0.016, 0.0028, () => out);
+    b.material(CELL.metal);
+    b.paint(0x5a5a52);
+    wireBuckle(b, f, s * 0.075, -0.15, 0.0685, 0.024, 0.016, { t: 0.0024 });
+    // The loop over the belt, buttoned at the back.
+    b.material(CELL.duck);
+    b.paint(st.bag);
+    b.part();
+    b.strap([f.point(s * 0.085, 0.045, 0.001), f.point(s * 0.085, 0.02, 0.008), f.point(s * 0.085, -0.008, 0.016), f.point(s * 0.085, -0.03, 0.05)], 0.026, 0.0028, () => out);
   }
 }
 
@@ -1054,32 +1385,58 @@ export function gasMaskCan(b, f, st, lod, { cape = true } = {}) {
     const rib = !lod && i % 2 === 1 && i > 2 && i < n - 1 ? 0.0035 : 0;
     rings.push({ c: a.clone().lerp(c, t), rx: 0.054 + rib, rz: 0.054 + rib });
   }
-  b.tube(rings, { seg: lod ? 6 : 12, capStart: 0.12, capEnd: 0.12, side: [1, 0, 0] });
+  // (Darker in the flutes between the ribs.)
+  b.tube(rings, { seg: lod ? 6 : 14, capStart: 0.12, capEnd: 0.12, side: [1, 0, 0], shade: lod ? null : (k, an, r) => (r.rx > 0.055 ? 1.12 : 0.78) });
   if (lod) return;
   // Lid band and clasp.
   b.part();
-  b.tube([{ c: a.clone().addScaledVector(axis, 0.03), rx: 0.0575, rz: 0.0575 }, { c: a.clone().addScaledVector(axis, 0.045), rx: 0.0575, rz: 0.0575 }], { seg: 12 });
+  b.tube([{ c: a.clone().addScaledVector(axis, 0.03), rx: 0.0575, rz: 0.0575 }, { c: a.clone().addScaledVector(axis, 0.045), rx: 0.0575, rz: 0.0575 }], { seg: 14 });
+  b.material(CELL.metal);
+  b.paint(0x4a4c44);
+  b.box(a.clone().addScaledVector(axis, 0.042).addScaledVector(f.dir(1, 0, 0.35).normalize(), 0.058), [0.008, 0.045, 0.016], { r: 0.002, quat: f.q });
   if (cape) {
     // Gas cape bag strapped to the can (rubberized cloth, darker).
     b.material(CELL.duck);
     b.paint(new THREE.Color(st.can).multiplyScalar(0.8));
     b.part();
-    const cp = p.clone().addScaledVector(f.dir(0, 0, 1), 0.058);
-    b.box(cp, [0.1, 0.17, 0.035], { quat: f.q.clone().premultiply(new THREE.Quaternion().setFromUnitVectors(V(0, -1, 0), axis)), r: 0.012 });
+    const cf = new Frame(p.clone().addScaledVector(f.dir(0, 0, 1), 0.046).addScaledVector(axis, -0.085), f.q.clone().premultiply(new THREE.Quaternion().setFromUnitVectors(V(0, -1, 0), axis)));
+    filled(b, cf, { w: 0.105, h: 0.17, d: 0.026, r: 0.014, rt: 0.01, rb: 0.012, bulge: 0.008 });
+    b.part();
+    flapOver(b, cf, { w: 0.105, d: 0.028, fh: 0.062, r: 0.014, bulge: 0.006 });
+    b.material(CELL.leather);
+    b.paint(0x1e1b18);
+    for (const e of [-0.035, 0.09]) {
+      b.part();
+      const q = p.clone().addScaledVector(axis, e);
+      b.tube([{ c: q.clone().addScaledVector(axis, -0.007), rx: 0.0595, rz: 0.082 }, { c: q.clone().addScaledVector(axis, 0.007), rx: 0.0595, rz: 0.082 }].map((r) => ({ ...r, c: r.c.addScaledVector(f.dir(0, 0, 1), 0.02), side: f.dir(1, 0, 0).toArray() })), { seg: 14 });
+    }
   }
 }
 
-// German M31 mess tin (field grey painted aluminum, kidney shaped).
+// German M31 mess tin (field grey painted aluminum, kidney shaped, its lid
+// down a third of the front, held shut by a strap), 17 cm wide, 14 high; the
+// Soviet pot of 1938 is a copy of it.
 export function messTin(b, f, st, lod) {
   b.bones(rigidAt(f));
-  b.material(CELL.paint);
-  b.paint(st.messTin ?? 0x4e5246);
+  const paint = st.messTin ?? 0x4e5246;
+  b.material(CELL.paint, 0.2);
+  b.paint(paint);
   b.part();
-  f.box(b, 0, -0.08, 0.055, 0.17, 0.14, 0.1, { r: 0.04, seg: lod ? null : [12, 6] });
+  if (lod === 2) return f.box(b, 0, -0.08, 0.055, 0.17, 0.14, 0.1);
+  filled(b, f, { y: -0.012, w: 0.158, h: 0.142, d: 0.078, r: 0.05, rt: 0.008, rb: 0.012, bulge: 0.006, taper: 0.03, round: true, lod, from: lod ? 0 : 0.045 });
   if (lod) return;
+  // The lid: a little wider, with a rolled edge.
+  b.part();
+  filled(b, f, { y: -0.008, w: 0.166, h: 0.058, d: 0.083, r: 0.052, rt: 0.012, rb: 0.0015, bulge: 0.006, round: true });
   b.material(CELL.leather);
   b.paint(st.leather);
-  f.box(b, 0, -0.08, 0.106, 0.016, 0.16, 0.003, { r: 0.001 });
+  b.part();
+  const out = f.dir(0, 0, 1),
+    up = f.dir(0, 1, 0);
+  b.strap([f.point(0, -0.156, 0.05), f.point(0, -0.15, 0.081), f.point(0, -0.08, 0.0865), f.point(0, -0.02, 0.0905), f.point(0, -0.006, 0.075), f.point(0, -0.006, 0.02)], 0.016, 0.0026, (p, k) => (k < 4 ? out : up));
+  b.material(CELL.metal);
+  b.paint(0x5a5a54);
+  wireBuckle(b, f, 0, -0.06, 0.0915, 0.024, 0.018, { t: 0.0025 });
 }
 
 // A soft cloth bag lying against the back: full and sagging toward the bottom,
@@ -1182,18 +1539,22 @@ export function backpack(b, f, { w, h, d, color, cell = CELL.duck, lod = 0, roun
   if (lod) return;
   const out = f.dir(0, 0, 1);
   // How far the bag stands out at a height (0 top .. 1 bottom), as softBag fills it.
-  const depth = (t) => d * lerp(0.62, 1.0, smooth01(0, 0.35, t / 0.62)) * lerp(0.82, 1, smooth01(0.05, 0.7, t));
+  const depth = (t) => d * lerp(0.76, 1, Math.min(1, Math.max(0, (t - 0.07) / 0.62)));
+  // (Over its rounded top first.)
+  const over = (x, up) => [f.point(x, up, 0.22 * d), f.point(x, up - 0.003, 0.52 * d), f.point(x, up - 0.013, 0.7 * d + up)];
   if (flap) {
     // The flap over the top, down the outside to its edge two thirds of the way.
     b.part();
     const from = b.count;
-    const n = 7;
-    const path = [];
+    const n = 6;
+    const path = over(0, 0.004);
     for (let i = 0; i <= n; i++) {
-      const t = 0.02 + 0.6 * (i / n);
+      const t = 0.075 + 0.545 * (i / n);
       path.push(f.point(0, -h * t, depth(t) + 0.004));
     }
-    b.strap(path, w * 0.93, 0.004, () => out);
+    const top = f.dir(0, 1, 0.1).normalize(),
+      edge = f.dir(0, 1, 1).normalize();
+    b.strap(path, w * 0.93, 0.004, (p, k) => (k < 2 ? top : k === 2 ? edge : out));
     if (painted) layFlat(b, from, f, w * 0.93, -h * 0.02, -h * 0.62, stencil ? PACK_UV.flapUS : PACK_UV.flap);
     else b.recolor((x, y, z, nx, ny, nz, c) => c.multiplyScalar(0.94), from);
   }
@@ -1205,7 +1566,7 @@ export function backpack(b, f, { w, h, d, color, cell = CELL.duck, lod = 0, roun
       b.material(CELL.webbing);
       b.paint(strapColor ?? color);
       b.part();
-      b.strap([f.point(x, -0.03, d * 0.86 + 0.009), f.point(x, -h * 0.4, d + 0.01), f.point(x, -h * 0.66, d + 0.0095), f.point(x, -h * 0.76, d + 0.007), f.point(x, -h * 0.84, d + 0.0045)], 0.022, 0.003, () => out);
+      b.strap([...over(x, 0.0085), ...[0.09, 0.2, 0.36, 0.52].map((t) => f.point(x, -h * t, depth(t) + 0.0095)), f.point(x, -h * 0.66, d + 0.0095), f.point(x, -h * 0.76, d + 0.007), f.point(x, -h * 0.84, d + 0.0045)], 0.022, 0.003, (p, k) => (k < 2 ? f.dir(0, 1, 0.1) : k === 2 ? f.dir(0, 0.7, 0.7) : out));
       // (The end, turned back through the buckle and tipped with brass.)
       b.strap([f.point(x + 0.002, -h * 0.74, d + 0.0105), f.point(x + 0.004, -h * 0.8, d + 0.0115), f.point(x + 0.005, -h * 0.855, d + 0.009)], 0.02, 0.0025, () => out);
       b.material(CELL.metal);
@@ -1229,9 +1590,17 @@ export function veshmeshok(b, f, st, lod, g = null) {
   // The tuft of the mouth above the tie, and the tie.
   b.material(CELL.duck);
   b.part();
-  f.cyl(b, [0, -0.04, 0.045], [0, 0.0, 0.05], 0.03, 0.042, { seg: 10 });
-  b.paint(new THREE.Color(st.bag).multiplyScalar(0.7));
-  f.cyl(b, [0, -0.048, 0.045], [0, -0.036, 0.045], 0.036, 0.036, { seg: 10 });
+  const o = f.dir(1, 0, 0).toArray();
+  const ring = (y, rx, rz) => ({ c: f.point(0, y, 0.026), rx, rz, side: o });
+  // (Gathered in folds, open at the top.)
+  b.tube([ring(-0.05, 0.036, 0.02), ring(-0.036, 0.03, 0.018), ring(-0.016, 0.044, 0.024), ring(0.004, 0.05, 0.027), ring(0.002, 0.044, 0.021), ring(-0.02, 0.026, 0.012), ring(-0.02, 0.0004, 0.0004)], {
+    seg: 16,
+    disp: (k, a) => (k > 0 && k < 5 ? 0.003 * Math.sin(a * 8) : 0),
+    shade: (k, a) => (k > 4 ? 0.35 : k === 0 ? 0.6 : 0.88 + 0.16 * Math.sin(a * 8)),
+  });
+  b.paint(new THREE.Color(st.bag).multiplyScalar(0.62));
+  b.part();
+  b.tube([ring(-0.044, 0.034, 0.021), ring(-0.042, 0.0375, 0.0245), ring(-0.03, 0.0375, 0.0245), ring(-0.028, 0.034, 0.021)], { seg: 14 });
   if (!g) return;
   // The straps: from the tied mouth over each shoulder, under the arm and
   // back to the sack's lower corners.
@@ -1244,10 +1613,9 @@ export function veshmeshok(b, f, st, lod, g = null) {
       g,
       [
         { x: sd * 0.035, y: yN + 0.03, side: 1 },
-        { x: sd * 0.085, y: 1.478, side: 1 },
-        { x: sd * 0.105, y: 1.44, side: -1 },
-        { x: sd * 0.135, y: 1.33, side: -1 },
-        { t: sd > 0 ? -0.25 : PI + 0.25, y: 1.2 },
+        ...overShoulder(sd, 0.103, 0.09).reverse(),
+        { x: sd * 0.122, y: 1.34, side: -1 },
+        { t: sd > 0 ? -0.35 : PI + 0.35, y: 1.22 },
         { x: sd * 0.12, y: f.p.y - 0.33, side: 1 },
       ],
       0.028,
@@ -1322,22 +1690,17 @@ export function bandolier(b, g, st, { lod = 0, kind = 'US', color }) {
       ? [
           { x: -0.11, y: 1.0, side: -1 },
           { x: -0.09, y: 1.2, side: -1 },
-          { x: -0.06, y: 1.42, side: -1 },
-          { t: PI * 0.62, y: 1.49 },
-          { t: PI * 0.38, y: 1.49 },
-          { x: 0.06, y: 1.42, side: -1 },
+          ...roundNeck(0.068),
           { x: 0.09, y: 1.2, side: -1 },
           { x: 0.11, y: 1.0, side: -1 },
         ]
       : [
-          { t: PI - 0.1, y: 1.46 },
-          { x: -0.08, y: 1.38, side: -1 },
+          ...overShoulder(-1, 0.09, 0.08).reverse(),
           { x: 0.05, y: 1.22, side: -1 },
           { x: 0.15, y: 1.06, side: -1 },
           { t: 0.4, y: 1.02 },
           { x: 0.05, y: 1.22, side: 1 },
-          { x: -0.06, y: 1.4, side: 1 },
-          { t: PI - 0.1, y: 1.46 },
+          { x: -0.078, y: 1.42, side: 1 },
         ];
   b.material(CELL.cotton);
   b.paint(color);
@@ -1345,13 +1708,19 @@ export function bandolier(b, g, st, { lod = 0, kind = 'US', color }) {
   if (lod) return;
   // Pockets along the front run.
   const front = path.filter((q) => Math.sin(q.t) < -0.2 && q.y < 1.42 && q.y > 1.0);
-  const nPk = kind === 'FJ' ? 6 : 3;
+  const nPk = kind === 'FJ' ? 12 : 4;
   for (let i = 0; i < nPk; i++) {
-    const q = front[Math.floor(((i + 0.5) / nPk) * front.length)];
+    const k = Math.floor(((i + 0.5) / nPk) * front.length);
+    const q = front[k];
     if (!q) continue;
-    const f = torsoFrame(g, q.t, q.y, 0.008, { plumb: false });
-    pouch(b, f.sub(0, 0.03, 0), { w: kind === 'FJ' ? 0.045 : 0.06, h: 0.06, d: 0.022, flap: 0.4, color, cell: CELL.cotton, fastener: 'snap', lod, r: 0.005 });
-    if (kind === 'FJ') pouch(b, f.sub(0, 0.03, 0), { w: 0.045, h: 0.06, d: 0.022, flap: 0.4, color, cell: CELL.cotton, fastener: 'snap', lod, r: 0.005 });
+    // (Square on the strap, whichever way it runs there.)
+    const f = torsoFrame(g, q.t, q.y, q.h + 0.009, { plumb: false }).hold();
+    const run = front[Math.min(front.length - 1, k + 1)].p.clone().sub(front[Math.max(0, k - 1)].p);
+    const across = run.dot(f.dir(1, 0, 0)),
+      down = -run.dot(f.dir(0, 1, 0));
+    const turn = Math.atan2(across * Math.sign(down || 1), Math.abs(down));
+    const h = kind === 'FJ' ? 0.058 : 0.074;
+    pouch(b, f.sub(0, 0, 0, 0, 0, turn).sub(0, h / 2, 0), { w: kind === 'FJ' ? 0.062 : 0.056, h, d: 0.014, flap: 0.42, color, cell: CELL.cotton, fastener: 'snap', lod, r: 0.007, bulge: 0.006 });
   }
 }
 
@@ -1391,9 +1760,7 @@ export function slungBag(b, g, { theta, y, w, h, d, color, strap = color, cell =
     [
       { t: theta, y: y - 0.005 },
       { x: xh * 0.35 + over * 0.02, y: lerp(y, 1.44, 0.5), side: 1 },
-      { x: over * 0.085, y: 1.44, side: 1 },
-      { t: over > 0 ? 0 : PI, y: 1.476 },
-      { x: over * 0.095, y: 1.43, side: -1 },
+      ...overShoulder(over, 0.092, 0.085).reverse(),
       { x: xh * 0.4, y: lerp(y, 1.43, 0.45), side: -1 },
       { x: xh * 0.95, y: y + 0.07, side: -1 },
       { t: over > 0 ? PI : 0, y: y + 0.025 },
@@ -1467,17 +1834,14 @@ export function ammoBelt(b, g, { lod = 0, brass = 0x7c6634, bullet = 0x4a3a2c, l
   const cps = [
     { x: -0.1, y: 1.13, side: -1 },
     { x: -0.088, y: 1.3, side: -1 },
-    { x: -0.062, y: 1.43, side: -1 },
-    { t: PI * 0.62, y: 1.49 },
-    { t: PI * 0.38, y: 1.49 },
-    { x: 0.062, y: 1.43, side: -1 },
+    ...roundNeck(0.07),
     { x: 0.088, y: 1.3, side: -1 },
     { x: 0.1, y: 1.17, side: -1 },
   ];
   // The links: a dark band the rounds lie on (all there is of it from a distance).
   b.material(CELL.metal, lod ? 0.25 : 0);
   b.paint(lod ? brass : link);
-  torsoStrap(b, g, cps, lod ? 0.055 : 0.03, 0.004, { out: 0.006, lod });
+  torsoStrap(b, g, cps, lod ? 0.055 : 0.03, 0.004, { out: 0.006, lod, flat: !lod }); // (its edges are under the rounds)
   if (lod) return;
   // The rounds, 14 mm apart (7.92 mm cartridges are 12 mm across the rim).
   const path = torsoPath(g, cps, 0.012, 0.014);
@@ -1487,6 +1851,8 @@ export function ammoBelt(b, g, { lod = 0, brass = 0x7c6634, bullet = 0x4a3a2c, l
   b.bones(torsoWeights);
   b.part();
   for (let i = 1; i < path.length - 1; i++) {
+    // (Not under the collar, where they are out of sight.)
+    if (path[i].y > 1.468 || path[i].p.z > 0) continue;
     torsoNormal(path[i].t, path[i].y, n);
     t.copy(path[i + 1].p).sub(path[i - 1].p).normalize();
     // (Across the belt, bullets pointing the same way all along it.)
@@ -1496,35 +1862,118 @@ export function ammoBelt(b, g, { lod = 0, brass = 0x7c6634, bullet = 0x4a3a2c, l
     b.paint(brass);
     b.cylinder(p.clone().addScaledVector(x, -0.03), p.clone().addScaledVector(x, 0.02), 0.0056, 0.0052, { seg: 5 });
     b.paint(bullet);
-    b.cylinder(p.clone().addScaledVector(x, 0.02), p.clone().addScaledVector(x, 0.04), 0.004, 0.0012, { seg: 5 });
+    b.cylinder(p.clone().addScaledVector(x, 0.02), p.clone().addScaledVector(x, 0.04), 0.004, 0.0012, { seg: 5, caps: false }); // (closed by the case and its own point)
   }
 }
 
-// Leather holster on the belt (pistol butt up, flap closed).
+// Leather holster on the belt (pistol butt up, flap closed). kind 'US': the
+// M1916, long and tapered, its flap buttoned on a stud; 'GE': the hard-shell
+// P38 holster and its like, short, with a big rounded flap and a strap, and
+// the spare magazine's pocket down the front edge.
 export function holster(b, f, { color, lod = 0, kind = 'US' } = {}) {
   b.bones(rigidAt(f));
-  b.material(CELL.leather);
+  b.material(CELL.leather, 0.1);
   b.paint(color);
   b.part();
-  const len = kind === 'US' ? 0.22 : 0.17;
+  const len = kind === 'US' ? 0.235 : 0.18;
   const g = f.sub(0, 0, 0, 0, 0, kind === 'US' ? 0.15 : 0.05);
-  g.box(b, 0, -len / 2, 0.022, 0.065, len, 0.035, { r: 0.012 });
-  if (lod) return;
-  g.box(b, 0, -0.035, 0.041, 0.07, 0.07, 0.006, { r: 0.006 });
-  b.material(CELL.metal);
-  b.paint(0x5a5850);
-  g.cyl(b, [0, -0.06, 0.044], [0, -0.06, 0.047], 0.005, 0.0045, { seg: 8 });
+  if (lod === 2) {
+    g.box(b, 0, -len / 2, 0.022, 0.065, len, 0.035);
+    return;
+  }
+  if (kind === 'US') {
+    filled(b, g, { w: 0.088, h: len, d: 0.024, r: 0.018, rt: 0.012, rb: 0.014, bulge: 0.009, taper: 0.5, lod });
+    if (lod) return;
+    b.part();
+    flapOver(b, g, { y: 0.002, w: 0.09, d: 0.026, fh: 0.095, r: 0.018, bulge: 0.008, shape: 'point', side: 0.45 });
+    b.material(CELL.metal);
+    b.paint(0x8a7440);
+    button(b, g, 0, -0.082, 0.0345, 0.0052, { h: 0.0034, seg: 8, dome: true });
+  } else {
+    filled(b, g, { w: 0.115, h: len, d: 0.032, r: 0.022, rt: 0.018, rb: 0.016, bulge: 0.008, taper: 0.4, round: true, lod });
+    if (lod) return;
+    b.part();
+    flapOver(b, g, { y: 0.002, w: 0.118, d: 0.034, fh: 0.108, r: 0.022, bulge: 0.008, shape: 'round', side: 0.72 });
+    b.part();
+    filled(b, g, { x: 0.058, y: -0.03, w: 0.026, h: 0.115, d: 0.026, r: 0.008, rb: 0.008, bulge: 0.003 });
+    const out = g.dir(0, 0, 1);
+    b.part();
+    b.strap([g.point(0, -0.08, 0.0425), g.point(0, -0.115, 0.043), g.point(0, -0.142, 0.0405)], 0.015, 0.0028, () => out);
+    b.material(CELL.metal);
+    b.paint(0x5a5850);
+    button(b, g, 0, -0.124, 0.0455, 0.0045, { h: 0.0028, seg: 7, dome: true });
+  }
 }
 
-// Binocular case (German 6x30 in black bakelite / leather; US M17 canvas-leather).
-export function binocularCase(b, f, { color, lod = 0 } = {}) {
+// Binocular case (German 6x30 in black bakelite / leather; US M17 canvas-leather):
+// 13 cm high, tapering up a little, a domed lid with a strap. g: the garment,
+// when the case hangs on the chest from its strap round the neck.
+export function binocularCase(b, f, { color, lod = 0, g = null } = {}) {
   b.bones(rigidAt(f));
-  b.material(CELL.leather);
+  b.material(CELL.leather, 0.1);
   b.paint(color);
   b.part();
-  f.box(b, 0, -0.07, 0.035, 0.12, 0.13, 0.065, { r: 0.018 });
+  if (lod === 2) return f.box(b, 0, -0.07, 0.035, 0.12, 0.13, 0.065);
+  filled(b, f, { y: -0.016, w: 0.118, h: 0.122, d: 0.05, r: 0.026, rt: 0.01, rb: 0.012, bulge: 0.007, taper: -0.12, round: true, lod, from: lod ? 0 : 0.012 });
   if (lod) return;
-  f.box(b, 0, -0.012, 0.035, 0.124, 0.025, 0.069, { r: 0.008 });
+  b.part();
+  filled(b, f, { w: 0.126, h: 0.036, d: 0.055, r: 0.028, rt: 0.018, rb: 0.002, bulge: 0.006, round: true });
+  const out = f.dir(0, 0, 1);
+  b.part();
+  b.strap([f.point(0, -0.014, 0.0595), f.point(0, -0.05, 0.0605), f.point(0, -0.078, 0.0605)], 0.016, 0.0026, () => out);
+  b.material(CELL.metal);
+  b.paint(0x5a5850);
+  button(b, f, 0, -0.064, 0.0632, 0.0045, { h: 0.0028, seg: 7, dome: true });
+  if (!g) return;
+  // The strap: from the case's sides up the chest and round behind the neck.
+  b.material(CELL.leather, 0.1);
+  b.paint(color);
+  // (Seen from the front the frame's right is his left.)
+  const l = f.point(0.058, -0.02, 0.012),
+    r = f.point(-0.058, -0.02, 0.012);
+  const at = (p) => ({ t: Math.atan2(p.z, p.x), y: p.y });
+  torsoStrap(b, g, [at(l), ...roundNeck(0.07).reverse(), at(r)], 0.014, 0.0025, { out: 0.003 });
+}
+
+// US Mk II fragmentation grenade hung by its lever: the serrated egg, the
+// fuze, the lever down its side and the ring. The frame is at the top of the
+// lever's hook, on the strap or belt it hangs from; it lies against the body.
+export function fragGrenade(b, f, { side = 1, lean = 0.1 } = {}) {
+  b.bones(rigidAt(f));
+  const g = f.sub(0, 0, 0.0245, 0, 0, side * lean);
+  b.material(CELL.paint);
+  b.paint(0x4a4c36);
+  b.part();
+  // 5.7 x 8.9 cm: rows and columns of blocks with grooves between them.
+  const us = [],
+    vs = [];
+  for (let i = 0; i <= 16; i++) us.push(i);
+  for (let j = 0; j <= 10; j++) vs.push(j);
+  b.grid(
+    us,
+    vs,
+    (i, j, o) => {
+      const pol = 0.18 + ((PI - 0.36) * j) / 10,
+        az = (i / 16) * 2 * PI;
+      const cut = j > 1 && j < 9 && (i % 2 || j % 2 === 0) ? 0.0024 : 0;
+      const r = 0.0275 * Math.pow(Math.sin(pol), 0.8) - cut;
+      o.copy(g.point(Math.sin(az) * r, -0.05 + Math.cos(pol) * 0.036, -Math.cos(az) * r, o));
+    },
+    { center: g.point(0, -0.05, 0), wrapU: true, shade: (i, j) => (j > 1 && j < 9 && (i % 2 || j % 2 === 0) ? 0.5 : 1.08) },
+  );
+  b.material(CELL.metal);
+  b.paint(0x55524a);
+  b.part();
+  g.cyl(b, [0, -0.017, 0], [0, 0.004, 0], 0.0105, 0.009, { seg: 8 });
+  g.box(b, 0, 0.007, 0.001, 0.013, 0.01, 0.019, { r: 0.003 });
+  // The lever, bent over the fuze and down outside.
+  b.paint(0x5d5c46);
+  const out = g.dir(0, 0, 1);
+  b.strap([g.point(side * 0.004, 0.0125, -0.006), g.point(side * 0.006, 0.0125, 0.012), g.point(side * 0.012, -0.006, 0.02), g.point(side * 0.016, -0.03, 0.0295), g.point(side * 0.018, -0.07, 0.0285)], 0.0115, 0.0016, (p, k) => (k < 2 ? g.dir(0, 1, 0) : out), { under: true });
+  // The ring of the pin.
+  const ring = [];
+  for (let i = 0; i <= 8; i++) ring.push({ c: g.point(-side * 0.02 + Math.cos((i / 8) * 2 * PI) * 0.0125, 0.0 + Math.sin((i / 8) * 2 * PI) * 0.0125, 0.005), rx: 0.0011, rz: 0.0011 });
+  b.tube(ring, { seg: 4, side: g.dir(0, 0, 1).toArray() });
 }
 
 // A slim knife in a scabbard (US M3 trench knife in the M6 leather scabbard,
@@ -1547,16 +1996,48 @@ export function knife(b, bone, a, c, { color = 0x4a3020, lod = 0 } = {}) {
 // 32-round magazine), US Thompson three-cell 30-round pouch, Soviet PPSh drum pouch.
 export function magPouch(b, f, { kind = 'MP40', color, lod = 0, metal = 0x56544c }) {
   if (kind === 'drum') {
+    // A round canvas bag 22 cm across, its lid folded over the top to a button.
     b.bones(rigidAt(f));
     b.material(CELL.duck);
     b.paint(color);
     b.part();
-    f.cyl(b, [0, -0.1, 0.0], [0, -0.1, 0.05], 0.11, 0.11, { seg: lod ? 8 : 18 });
-    if (!lod) {
-      f.box(b, 0, -0.025, 0.05, 0.12, 0.05, 0.006, { r: 0.004 });
-      b.material(CELL.metal);
-      b.paint(metal);
-      f.cyl(b, [0, -0.04, 0.053], [0, -0.04, 0.056], 0.004, 0.004, { seg: 8 });
+    if (lod === 2) return f.cyl(b, [0, -0.1, 0.0], [0, -0.1, 0.05], 0.11, 0.11, { seg: 8 });
+    const R = 0.108,
+      D = 0.056,
+      cy = -0.1;
+    const n = lod ? 9 : 20;
+    const ring = lod ? [[1, 0], [1, 0.6], [0.8, 1], [0, 1.05]] : [[0.97, 0], [1, 0.12], [1, 0.72], [0.96, 0.9], [0.86, 1], [0.45, 1.09], [0, 1.12]];
+    const us = [];
+    for (let i = 0; i <= n; i++) us.push((i / n) * 2 * PI);
+    b.grid(
+      us,
+      ring.map((_, j) => j),
+      (a, j, o) => o.copy(f.point(Math.sin(a) * R * ring[j][0], cy + Math.cos(a) * R * ring[j][0], D * ring[j][1], o)),
+      { center: f.point(0, cy, 0), wrapU: true, shade: (i, j) => (j === 0 ? 0.6 : 1) },
+    );
+    if (lod) return;
+    // The lid: a wide tongue over the top and down the face.
+    b.part();
+    const rows = [
+      [cy + R * 0.985 + 0.003, 0.0, 0.062],
+      [cy + R * 0.985 + 0.004, D * 0.7, 0.064],
+      [cy + R * 0.93 + 0.003, D * 0.95 + 0.003, 0.066],
+      [cy + R * 0.7, D * 1.045 + 0.003, 0.064],
+      [cy + R * 0.42, D * 1.09 + 0.003, 0.05],
+      [cy + R * 0.28, D * 1.1 + 0.003, 0.026],
+      [cy + R * 0.28, D * 1.1 - 0.0005, 0.026],
+    ];
+    b.grid([-1, -0.96, -0.4, 0.4, 0.96, 1], [0, 1, 2, 3, 4, 5, 6], (u, j, o) => o.copy(f.point(u * rows[j][2], rows[j][0] - (j < 3 ? 0.028 * u * u : 0), rows[j][1] - (Math.abs(u) === 1 ? 0.0035 : 0), o)), { center: f.point(0, cy, 0), shade: (i, j) => (i === 0 || i === 5 || j === 6 ? 0.55 : 1) });
+    b.part();
+    b.material(CELL.paint, 0.2);
+    b.paint(0x2e2b22);
+    button(b, f, 0, cy + R * 0.38, D * 1.1 + 0.003, 0.008, { seg: 8 });
+    // Belt loops.
+    b.material(CELL.duck);
+    b.paint(color);
+    for (const x of [-0.05, 0.05]) {
+      b.part();
+      b.strap([f.point(x, 0.012, 0.006), f.point(x, -0.03, 0.007), f.point(x, -0.06, 0.004)], 0.026, 0.0028, () => f.dir(0, 0, 1));
     }
     return;
   }
@@ -1565,73 +2046,66 @@ export function magPouch(b, f, { kind = 'MP40', color, lod = 0, metal = 0x56544c
   const h = kind === 'MP40' ? 0.2 : 0.21;
   if (lod) return pouch(b, f, { w: cw * cells, h, d: 0.035, color, lod, cell: CELL.duck });
   for (let i = 0; i < cells; i++) {
-    const g = f.sub((i - 1) * cw, 0, 0);
-    pouch(b, g, { w: cw - 0.002, h, d: 0.034, flap: 0.22, color, cell: CELL.duck, fastener: kind === 'MP40' ? 'strap' : 'snap', lod, r: 0.006, metal });
+    // (Round the hip a little, each cell set back from the middle one.)
+    const g = f.sub((i - 1) * cw, 0, i === 1 ? 0 : -0.002, 0, (i - 1) * 0.1, 0);
+    pouch(b, g, { w: cw - 0.0015, h, d: 0.03, flap: 0.24, color, cell: CELL.duck, fastener: kind === 'MP40' ? 'strap' : 'snap', lod, r: 0.009, bulge: 0.005, metal });
   }
 }
 
 // German K98 cartridge pouches (M1911): three joined leather pockets, each
-// for two 5-round clips; 20 x 10 x 4 cm overall.
+// for two 5-round clips; 20 x 10 x 4 cm overall. Each lid comes over the top
+// and is held by a strap from below, over a stud.
 export function k98Pouches(b, f, st, lod) {
   if (lod) {
     pouch(b, f, { w: 0.2, h: 0.1, d: 0.042, color: st.leather, cell: CELL.leather, lod });
     return;
   }
   for (let i = 0; i < 3; i++) {
-    const g = f.sub((i - 1) * 0.066, 0, 0);
-    b.bones(rigidAt(g));
-    b.material(CELL.leather);
-    b.paint(st.leather);
-    b.part();
-    g.box(b, 0, -0.05, 0.02, 0.06, 0.09, 0.04, { r: 0.008 });
-    // Domed flap over the top, buttoned underneath by a strap.
-    b.part();
-    g.box(b, 0, -0.004, 0.022, 0.064, 0.012, 0.046, { r: 0.006 });
-    g.box(b, 0, -0.03, 0.043, 0.064, 0.05, 0.005, { r: 0.003 });
-    g.box(b, 0, -0.07, 0.044, 0.012, 0.045, 0.003, { r: 0.001 });
-    b.material(CELL.metal);
-    b.paint(0x4a4a44);
-    g.ell(b, 0, -0.088, 0.045, 0.004, 0.004, 0.002, { nu: 6, nv: 3 });
+    const g = f.sub((i - 1) * 0.0665, 0, i === 1 ? 0 : -0.003, 0, (i - 1) * 0.12, 0);
+    pouch(b, g, { w: 0.0625, h: 0.094, d: 0.034, flap: 0.6, color: st.leather, cell: CELL.leather, fastener: 'strap', r: 0.007, bulge: 0.004, metal: 0x66665e });
   }
   // D-ring for the Y-strap hook.
+  b.bones(rigidAt(f));
   b.material(CELL.metal);
-  b.paint(0x55554e);
-  f.box(b, 0.066, 0.012, 0.03, 0.016, 0.014, 0.003, { r: 0.002 });
+  b.paint(0x66665e);
+  wireBuckle(b, f, 0, 0.012, 0.012, 0.022, 0.018, { t: 0.0028, tongue: false });
 }
 
 // Soviet two-cell Mosin cartridge pouch (leather or kirza): 15 x 10 x 4.5 cm.
 export function mosinPouch(b, f, st, lod) {
-  b.bones(rigidAt(f));
-  b.material(CELL.leather);
-  b.paint(st.pouch);
-  b.part();
-  f.box(b, 0, -0.05, 0.022, 0.13, 0.095, 0.044, { r: 0.008 });
-  if (lod) return;
-  b.part();
-  f.box(b, 0, -0.004, 0.024, 0.134, 0.012, 0.05, { r: 0.005 });
-  for (const s of [-1, 1]) {
-    f.box(b, s * 0.032, -0.03, 0.047, 0.062, 0.05, 0.005, { r: 0.003 });
-    b.material(CELL.metal);
-    b.paint(0x5a564a);
-    f.ell(b, s * 0.032, -0.05, 0.05, 0.004, 0.004, 0.002, { nu: 6, nv: 3 });
-    b.material(CELL.leather);
-    b.paint(st.pouch);
+  if (lod) {
+    pouch(b, f, { w: 0.13, h: 0.095, d: 0.044, color: st.pouch, cell: CELL.leather, lod });
+    return;
   }
+  for (const s of [-1, 1]) {
+    const g = f.sub(s * 0.0335, 0, 0, 0, s * 0.07, 0);
+    pouch(b, g, { w: 0.0655, h: 0.098, d: 0.036, flap: 0.55, color: st.pouch, cell: CELL.leather, fastener: 'strap', r: 0.008, bulge: 0.005, metal: 0x6f6a58 });
+  }
+  // The loop at the back for the shoulder straps' ring.
+  b.bones(rigidAt(f));
+  b.material(CELL.metal);
+  b.paint(0x6f6a58);
+  wireBuckle(b, f, 0, 0.012, 0.01, 0.022, 0.018, { t: 0.0028, tongue: false });
 }
 
-// Grenades: a German M24 stick grenade tucked behind the belt, or a Soviet
-// grenade pouch.
+// A German M24 stick grenade tucked behind the belt: the can with its crimped
+// lid and base (6.6 x 7.5 cm), the turned beech handle, the screw cap.
 export function stickGrenade(b, f, lod) {
+  const g = f.sub(0, 0, 0, 0.09, 0, 0.07);
   b.bones(rigidAt(f));
-  b.material(CELL.paint);
+  b.material(CELL.paint, 0.15);
   b.paint(0x4c4f44);
   b.part();
-  f.cyl(b, [0, 0.09, 0.03], [0, 0.16, 0.03], 0.03, 0.03, { seg: lod ? 6 : 12 });
+  const o = g.dir(1, 0, 0).toArray();
+  const turned = (z, rows, seg) => b.tube(rows.map(([y, r]) => ({ c: g.point(0, y, z), rx: r, rz: r, side: o })), { seg });
+  turned(0.03, lod ? [[0.088, 0.001], [0.088, 0.032], [0.163, 0.032], [0.163, 0.001]] : [[0.084, 0.012], [0.086, 0.028], [0.09, 0.0325], [0.0945, 0.0318], [0.157, 0.0318], [0.162, 0.0325], [0.164, 0.03], [0.1625, 0.027], [0.1625, 0.0004]], lod ? 6 : 12);
   if (lod) return;
-  b.material(CELL.leather);
-  b.paint(0x7a5a38);
-  f.cyl(b, [0, -0.14, 0.022], [0, 0.09, 0.03], 0.013, 0.013, { seg: 8 });
+  b.material(CELL.paint, 0.1);
+  b.paint(0x80623e);
+  b.part();
+  turned(0.03, [[-0.125, 0.0125], [-0.09, 0.0118], [-0.02, 0.0112], [0.05, 0.012], [0.086, 0.0145]], 9);
   b.material(CELL.metal);
   b.paint(0x5a5a54);
-  f.cyl(b, [0, -0.15, 0.022], [0, -0.13, 0.022], 0.015, 0.015, { seg: 8 });
+  b.part();
+  turned(0.03, [[-0.15, 0.0002], [-0.15, 0.0125], [-0.147, 0.0145], [-0.128, 0.0145], [-0.126, 0.012]], 9);
 }

@@ -13,10 +13,10 @@ import { B, BIND, HEAD_CENTER } from './soldierRig.js';
 import { SkinBuilder, torsoWeights, armWeights, legWeights, rigid, smooth01, weightsAt } from './soldierGeo.js';
 import { CELL, CAMO_GREY } from './soldierMaterials.js';
 import { camoCell, CAMO_BASE } from './soldierCamo.js';
-import { buildTorsoGarment, buildSeat, buildSleeve, buildElbowPatch, buildTrouserLeg, buildKneePatch, buildThighPocket, legDrape, trouserRows, bodySpheres, garmentPoint, garmentOffset, garmentFolds, torsoPoint, torsoNormal, torsoTheta, chainPoint, armChain, legChain, interpRows, frontness, backness, hash1, noise3, lerp, TORSO_ROWS } from './soldierBody.js';
+import { buildTorsoGarment, buildSeat, buildSleeve, sleevePoint, buildElbowPatch, buildTrouserLeg, buildKneePatch, buildThighPocket, legDrape, trouserRows, bodySpheres, garmentPoint, garmentOffset, garmentFolds, torsoPoint, torsoNormal, torsoTheta, chainPoint, armChain, legChain, interpRows, frontness, backness, hash1, noise3, lerp, TORSO_ROWS } from './soldierBody.js';
 import { buildBoot, buildLegging, buildGaiter, buildPuttee } from './soldierFeet.js';
 import { buildHead, buildNeck, buildHand, buildForearm } from './soldierHead.js';
-import { Frame, torsoFrame, torsoBand, torsoStrap, rigidAt, pouch, buckle, starDecal } from './soldierGear.js';
+import { Frame, torsoFrame, torsoBand, torsoStrap, overShoulder, drawnIn, layOver, overAt, rigidAt, pouch, buckle, button, wireBuckle, starDecal } from './soldierGear.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const PI = Math.PI;
@@ -162,7 +162,8 @@ export class Outfit {
     ({ color, cell } = this.cloth(color, cell));
     b.material(cell);
     b.paint(color);
-    const end = rolled ? 0.235 + 0.02 * this.r() : 0.555;
+    // (Rolled: to just under the elbow, two or three turns of the cuff.)
+    const end = rolled ? 0.352 + 0.02 * this.r() : 0.555;
     for (const s of [-1, 1]) buildSleeve(b, s, { lod: this.lod, bulk, cuff, end, roll: rolled ? 0.009 : 0, seed: this.variant * 3 + s, cuffColor, wide });
     if (rolled) this.info.rolled = end;
     this.sleeveCut = { bulk, wide };
@@ -178,26 +179,21 @@ export class Outfit {
   }
 
   // ---- collars -----------------------------------------------------------
-  // kind: 'stand' (Soviet M43, closed), 'standFall' (German, closed), 'fold'
-  // (shirt-style, lying on the shoulders), 'knit' (rolled knit), 'open'
-  // (jacket open at the neck over the shirt collar). The neck is ~6.4 cm in
-  // radius at the collar (40 cm round); a collar stands ~5 mm off it.
-  collarRing(a, y, r) {
-    // Collar band ring point: a = 0 at the front, + toward the soldier's right.
-    return new THREE.Vector3(Math.sin(a) * r * 1.03, y, 0.021 - Math.cos(a) * r);
-  }
-  // A frame on the collar's outer face (for collar tabs).
-  collarFrame(a, y, out = 0.001) {
-    const c = this.collarSpec || { y0: 1.47, y1: 1.51, r0: 0.071, r1: 0.067 };
-    const t = (y - c.y0) / (c.y1 - c.y0);
-    const r = lerp(c.r0, c.r1, t) + 0.0015 + out;
-    const p = this.collarRing(a, y, r);
-    const n = V(Math.sin(a), 0.15, -Math.cos(a)).normalize();
-    const X = new THREE.Vector3().crossVectors(V(0, 1, 0), n).normalize();
-    const Y = new THREE.Vector3().crossVectors(n, X);
-    return new Frame(p, new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, n)));
-  }
-  collar(kind, color, { cell = null, h = 0.04, open = 0, shirt = null } = {}) {
+  // A collar has two parts: the stand, a band sewn to the neckline of the
+  // garment and leaning in to the neck (40 cm round, ~6.4 cm in radius), and
+  // the fall, folded over the stand's top edge and lying on the shoulders,
+  // with its points at the front.
+  //   kind: 'stand' (Soviet M43: no fall, closed by two buttons, the white
+  // liner showing above it), 'standFall' (German, closed at the throat),
+  // 'fold' (shirt style: longer points, open at the throat), 'open' (a jacket
+  // worn open: the fall and, below its notch, the lapels, the shirt between
+  // them), 'knit' (rib-knit band).
+  // opts: tip [x, y]: where the points lie on the chest; gap: half the opening
+  // at the throat, as an angle round the neck; open (kind 'open'): where the
+  // lapels part, as a height; lapel: how wide the lapels are (m); shirt: the
+  // color of the shirt in the opening; tie: of a necktie.
+  //   Angles round the neck: 0 in front, + to the soldier's right, PI behind.
+  collar(kind, color, { cell = null, tip = [0.05, 1.43], gap = 0.1, open = 1.36, lapel = 0.06, shirt = null, tie = null, wide = 0, liner = null } = {}) {
     const b = this.b;
     const lod = this.lod;
     const g = this.g || {};
@@ -205,84 +201,268 @@ export class Outfit {
     if (cell !== null) b.material(cell);
     b.paint(color);
     b.bones(torsoWeights);
-    b.part();
-    const seg = [24, 12, 7][lod];
-    const y0 = 1.468;
+    // (Far off, a band is enough.)
+    const seg = [26, 12, 6][lod];
     const thetaOf = (a) => Math.atan2(-Math.cos(a), Math.sin(a));
-    // Band round the neck from the garment up; gap: half-angle of the front opening.
-    const band = (yb0, yb1, r0, r1, gap) => {
-      const us = [];
-      for (let i = 0; i <= seg; i++) us.push(gap + ((2 * PI - 2 * gap) * i) / seg);
-      b.grid(
-        us,
-        [0, 0.15, 0.85, 1],
-        (a, v, o) => {
-          const y = lerp(yb0, yb1, v);
-          const r = lerp(r0, r1, v) + (v > 0.1 && v < 0.9 ? 0.0015 : 0);
-          o.copy(this.collarRing(a, y, r));
-        },
-        { center: V(0, (yb0 + yb1) / 2, 0.021), wrapU: gap === 0 },
-      );
-      // Inner face: the top edge has the thickness of the cloth.
-      if (lod < 2)
-        b.grid(
-          us,
-          [0, 1],
-          (a, v, o) => o.copy(this.collarRing(a, yb1 - 0.012 * v, r1 - 0.004)),
-          { center: V(0, yb1, 0.021), flip: true },
-        );
+    const wrap = (a) => a - 2 * PI * Math.round(a / (2 * PI));
+    const upright = kind === 'stand' || kind === 'knit';
+    if (kind === 'open') gap = Math.max(gap, 0.62);
+    // Where the collar is sewn on, and the stand's top edge.
+    // (Inside the garment's own top edge, wherever that is cut.)
+    const seam = (a, o, up = 0) => garmentPoint(g, thetaOf(a), Math.min((g.top ?? 1.505) - 0.008, upright ? 1.4945 - 0.006 * Math.cos(a) + 0.002 * Math.sin(a) ** 2 : 1.49 - 0.014 * Math.cos(a)) + up, o, 0.0005);
+    const top = (a, o, off = 0) => {
+      const c = Math.cos(a),
+        sn = Math.sin(a);
+      const y = upright ? 1.53 - 0.016 * c : 1.525 - 0.0205 * c;
+      const zf = upright ? 0.078 : 0.077;
+      const r = (c > 0 ? zf : upright ? 0.069 : 0.074) + off;
+      return o.set(sn * ((upright ? 0.071 : 0.0705) + off), y, 0.024 - c * r);
     };
-    // The fall: folded down from the band's top edge onto the garment.
-    const fall = (ytop, rtop, gap, edgeY) => {
+    const as = (g0, n = seg) => {
       const us = [];
-      for (let i = 0; i <= seg; i++) us.push(gap + ((2 * PI - 2 * gap) * i) / seg);
-      const tmp = new THREE.Vector3();
+      for (let i = 0; i <= n; i++) us.push(g0 + ((2 * PI - 2 * g0) * i) / n);
+      return us;
+    };
+    const p = new THREE.Vector3(),
+      q = new THREE.Vector3(),
+      n = new THREE.Vector3();
+    // The stand: outside, over the top edge (the thickness of the cloth), and
+    // down inside against the neck.
+    const stand = (g0, off, y1 = 1) => {
       b.part();
       b.grid(
-        us,
-        [0, 0.35, 1],
+        as(g0),
+        lod === 2 ? [0, 1] : upright ? [0, 0.12, 0.5, 0.92, 1, 1.1, 1.6] : [0, 0.12, 0.45, 0.8],
         (a, v, o) => {
-          const top = this.collarRing(a, ytop + 0.002, rtop + 0.004);
-          const ye = edgeY(a);
-          garmentPoint(g, thetaOf(a), Math.min(1.5, ye), tmp, 0.004);
-          // Lift the middle so the fall rolls over instead of lying flat.
-          o.copy(top).lerp(tmp, v);
-          o.addScaledVector(V(Math.sin(a), 0, -Math.cos(a)), 0.006 * Math.sin(v * PI));
+          // (Deeper at a distance, where the garment's edge is cut coarser.)
+          seam(a, p, lod ? -0.022 : -0.006);
+          top(a, q, off);
+          if (v <= 1) {
+            o.copy(p).lerp(q, v * y1);
+            // (Standing up before it leans in.)
+            const belly = (upright ? 0.007 : 0.004) * Math.sin(v * PI) + (v > 0.1 && v < 0.95 ? 0.001 : 0);
+            o.x += Math.sin(a) * belly;
+            o.z -= Math.cos(a) * belly;
+          } else {
+            o.copy(q);
+            const d = v < 1.2 ? 0.0024 : 0.005;
+            o.x -= Math.sin(a) * d;
+            o.z += Math.cos(a) * d;
+            o.y -= v < 1.2 ? 0.0006 : 0.022;
+          }
         },
-        { center: V(0, 1.45, 0.02) },
+        { center: V(0, 1.45, 0.021), normal: (pt, t) => t.set(pt.x, 0.02, pt.z - 0.02), shade: (i, j) => (j === 0 || (upright && i === 0) ? 0.6 : j === 6 ? 0.45 : j === 5 ? 0.8 : 1) },
       );
     };
-    if (kind === 'stand' || kind === 'standFall') {
-      const y1 = y0 + h;
-      this.collarSpec = { y0, y1, r0: 0.071, r1: 0.067 };
-      band(y0, y1, 0.071, 0.067, 0.045);
-      if (kind === 'standFall' && lod === 0) {
-        // Worn closed the fall covers the stand, its points down at the front.
-        fall(y1, 0.067, 0.07, (a) => y1 - 0.022 - 0.014 * Math.pow(Math.max(0, Math.cos(a)), 4));
+    // The fall's outer edge: from the point on the chest up over the shoulder
+    // and round behind.
+    const tipT = torsoTheta(tip[0], tip[1], -1);
+    const edgeY = (t) => (t < PI / 2 ? lerp(tip[1], 1.491 - wide * 0.4, smooth01(gap, PI / 2, t) ** 0.8) : lerp(1.491 - wide * 0.4, 1.4905 - wide, smooth01(PI / 2, PI, t)));
+    const fallAt = (a, v, lift, o) => {
+      a = wrap(a);
+      if (v < 0) {
+        // Inside the fold: down between the stand and the neck.
+        top(a, o, -0.003);
+        o.y -= v < -0.5 ? 0.014 : 0.0005;
+        return o;
       }
-    } else if (kind === 'fold' || kind === 'open' || kind === 'knit') {
-      const gap = kind === 'open' ? 0.5 + open * 0.3 : kind === 'knit' ? 0.12 : 0.1;
-      const y1 = y0 + (kind === 'knit' ? 0.045 : 0.026);
-      this.collarSpec = { y0, y1, r0: 0.073, r1: 0.069 };
-      band(y0, y1, kind === 'knit' ? 0.08 : 0.073, kind === 'knit' ? 0.074 : 0.069, gap);
-      if (lod < 2 && kind !== 'knit') {
-        // Collar points reach down the chest; an open collar lies wide as lapels.
-        fall(y1, 0.069, gap, (a) => {
-          const fr = Math.pow(Math.max(0, Math.cos(a)), 3);
-          return 1.47 - 0.035 * fr - open * 0.06 * fr;
-        });
+      const t = Math.abs(a),
+        s = a < 0 ? -1 : 1;
+      const d0 = Math.atan2(-Math.cos(gap), Math.sin(gap));
+      let th = Math.atan2(-Math.cos(t), Math.sin(t)) + (tipT - d0) * (1 - smooth01(gap, 1.5, t));
+      if (s < 0) th = PI - th;
+      garmentPoint(g, th, edgeY(t), q, 0.0045);
+      top(a, p, 0.0005);
+      p.y += 0.002;
+      const e = Math.pow(v, 0.9);
+      o.copy(p).lerp(q, e);
+      // Rolled over at the fold, then lying on the shoulders.
+      n.set(Math.sin(a), 0.75, -Math.cos(a)).normalize();
+      o.addScaledVector(n, 0.0075 * Math.sin(PI * Math.min(1, v)) ** 0.8 + lift);
+      // (Never inside the garment.)
+      const y = Math.min(o.y, 1.5);
+      garmentPoint(g, Math.atan2(o.z - 0.012, o.x), y, q, 0.004 + lift);
+      const r0 = Math.hypot(o.x, o.z - 0.012),
+        r1 = Math.hypot(q.x, q.z - 0.012);
+      if (o.y < 1.5 && r0 < r1) {
+        o.x *= r1 / r0;
+        o.z = 0.012 + ((o.z - 0.012) * r1) / r0;
       }
-      if (kind === 'open' && shirt && lod < 2) {
-        // The shirt's collar and front in the V.
-        b.paint(shirt);
+      return o;
+    };
+    this.fallAt = fallAt;
+    this.fallGap = gap;
+    const fall = () => {
+      b.part();
+      const us = as(gap);
+      // (The front edges and the outer edge turn down: the cloth's thickness.)
+      const N = us.length - 1;
+      const cols = lod ? us : [us[0], us[0] + 0.03, ...us.slice(1, N), us[N] - 0.03, us[N]];
+      const last = cols.length - 1;
+      b.grid(
+        cols,
+        lod ? [-0.2, 0, 0.5, 1] : [-1, -0.2, 0, 0.14, 0.45, 0.8, 0.97, 1],
+        (a, v, o, i) => {
+          fallAt(a, v, 0, o);
+          if (!lod && (i === 0 || i === last || v === 1)) o.addScaledVector(n.set(Math.sin(a), 0.6, -Math.cos(a)).normalize(), -0.0036);
+        },
+        { center: V(0, 1.42, 0.02), normal: (pt, t) => t.set(pt.x, 0.05, pt.z - 0.02), shade: (i, j) => (!lod && (i === 0 || i === last || j === 7) ? 0.55 : j === 6 ? 0.93 : j === 0 ? 0.5 : 1) },
+      );
+    };
+    if (upright) {
+      stand(kind === 'knit' ? 0.02 : 0, 0);
+      if (lod === 0 && kind === 'stand') {
+        // Its two small buttons.
+        b.material(CELL.metal);
+        b.paint(0x7a7250);
+        for (const v of [0.3, 0.76]) {
+          seam(-0.06, p, -0.004);
+          top(-0.06, q);
+          p.lerp(q, v);
+          p.z -= 0.0065 * Math.sin(v * PI) + 0.001;
+          b.part(false);
+          button(b, new Frame(p.clone(), new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), PI).multiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), -0.6))), 0, 0, 0, 0.0052, { h: 0.0032, seg: 8 });
+        }
+        if (cell !== null) b.material(cell);
+        b.paint(color);
+      }
+      if (lod === 0 && kind === 'stand') {
+        // The strip of white cotton basted inside it, a couple of millimetres
+        // of it showing: changed every day, in the field when there was time.
+        b.material(CELL.cotton);
+        b.paint(liner ?? 0xb9b4a2);
+        b.part(false);
+        b.grid(as(0.05), [0, 1], (a, v, o) => (top(a, o, -0.0034), (o.y += 0.0024 - 0.012 * v)), { normal: (pt, t) => t.set(pt.x, 0, pt.z - 0.02) });
+        b.grid(as(0.05), [0, 1], (a, v, o) => (top(a, o, -0.0028 - 0.0014 * v), (o.y += 0.0024)), { normal: (pt, t) => t.set(0, 1, 0) });
+        if (cell !== null) b.material(cell);
+        b.paint(color);
+      }
+      return;
+    }
+    if (kind === 'open' && lod < 2) this._lapels(color, cell, { open, lapel, shirt, tie, gap });
+    // (Hooked shut under a closed collar.)
+    stand(kind === 'standFall' ? 0.012 : gap + 0.05, 0);
+    if (lod < 2) fall();
+    b.bones(torsoWeights);
+  }
+
+  // The front of a jacket worn open: its lapels folded back on the chest, and
+  // in the opening the shirt with its own collar (and tie).
+  _lapels(color, cell, { open, lapel, shirt, tie }) {
+    const b = this.b;
+    const lod = this.lod;
+    const g = this.g;
+    const topY = 1.482;
+    // The fold of the lapel at a height: from the middle of the chest out to the neck.
+    const foldX = (v) => 0.004 + 0.05 * Math.pow(v, 1.15);
+    // (Over the jacket's own folds.)
+    const on = (x, y, lift, o) => {
+      const th = torsoTheta(x, y, -1);
+      return garmentPoint(g, th, y, o, lift + 0.0045 + (g.folded ? Math.max(0, garmentFolds(g, th, y)) : 0));
+    };
+    b.part();
+    b.material(shirt === null ? cell : CELL.wool);
+    if (shirt !== null) b.paint(shirt);
+    // The shirt front.
+    b.grid([-1, -0.5, -0.08, 0.08, 0.5, 1], lod ? [0, 0.5, 1] : [0, 0.2, 0.45, 0.7, 0.85, 1], (u, v, o) => on(u * (foldX(v) + 0.006), lerp(open, topY, v), 0.0012 + (Math.abs(u) < 0.1 ? 0.0016 : 0), o), { normal: (pt, t) => t.set(pt.x * 0.4, 0.1, -1) });
+    if (!lod) {
+      // Its collar: two points lying in the opening.
+      for (const s of [-1, 1]) {
         b.part();
-        band(y0 - 0.004, y0 + 0.03, 0.068, 0.063, 0.12);
-        const us = [];
-        for (let i = 0; i <= 6; i++) us.push(-0.75 + (1.5 * i) / 6);
-        b.grid(us, [1.38, 1.43, 1.47], (a, y, o) => garmentPoint(g, thetaOf(a), y, o, -0.003), { normal: (p) => V(p.x, 0, p.z - 0.02) });
+        const L = [[0.004, 1.476], [0.012, 1.462], [0.029, 1.434], [0.0305, 1.4325]],
+          R = [[0.05, 1.487], [0.052, 1.474], [0.05, 1.45], [0.049, 1.4485]];
+        b.grid([0, 0.05, 0.5, 1], [0, 1, 2, 3], (u, j, o, i) => on(s * lerp(L[j][0], R[j][0], u), lerp(L[j][1], R[j][1], u), i === 0 || j === 3 ? 0.002 : 0.006, o), { normal: (pt, t) => t.set(pt.x * 0.4, 0.2, -1), shade: (i, j) => (i === 0 || j === 3 ? 0.55 : 1) });
+      }
+      if (tie !== null) {
+        b.paint(tie);
+        b.material(CELL.cotton);
+        b.part();
+        b.grid([-1, 0, 1], [0, 1, 2, 3, 4], (u, j, o) => on(u * [0.011, 0.0085, 0.006, 0.013, 0.019][j], [1.478, 1.462, 1.455, 1.42, open][j], [0.006, 0.0075, 0.005, 0.0055, 0.003][j] - 0.003 * Math.abs(u), o), { normal: (pt, t) => t.set(0, 0.1, -1), shade: (i, j) => (j === 2 ? 0.6 : 1) });
+      } else {
+        b.material(CELL.paint, 0.2);
+        b.paint(0x4a3f2e);
+        const y = lerp(open, topY, 0.42);
+        const f = torsoFrame(g, torsoTheta(0.0005, y, -1), y, 0.003, { plumb: false });
+        button(b, f, 0, 0, 0, 0.0056, { seg: 7 });
       }
     }
-    b.bones(torsoWeights);
+    b.paint(color);
+    if (cell !== null) b.material(cell);
+    // The lapels: from the point where they part up to the notch under the collar.
+    for (const s of [-1, 1]) {
+      b.part();
+      const rows = lod ? [0, 0.5, 0.86, 1] : [0, 0.12, 0.35, 0.6, 0.82, 0.88, 0.94, 1];
+      const out = (v) => lapel * (v < 0.86 ? 0.1 + 0.9 * Math.pow(v / 0.86, 0.8) : lerp(0.92, 0.55, (v - 0.86) / 0.14));
+      const last = rows.length - 1;
+      b.grid(
+        lod ? [0, 1] : [0, 0.12, 0.5, 0.94, 1],
+        rows,
+        (u, v, o, i, j) => {
+          const x = foldX(v) + u * out(v),
+            y = lerp(open - 0.004, topY, v) - u * out(v) * 0.42;
+          const edge = !lod && (i === 4 || j === last);
+          on(s * x, y, edge ? 0.0015 : 0.005 + 0.004 * Math.sin(u * 2.6 + 0.4) * (0.4 + 0.6 * v), o);
+        },
+        { normal: (pt, t) => t.set(pt.x * 0.6, 0.15, -1), shade: (i, j) => (!lod && (i === 4 || j === last) ? 0.55 : i === 0 ? 0.85 : 1) },
+      );
+    }
+  }
+
+  // Flat cloth or thread sewn on (insignia): a shape given by its left and
+  // right outlines, rows of [x, y] from the top down in metres, laid on a
+  // surface by `on(x, y, lift, out)` (chestOn, sleeveOn, collarOn), in pieces
+  // of about a centimetre, so that it bends with what it is on (n: how many
+  // across, when that is not enough or too many). Nearest view only.
+  sew(on, L, R, color, { cell = CELL.duck, lift = 0.0018, n = 0, thick = false } = {}) {
+    if (this.lod > 0) return;
+    const b = this.b;
+    b.material(cell);
+    b.paint(color);
+    b.part(thick);
+    const wide = Math.max(...L.map((l, j) => Math.abs(R[j][0] - l[0])));
+    n ||= Math.max(1, Math.ceil(wide / 0.0125));
+    const us = [];
+    for (let i = 0; i <= n; i++) us.push(i / n);
+    const vs = [];
+    for (let j = 0; j < L.length - 1; j++) {
+      const m = Math.max(1, Math.ceil(Math.max(Math.abs(L[j][1] - L[j + 1][1]), Math.abs(R[j][1] - R[j + 1][1])) / 0.016));
+      for (let k = 0; k < m; k++) vs.push(j + k / m);
+    }
+    vs.push(L.length - 1);
+    const at = (M, v, k) => {
+      const j = Math.min(M.length - 2, Math.floor(v));
+      return lerp(M[j][k], M[j + 1][k], v - j);
+    };
+    const c = new THREE.Vector3(),
+      d = new THREE.Vector3();
+    const x = (L[0][0] + R[0][0]) / 2,
+      y = (L[0][1] + R[L.length - 1][1]) / 2;
+    const face = on(x, y, 0.02, d).sub(on(x, y, 0, c));
+    b.grid(us, vs, (u, v, o) => on(lerp(at(L, v, 0), at(R, v, 0), u), lerp(at(L, v, 1), at(R, v, 1), u), lift, o), { normal: (pt, t) => t.copy(face) });
+  }
+  // (Across the chest from the middle at x0, y0, which side of him: x0 > 0 his right.)
+  chestOn(x0, y0, tilt = 0) {
+    const g = this.g;
+    this.b.bones(torsoWeights);
+    const ct = Math.cos(tilt),
+      st = Math.sin(tilt);
+    return (x, y, lift, o) => {
+      // (x to the right as one looks at him: his left.)
+      const X = x0 - (x * ct - y * st),
+        Y = y0 + x * st + y * ct;
+      const th = torsoTheta(X, Y, -1);
+      return garmentPoint(g, th, Y, o, lift + overAt(g, th, Y) + (g.folded ? 0.9 * garmentFolds(g, th, Y) : 0));
+    };
+  }
+  sleeveOn(side, s) {
+    this.b.bones(armWeights(side));
+    return (x, y, lift, o) => sleevePoint(side, s - y, x, lift + 0.0006, o, this.sleeveCut || {});
+  }
+  // On the collar's fall: x from its front edge outward, y up from its middle
+  // line (m). side: 1 his right.
+  collarOn(side) {
+    this.b.bones(torsoWeights);
+    return (x, y, lift, o) => this.fallAt(side * (this.fallGap + x / 0.088), 0.56 - y / 0.05, lift, o);
   }
 
   // Height of the top of the shoulder (garment surface) at x, and the point.
@@ -301,10 +481,14 @@ export class Outfit {
   }
 
   // ---- patches on the torso: pockets, flaps, plates ----------------------
-  // A pillow-shaped piece of cloth on the garment at (x, y) (x across the front
-  // or back), w x h, standing `thick` off with a bulge in the middle.
+  // A piece of cloth on the garment at (x, y) (x across the front or back),
+  // w x h, standing `thick` off it with a bulge in the middle (sag: the bulge
+  // sits low, as in a pocket with something in it). Its edges are sewn down
+  // all round, or (free) only along the top, the others standing off like a
+  // flap's. hem(s): how far its lower edge comes down at s (-0.5 .. 0.5 across),
+  // as a share of h (1 = all the way).
   // side: -1 front, 1 back. Returns the frame at its center.
-  patch(x, y, w, h, { side = -1, thick = 0.003, bulge = 0.004, color = null, cell = null, edge = 0.006, shape = null, tilt = 0, lod = this.lod, castShadow = true } = {}) {
+  patch(x, y, w, h, { side = -1, thick = 0.003, bulge = 0.004, sag = 0, color = null, cell = null, edge = 0.004, hem = null, free = false, tilt = 0, lod = this.lod, castShadow = true } = {}) {
     const b = this.b;
     if (lod === 2) return null;
     // (A pocket or panel of the garment is of its cloth.)
@@ -319,156 +503,188 @@ export class Outfit {
     const a = torsoPoint(th0 + 0.01, y, new THREE.Vector3()),
       c = torsoPoint(th0 - 0.01, y, new THREE.Vector3());
     const mpr = a.distanceTo(c) / 0.02;
-    const n = lod ? 3 : 7;
-    const ss = [],
-      ts = [];
-    for (let i = 0; i <= n; i++) ss.push(-0.5 + i / n);
-    for (let j = 0; j <= n; j++) ts.push(-0.5 + j / n);
+    const cuts = (len) => {
+      const e = Math.min(0.3, edge / len);
+      if (lod) return [-0.5, -0.5 + e, 0.5 - e, 0.5];
+      const out = [-0.5, -0.5 + e];
+      const n = Math.max(1, Math.round(len / 0.03));
+      for (let i = 1; i < n; i++) out.push(-0.5 + e + ((1 - 2 * e) * i) / n);
+      out.push(0.5 - e, 0.5);
+      return out;
+    };
+    const ss = cuts(w),
+      ts = cuts(h);
     const ct = Math.cos(tilt),
       st = Math.sin(tilt);
-    // The sewn-down edge lies in the shadow of the patch's own thickness: a
-    // darker rim, so a pocket reads as a pocket and not a paler stain.
-    const rim = new Map();
-    const key = (p) => `${Math.round(p.x * 2e4)},${Math.round(p.y * 2e4)},${Math.round(p.z * 2e4)}`;
-    const wasFn = b.colorFn;
-    const base = b.color.clone();
-    if (lod === 0)
-      b.colorFn = (px, py, pz, col, nx, ny, nz) => {
-        if (wasFn) wasFn(px, py, pz, col, nx, ny, nz);
-        const k = rim.get(`${Math.round(px * 2e4)},${Math.round(py * 2e4)},${Math.round(pz * 2e4)}`);
-        if (k) col.multiplyScalar(1 - 0.3 * k);
-      };
+    const nS = ss.length - 1,
+      nT = ts.length - 1;
+    const at = (s, t, o, lift) => {
+      const sx = s * w,
+        ty = t > 0 || !hem ? t * h : h * (0.5 - (0.5 - t) * hem(s));
+      const rx = sx * ct - ty * st,
+        ry = sx * st + ty * ct;
+      const th = th0 + (side < 0 ? -rx : rx) / mpr;
+      // (Sewn to the cloth: it rides the cloth's folds, a little flatter.)
+      garmentPoint(g || {}, th, y + ry, o, lift + (g?.folded && lod === 0 ? 0.85 * garmentFolds(g, th, y + ry) : 0));
+      return th;
+    };
+    const full = (s, t) => {
+      const u = Math.min(1, Math.max(-1, 2 * t));
+      const v = sag ? Math.max(0, 1 - ((u + 0.35 * sag) / (u > -0.35 * sag ? 1 + 0.35 * sag : 1 - 0.35 * sag)) ** 2) : 1 - u ** 4;
+      return thick + bulge * (1 - (2 * s) ** 4) * v;
+    };
     b.grid(
       ss,
       ts,
-      (s, t, o) => {
-        // Edge profile: the border tucks onto the garment.
-        let ex = Math.abs(s) * 2,
-          ey = Math.abs(t) * 2;
-        let wMul = 1;
-        if (shape) wMul = shape(s, t); // e.g. pointed flaps
-        const k = Math.max(ex, ey);
-        const lift = k >= 0.999 ? -0.001 : thick * smooth01(1, 1 - edge / Math.min(w, h) * 2, k) + bulge * (1 - ex ** 4) * (1 - ey ** 4);
-        const sx = s * w * wMul,
-          ty = t * h;
-        const rx = sx * ct - ty * st,
-          ry = sx * st + ty * ct;
-        const th = th0 + (side < 0 ? -rx : rx) / mpr;
-        // (Sewn to the cloth: it rides the cloth's folds, a little flatter.)
-        garmentPoint(g || {}, th, y + ry, o, lift + (g?.folded && lod === 0 ? 0.85 * garmentFolds(g, th, y + ry) : 0));
-        if (k >= 0.999) rim.set(key(o), 1);
+      (s, t, o, i, j) => {
+        const rim = i === 0 || i === nS || j === 0 || j === nT;
+        const sewn = !free || j === nT;
+        at(s, t, o, rim ? (sewn ? -0.0015 : thick * 0.35) : full(s, t));
       },
-      { normal: (p) => torsoNormal(Math.atan2(p.z - 0.01, p.x), p.y) },
+      {
+        normal: (p) => torsoNormal(Math.atan2(p.z - 0.01, p.x), p.y),
+        // (Its edge lies in the shadow of its own thickness, the doubled cloth
+        // inside it is rubbed a little paler.)
+        shade: lod ? null : (i, j) => (i === 0 || i === nS || j === 0 || j === nT ? (free ? 0.42 : 0.55) : i === 1 || i === nS - 1 || j === 1 || j === nT - 1 ? 1.07 : 1),
+      },
     );
-    b.colorFn = wasFn;
-    b.paint(base);
+    // What is put on next goes over it.
+    const o = new THREE.Vector3();
+    for (let i = 0; i <= 10; i++)
+      for (let j = 0; j <= 12; j++) {
+        const s = i / 10 - 0.5,
+          t = j / 12 - 0.5;
+        layOver(g, at(s, t, o, 0), o.y, full(s * 0.96, t * 0.96));
+      }
     return torsoFrame(g, th0, y, thick + bulge);
   }
 
   // A patch pocket with a buttoned flap (German M40 pleated pockets, US M1943
-  // jacket, Soviet officer pockets). flapShape: 'straight' | 'scallop' | 'point'.
-  pocket(x, y, w, h, { side = -1, color, flapH = 0.045, flapShape = 'straight', button = null, buttonColor = 0x4a4a42, pleat = false, tilt = 0 } = {}) {
+  // jacket, Soviet officer pockets). flapShape: 'straight' (corners rounded) |
+  // 'scallop' (the German M36/M40 flap: a point in the middle between two
+  // hollows) | 'point' (drawn down to the middle). pleat: a box pleat down the
+  // middle. fill: how much is in it (m of bulge; the pockets of one man differ).
+  pocket(x, y, w, h, { side = -1, color, flapH = 0.045, flapShape = 'straight', button: hasButton = null, buttonColor = 0x4a4a42, pleat = false, tilt = 0, fill = 0.007 } = {}) {
     if (this.lod === 2) return;
     // (Of the garment's cloth, whatever was built last: a pocket's own button
     // is metal, and the next pocket was made of it.)
     const cell = this.g?.cell ?? this.b.cell;
-    this.patch(x, y - h / 2, w, h, { side, thick: 0.003, bulge: 0.005, color, cell, tilt });
-    if (pleat && this.lod === 0) this.patch(x, y - h / 2, 0.018, h * 0.96, { side, thick: 0.0055, bulge: 0.002, color, cell, tilt });
-    const shape =
+    const bulge = fill * (0.5 + 0.9 * hash1(this.variant * 3.3 + x * 91 + y * 17));
+    const corner = (s) => (Math.abs(s) > 0.47 ? 0.94 : 1);
+    this.patch(x, y - h / 2, w, h, { side, thick: 0.0032, bulge, sag: 1, color, cell, tilt, hem: corner });
+    if (pleat && this.lod === 0) this.patch(x, y - h / 2, 0.026, h * 0.985, { side, thick: 0.0058, bulge, sag: 1, color, cell, tilt, edge: 0.0025 });
+    if (!flapH) return;
+    const hem =
       flapShape === 'point'
-        ? (s, t) => (t < 0 ? 1 - 0.5 * Math.abs(t * 2) * Math.abs(s * 2) : 1)
+        ? (s) => 1 - 0.34 * Math.abs(s * 2)
         : flapShape === 'scallop'
-          ? (s, t) => (t < -0.25 ? 1 - 0.25 * Math.abs(s * 2) ** 3 : 1)
-          : null;
-    const fy = y - flapH / 2 + 0.004;
-    const f = this.patch(x, fy, w + 0.006, flapH, { side, thick: 0.0075, bulge: 0.003, color, cell, shape, tilt });
-    if (button && f) {
+          ? (s) => 0.9 + 0.1 * Math.cos(s * 2 * PI * 1.5) - (Math.abs(s) > 0.47 ? 0.08 : 0)
+          : (s) => (Math.abs(s) > 0.47 ? 0.84 : 1);
+    // (On a slanted pocket the flap goes with the slant.)
+    const up = h / 2 - flapH / 2 + 0.004;
+    const fx = x - side * up * Math.sin(tilt),
+      fy = y - h / 2 + up * Math.cos(tilt);
+    const over = bulge * 0.6 + (pleat ? 0.002 : 0);
+    const f = this.patch(fx, fy, w + 0.007, flapH, { side, thick: 0.0068 + over * 0.7, bulge: 0.0035, color, cell, hem, free: true, tilt });
+    if (hasButton !== null && f) {
       const b = this.b;
       b.material(CELL.metal);
-      b.paint(buttonColor);
+      b.paint(hasButton === true ? buttonColor : hasButton);
       b.bones(rigidAt(f));
-      b.part();
-      f.ell(b, 0, -flapH * 0.25 - (flapShape === 'point' ? 0.004 : 0), 0.004, 0.0075, 0.0075, 0.0035, { nu: 8, nv: 3 });
+      b.part(false);
+      if (this.lod) f.box(b, 0, -flapH * 0.24, 0.002, 0.012, 0.012, 0.003);
+      else button(b, f, 0, -flapH * (flapShape === 'straight' ? 0.18 : 0.26), over * 0.2 + 0.0002, 0.0078, { h: 0.0036, seg: 9 });
     }
   }
 
   // Buttons down the front (or anywhere): list of [x, y] at the garment front.
-  buttons(list, { color = 0x45443a, r = 0.0075, side = -1, out = 0.004, cell = CELL.metal } = {}) {
+  buttons(list, { color = 0x45443a, r = 0.0085, side = -1, out = 0.0035, cell = CELL.metal } = {}) {
     if (this.lod === 2) return;
     const b = this.b;
     b.material(cell);
     b.paint(color);
     for (const [x, y] of list) {
       const th = torsoTheta(x, y, side);
-      const f = torsoFrame(this.g, th, y, out, { plumb: false });
+      const f = torsoFrame(this.g, th, y, out + (this.g?.folded ? 0.9 * garmentFolds(this.g, th, y) : 0), { plumb: false });
       b.bones(rigidAt(f));
-      b.part();
+      // (Casting none of its own: round so small a thing it would be a blot.)
+      b.part(false);
       if (this.lod === 1) f.box(b, 0, 0, 0, r * 1.8, r * 1.8, 0.004, { r: 0.0015 });
-      else f.ell(b, 0, 0, 0.0005, r, r, r * 0.45, { nu: 7, nv: 2 });
+      else button(b, f, 0, 0, -0.0005, r, { h: 0.004, seg: 9 });
     }
   }
 
-  // Shoulder straps / boards from the collar to the shoulder.
-  shoulderStraps({ color, piping = null, w = 0.045, len = 0.12, thick = 0.006, button = 0x55554c, board = false } = {}) {
+  // Shoulder straps or boards from the sleeve seam in to the collar, buttoned
+  // at that end. end: its shape there, 'round' | 'point' | 'board' (the Soviet
+  // board: cut off square with its corners taken off). piping: the color of
+  // the edge; bars: narrow stripes across it (a corporal's), that many in
+  // barColor; board: stiff, lying flatter.
+  shoulderStraps({ color, piping = null, w = 0.045, thick = 0.004, button: buttonColor = 0x55554c, board = false, end = board ? 'board' : 'round', bars = 0, barColor = 0x8a2030, cell = null, x0 = 0.166, x1 = 0.086 } = {}) {
     if (this.lod === 2) return;
     const b = this.b;
-    for (const s of [-1, 1]) {
-      // Along the top of the shoulder from the collar seam out to the sleeve.
-      // Over the torso's shoulder line, then down onto the sleeve cap.
-      const pts = [];
-      const xs = 0.072,
-        xe = Math.min(0.158, xs + len - 0.02);
-      for (let k = 0; k <= 4; k++) pts.push(this.shoulderTop(s * (xs + ((xe - xs) * k) / 4), new THREE.Vector3(), 0.001));
-      const last = pts[pts.length - 1];
-      pts.push(V(s * (xe + 0.022), last.y - 0.006, last.z - 0.002));
-      const up = (p, k) => {
-        const a = pts[Math.max(0, k - 1)],
-          c = pts[Math.min(pts.length - 1, k + 1)];
-        const t = c.clone().sub(a).normalize();
-        return V(0, 1, 0).addScaledVector(t, -t.y).normalize();
-      };
-      b.bones(torsoWeights);
-      b.material(board ? CELL.cotton : CELL.wool);
-      if (piping) {
-        b.paint(piping);
-        b.part(false);
-        b.strap(pts, w + 0.004, thick * 0.6, up);
-      }
-      b.paint(color);
+    const lod = this.lod;
+    const len = x0 - x1;
+    const p = new THREE.Vector3();
+    // How wide it is u of the way in (0 the sleeve seam, 1 the collar).
+    const half = (u, W) => {
+      const q = u * len,
+        left = len - q;
+      if (end === 'board') return (W / 2) * (left < 0.016 ? lerp(0.52, 1, Math.max(0, left) / 0.016) : 1);
+      const R = W / 2;
+      const nar = lerp(1, 0.86, u);
+      if (end === 'point') return R * nar * Math.min(1, left / 0.02 + 0.02);
+      return left < R ? R * nar * Math.sqrt(Math.max(0.0004, 1 - (1 - left / R) ** 2)) : R * nar;
+    };
+    // A point on the shoulder's top, z across it.
+    const on = (s, u, z, lift, o) => {
+      this.shoulderTop(s * lerp(x0, x1, u), p);
+      const drop = (board ? 2.2 : 3.4) * z * z;
+      return o.set(p.x, p.y - drop + lift, p.z - 0.004 + z);
+    };
+    const layer = (s, W, lift, th, c, grow = 0, from = 0) => {
+      b.paint(c);
       b.part();
-      b.strap(pts.map((p) => p.clone().add(V(0, 0.0012, 0))), w, thick, up);
-      if (button && this.lod === 0) {
+      const us = lod ? [0, 0.6, 1] : [0, 0.03, 0.25, 0.5, 0.7, 0.84, 0.92, 0.97, 1];
+      const vs = lod ? [-1, 1] : [-1, -0.94, 0, 0.94, 1];
+      b.grid(
+        vs,
+        us,
+        (v, u, o, i, j) => {
+          const uu = Math.max(from, u * (1 + grow / len));
+          const rim = !lod && (i === 0 || i === 4 || j === us.length - 1);
+          on(s, Math.min(1.05, uu), v * half(u, W), rim ? lift - th * 0.8 : lift + (lod ? 0 : 0.0012 * (1 - v * v)), o);
+        },
+        { normal: (pt, t) => t.set(0, 1, 0), shade: (i, j) => (!lod && (i === 0 || i === 4 || j === us.length - 1) ? 0.6 : 1) },
+      );
+    };
+    for (const s of [-1, 1]) {
+      b.bones(torsoWeights);
+      b.material(cell ?? (board ? CELL.cotton : this.g?.cell ?? CELL.wool));
+      // (Arched a little over the braces that pass under it.)
+      const lift = 0.0075;
+      if (piping !== null) layer(s, w + 0.0062, lift, 0.004, piping, 0.003, 0.04);
+      layer(s, w, lift + (piping !== null ? 0.0018 : 0), thick, color);
+      if (lod) continue;
+      if (bars) {
+        b.paint(barColor);
+        for (let k = 0; k < bars; k++) {
+          b.part(false);
+          const u = 0.45 + k * 0.13;
+          b.grid([-1, 0, 1], [0, 1], (v, e, o) => on(s, u + (e * 0.0055) / len, v * half(u, w) * 0.99, lift + 0.0036 + 0.0012 * (1 - v * v), o), { normal: (pt, t) => t.set(0, 1, 0) });
+        }
+      }
+      if (buttonColor !== null) {
         b.material(CELL.metal);
-        b.paint(button);
-        const p = pts[0].clone().lerp(pts[1], 0.6).add(V(0, thick + 0.002, 0));
-        b.ellipsoid(p, [0.0065, 0.003, 0.0065], { nu: 8, nv: 3 });
+        b.paint(buttonColor);
+        b.part();
+        on(s, 1 - 0.0145 / len, 0, lift + 0.0022, p);
+        const q = p.clone();
+        const f = new Frame(q, new THREE.Quaternion().setFromUnitVectors(V(0, 0, 1), V(s * 0.25, 1, 0).normalize()));
+        b.bones(rigidAt(f));
+        button(b, f, 0, 0, 0, 0.0082, { h: 0.0038, seg: 9 });
       }
     }
-  }
-
-  // Flat insignia on a sleeve (patch, chevrons, flag): side, s along the arm,
-  // drawn by fn(frame) in the frame of the sleeve's outer face.
-  sleeveFrame(side, s, out = 0.054) {
-    const P = armChain(side);
-    const c = chainPoint(P, s, new THREE.Vector3());
-    const n = V(side, 0, 0.0);
-    const p = c.clone().addScaledVector(n, out);
-    const X = V(0, 0, side), // toward the back on the right sleeve: viewer's right when looking at it
-      Y = V(0, 1, 0);
-    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, n));
-    return new Frame(p, q);
-  }
-  sleevePatch(side, s, w, h, color, { cell = CELL.cotton, out = 0.053, shape = 'shield' } = {}) {
-    if (this.lod > 0) return null;
-    const b = this.b;
-    const f = this.sleeveFrame(side, s, out);
-    b.bones(armWeights(side));
-    b.material(cell);
-    b.paint(color);
-    b.part(false);
-    if (shape === 'round') f.ell(b, 0, 0, 0, w / 2, h / 2, 0.0015, { nu: 12, nv: 3 });
-    else f.box(b, 0, 0, 0, w, h, 0.002, { r: shape === 'shield' ? Math.min(w, h) * 0.3 : 0.001 });
-    return f;
+    b.bones(torsoWeights);
   }
 
   // ---- belts and harness -------------------------------------------------
@@ -481,7 +697,41 @@ export class Outfit {
   }
   // Frame on the belt (theta), facing out; y: top of the belt.
   beltFrame(theta, y, out = 0.006) {
-    return torsoFrame({ ...this.g, blouse: 0, flare: 0 }, theta, y, out);
+    return torsoFrame(drawnIn(this.g), theta, y, out).hold();
+  }
+  // A belt's buckle, w x h, at the front of the belt whose top edge is at y and
+  // which is `high`: lying on the belt wherever that stands out most under it.
+  beltBuckle(y, high, opts) {
+    const f = this.beltFrame(-PI / 2, y - high / 2, 0);
+    const p = new THREE.Vector3();
+    let out = 0;
+    for (const dx of [-0.5, -0.25, 0, 0.25, 0.5])
+      for (const dy of [-0.45, 0, 0.45]) {
+        const yy = y - high * (0.5 - dy);
+        const th = torsoTheta(dx * opts.w, yy, -1);
+        const off = garmentOffset(drawnIn(this.g), th, yy) + (this.g.folded ? 0.0038 + 0.6 * Math.max(0, garmentFolds(this.g, th, yy)) : 0);
+        torsoPoint(th, yy, p, off + 0.006);
+        out = Math.max(out, f.p.z - p.z);
+      }
+    f.p.z -= out - 0.0008;
+    buckle(this.b, f, { ...opts, lod: this.lod });
+  }
+  // Frame on top of whatever lies on the garment at (x, y), front or back: for
+  // what is hooked or sewn to a strap there.
+  onFrame(x, y, side = -1, out = 0) {
+    const th = torsoTheta(x, y, side);
+    return torsoFrame(this.g, th, y, overAt(this.g, th, y) + out, { plumb: false }).hold();
+  }
+  // A strap's buckle (an open frame), lying on the strap at (x, y).
+  slide(x, y, w, h, { side = -1, color = 0x5a5a52, tilt = 0 } = {}) {
+    if (this.lod) return;
+    const b = this.b;
+    const f = this.onFrame(x, y, side, -0.0012).sub(0, 0, 0, 0, 0, tilt);
+    b.bones(rigidAt(f));
+    b.material(CELL.metal);
+    b.paint(color);
+    b.part();
+    wireBuckle(b, f, 0, 0, 0, w, h, { t: 0.0026 });
   }
   strap(cps, w, thick, { color, cell = CELL.leather, out = 0.003 } = {}) {
     const b = this.b;
@@ -582,8 +832,12 @@ export class Outfit {
     const spheres = [...bodySpheres(this.info.headgear), ...this.b.partSpheres()];
     this.info.spheres = spheres;
     if (!bakes) return { b: this.b, info: this.info };
-    this.b.bakeSphereAO(spheres, 0.75);
-    if (this.lod < 2) this.b.bakeContact(this.lod ? 0.05 : 0.028, this.lod ? 0.4 : 0.55);
+    // (Not too deep: the finer shadows are painted on top of it.)
+    this.b.bakeSphereAO(spheres, 0.62);
+    // (Only the cloth is split for them: straps, leather and metal are fine
+    // enough, or too small to show a line.)
+    const cut = (cell) => cell !== CELL.webbing && cell !== CELL.leather && cell !== CELL.metal;
+    if (this.lod < 2) this.b.bakeOutfit(this.lod ? { near: 0.032, out: 0.05, splits: 70, minEdge: 0.03, cut } : { splits: 200, cut });
     return { b: this.b, info: this.info };
   }
 }
@@ -842,4 +1096,4 @@ export const carryKey = (c) => (c ? CARRIED.map((k) => (c[k] ? k[0] : '-')).join
 // weapons: type, and for machine guns how they are fed).
 export const roleOf = (def) => (!def ? 'rifle' : def.type === 'smg' ? 'smg' : def.type === 'lmg' ? (def.feed === 'belt' ? 'mgBelt' : 'mg') : def.type === 'launcher' || def.type === 'atRifle' ? 'at' : 'rifle');
 
-export { CELL, CAMO_GREY, torsoTheta, torsoPoint, torsoNormal, garmentPoint, garmentOffset, chainPoint, armChain, legChain, interpRows, frontness, backness, hash1, lerp, smooth01, torsoWeights, armWeights, legWeights, rigid, weightsAt, B, BIND, HEAD_CENTER, Frame, torsoFrame, rigidAt, pouch, buckle, starDecal };
+export { CELL, CAMO_GREY, torsoTheta, torsoPoint, torsoNormal, garmentPoint, garmentOffset, chainPoint, armChain, legChain, interpRows, frontness, backness, hash1, lerp, smooth01, torsoWeights, armWeights, legWeights, rigid, weightsAt, B, BIND, HEAD_CENTER, Frame, torsoFrame, rigidAt, pouch, buckle, button, wireBuckle, starDecal, layOver, overAt, overShoulder };

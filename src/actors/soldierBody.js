@@ -36,6 +36,9 @@ export function noise1(x, seed = 0) {
   const u = f * f * (3 - 2 * f);
   return a + (b - a) * u;
 }
+const LATTICE = 16384;
+const lattice = new Float64Array(LATTICE * 8),
+  latticeKey = new Float64Array(LATTICE * 3).fill(NaN);
 // Smooth 3D value noise 0..1 (trilinear between hashed lattice values), for
 // painting grime and wear without blocky cells.
 export function noise3(x, y, z) {
@@ -48,13 +51,22 @@ export function noise3(x, y, z) {
   const ux = fx * fx * (3 - 2 * fx),
     uy = fy * fy * (3 - 2 * fy),
     uz = fz * fz * (3 - 2 * fz);
-  const h = (i, j, k) => hash1(i * 0.1031 + j * 11.17 + k * 97.37);
-  const l = (a, b, t) => a + (b - a) * t;
-  return l(
-    l(l(h(ix, iy, iz), h(ix + 1, iy, iz), ux), l(h(ix, iy + 1, iz), h(ix + 1, iy + 1, iz), ux), uy),
-    l(l(h(ix, iy, iz + 1), h(ix + 1, iy, iz + 1), ux), l(h(ix, iy + 1, iz + 1), h(ix + 1, iy + 1, iz + 1), ux), uy),
-    uz,
-  );
+  // (The eight corners of the cube it is in, kept: neighbours share them.)
+  const q = (Math.imul(ix, 73856093) ^ Math.imul(iy, 19349663) ^ Math.imul(iz, 83492791)) & (LATTICE - 1);
+  const at = q * 8;
+  if (latticeKey[q * 3] !== ix || latticeKey[q * 3 + 1] !== iy || latticeKey[q * 3 + 2] !== iz) {
+    latticeKey[q * 3] = ix;
+    latticeKey[q * 3 + 1] = iy;
+    latticeKey[q * 3 + 2] = iz;
+    for (let c = 0; c < 8; c++) lattice[at + c] = hash1((ix + (c & 1)) * 0.1031 + (iy + ((c >> 1) & 1)) * 11.17 + (iz + (c >> 2)) * 97.37);
+  }
+  const a = lattice[at] + (lattice[at + 1] - lattice[at]) * ux,
+    b = lattice[at + 2] + (lattice[at + 3] - lattice[at + 2]) * ux,
+    c = lattice[at + 4] + (lattice[at + 5] - lattice[at + 4]) * ux,
+    d = lattice[at + 6] + (lattice[at + 7] - lattice[at + 6]) * ux;
+  const e = a + (b - a) * uy,
+    f = c + (d - c) * uy;
+  return e + (f - e) * uz;
 }
 
 // Sharp-crested fold profile 0..1 (crests narrower than troughs, like cloth).
@@ -566,11 +578,12 @@ export function foldProfile(rows, s0, s1, ds, near, { fine = ds / 2, reach = 0.0
 // the wrist, ~0.22 rolled above the elbow), roll (rolled-up sleeve thickness),
 // folds.
 const sleeveRows = (k, wide) => [
-  // (The head of the sleeve: narrow where it leaves the shoulder line, full
-  // over the shoulder muscle, then down to the elbow.)
-  [-0.034, 0.03 + k * 0.5, 0.034 + k * 0.5],
-  [-0.014, 0.046 + k, 0.05 + k],
-  [0.006, 0.054 + k, 0.058 + k],
+  // (The head of the sleeve: narrow where it leaves the shoulder line and set
+  // in toward the neck, so it runs on from the shoulder's slope instead of
+  // standing up beside it; full over the shoulder muscle, then down to the elbow.)
+  [-0.036, 0.022 + k * 0.4, 0.032 + k * 0.5, 0, -0.022],
+  [-0.021, 0.039 + k * 0.6, 0.045 + k * 0.7, 0, -0.012],
+  [-0.002, 0.0505 + k * 0.9, 0.0545 + k, 0, -0.004],
   [0.055, 0.058 + k + wide * 0.4, 0.06 + k + wide * 0.4],
   // (Full over the upper arm, drawn in above the elbow, full again over the
   // forearm's muscle and down to a cuff a hand can just pass: an arm in a
@@ -596,7 +609,10 @@ export function buildSleeve(b, side, { lod = 0, bulk = 0, cuff = 'band', end = 0
   b.bones(armWeights(side));
   b.part();
   // (A rounded head at the shoulder, mostly inside the shoulder of the garment.)
-  limbTube(b, armChain(side), prof, { seg: [20, 8, 5][lod], capStart: 0.7, capEnd: 0, disp: drape && drape.at, shade: drape && drape.shade });
+  // (Set in toward the neck on either arm.)
+  for (const r of prof) r[4] *= side;
+  b.under.add(b.primId);
+  limbTube(b, armChain(side), prof, { seg: [20, 8, 5][lod], capStart: 0.25, capEnd: 0, disp: drape && drape.at, shade: drape && drape.shade });
   // The end: a cuff band, a knit cuff or the rolled-up sleeve.
   const P = armChain(side);
   const ringAt = (s, rx, rz) => {
@@ -608,8 +624,14 @@ export function buildSleeve(b, side, { lod = 0, bulk = 0, cuff = 'band', end = 0
     return;
   }
   if (roll) {
+    // Two or three turns of the cuff, 6 to 7 cm deep: the last turn's edge
+    // steps up from the cloth, and the bottom rounds under against the arm.
     b.part();
-    b.tube([ringAt(end - 0.035, -0.002, -0.002), ringAt(end - 0.03, roll, roll), ringAt(end, roll + 0.002, roll + 0.002), ringAt(end + 0.012, roll * 0.6, roll * 0.6), ringAt(end + 0.016, -0.008, -0.008)], { seg: [12, 8][lod] });
+    const jag = (k, a) => (lod ? 0 : 0.0022 * Math.sin(a * 2 + seed * 1.7 + k) + 0.0012 * Math.sin(a * 5 + seed + k * 2));
+    b.tube(
+      [ringAt(end - 0.052, -0.002, -0.002), ringAt(end - 0.051, roll * 0.62, roll * 0.62), ringAt(end - 0.03, roll, roll), ringAt(end - 0.004, roll + 0.001, roll + 0.001), ringAt(end + 0.009, roll * 0.55, roll * 0.55), ringAt(end + 0.011, -0.003, -0.003), ringAt(end - 0.006, -0.009, -0.009)],
+      { seg: [14, 8][lod], disp: jag, shade: (k) => [0.6, 0.85, 1, 1, 0.8, 0.5, 0.35][k] },
+    );
     return;
   }
   const col = b.color.clone();
@@ -640,6 +662,19 @@ export function buildSleeve(b, side, { lod = 0, bulk = 0, cuff = 'band', end = 0
     }
   }
   b.paint(col);
+}
+
+// A point on the outside of a sleeve, for what is sewn on it: s down the arm
+// from the shoulder, across: metres round it from the middle of its outer
+// face (+ to the right as one looks at it), lift: off the cloth. side: -1 the
+// left arm, 1 the right.
+export function sleevePoint(side, s, across, lift, out, { bulk = 0, wide = 0 } = {}) {
+  const r = interpRows(sleeveRows(bulk, wide), s);
+  const a = across / r[2];
+  chainPoint(armChain(side), s, out);
+  out.x += side * Math.cos(a) * (r[1] + lift);
+  out.z -= side * Math.sin(a) * (r[2] + lift);
+  return out;
 }
 
 // A patch sewn over the back of the elbow (field reinforcement): a panel
@@ -771,6 +806,7 @@ export function buildTrouserLeg(b, side, { lod = 0, bulk = 0.004, end = 0.84, st
         return d;
       }
     : null;
+  b.under.add(b.primId);
   limbTube(b, legChain(side), prof, { seg: [22, 8, 5][lod], capStart: lod < 2 ? 0 : 0.8, capEnd: 0, disp, shade: drape && drape.shade });
 }
 
