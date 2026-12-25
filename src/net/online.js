@@ -19,6 +19,9 @@
 // - Enemies marked through binoculars are the server's too: it tells his side
 //   its marks (game.spotting mirrors them, drawn as offline); nothing is marked
 //   here by itself.
+// - The server sends only the enemies he could know about (server/sending.js):
+//   one it stops sending is put away here (_putAway) until it sends him again,
+//   and then he is placed where he is at once. An enemy's health is never sent.
 // - Each weapon is shown as fitted: his own with his upgrades and badges (as
 //   the server arms him), others' and those on the ground with the upgrades
 //   the server says they have.
@@ -667,11 +670,21 @@ export class OnlineBattle {
     // (Turning and looking stop at the newest snapshot; only his going carries on past it.)
     const t = Math.min(1, at.t);
     const prev = new Map(a.soldiers.map((x) => [x.id, x]));
+    const shown = (this._shownIds ??= new Set());
+    shown.clear();
     for (const nb of b.soldiers) {
       const s = this.puppets.get(nb.id);
       if (!s) continue;
-      const na = prev.get(nb.id) || nb;
+      shown.add(nb.id);
+      let na = prev.get(nb.id) || nb;
       const bd = s.body;
+      if (s.hidden) {
+        // Sent again: there at once, not slid in from where he was last seen.
+        s.hidden = false;
+        na = nb;
+        bd._shown = null;
+        if (!nb.alive) s.deathTime = 5; // (fallen while out of sight: lying there)
+      }
       // Where he is, and his speed for the walking and running of his legs.
       this.shown.place(bd, na, nb, at);
       bd.yaw = lerpAngle(na.yaw, nb.yaw, t);
@@ -688,7 +701,8 @@ export class OnlineBattle {
       bd.onGround = true;
       bd.moving = Math.hypot(bd.vx, bd.vz);
       s.aiming = nb.aiming;
-      s.health = nb.health;
+      // (An enemy's health is never sent: only a teammate's, for the medics.)
+      if (s.team === this.me.team) s.health = nb.health;
       if (nb.weapon !== s.current && s.weapons[nb.weapon]) s.current = nb.weapon;
       if (s.alive && !nb.alive) {
         s.alive = false;
@@ -703,10 +717,29 @@ export class OnlineBattle {
       s.vehicle = v || null;
       s.seat = v ? nb.seat : -1;
     }
+    // Those the server no longer sends (an enemy he could not know about): put away.
+    for (const s of this.puppets.values()) if (!s.hidden && !shown.has(s.id)) this._putAway(s);
     for (const v of this.vehicles.values()) v.occupants.fill(null);
     for (const s of this.puppets.values()) if (s.vehicle && s.seat >= 0) s.vehicle.occupants[s.seat] = s;
     const me = this.me;
     if (me.vehicle && me.seat >= 0) me.vehicle.occupants[me.seat] = me;
+  }
+
+  // A soldier the server stopped sending (server/sending.js): as a puppet
+  // not yet placed is, out of the battle here until a row for him comes
+  // again. Not drawn (soldierView.js hides one down this long), no footsteps,
+  // not hit by the rounds drawn here, on no map nor over any head (they look
+  // only at the living); still on the scoreboard and named in the kill feed.
+  _putAway(s) {
+    s.hidden = true;
+    s.alive = false;
+    s.deathTime = 999;
+    s.aiming = false;
+    s.vehicle = null;
+    s.seat = -1;
+    s.body.vx = s.body.vz = 0;
+    s.body._shown = null;
+    if (s.model) s.model.root.visible = false;
   }
 
   // An update with every vehicle: any we have that it doesn't (a wreck the

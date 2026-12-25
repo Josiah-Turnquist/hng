@@ -953,7 +953,7 @@ export class Hud {
     const side = (t) => {
       const list = g.soldiers.filter((s) => s.team === t).sort((a, b) => b.score - a.score || b.kills - a.kills);
       const f = list[0]?.faction;
-      const rows = list.map((s) => `<tr class="${s === me ? 'me' : ''}${s.alive ? '' : ' dead'}"><td>${esc(s.name)}</td><td>${s.kills}</td><td>${s.deaths}</td><td>${s.score}</td></tr>`).join('');
+      const rows = list.map((s) => `<tr class="${s === me ? 'me' : ''}${s.alive || s.hidden ? '' : ' dead'}"><td>${esc(s.name)}</td><td>${s.kills}</td><td>${s.deaths}</td><td>${s.score}</td></tr>`).join('');
       return `<div class="side ${t === me.team ? 'own' : 'enemy'}"><h3>${f ? (FACTION_ARMY[f] || f) : ''}${g.mode?.points ? (t === 1 ? ' · attacking' : ' · defending') : ''}</h3><table><tr><th>Soldier</th><th>K</th><th>D</th><th>Score</th></tr>${rows}</table></div>`;
     };
     el.innerHTML = teams.map(side).join('');

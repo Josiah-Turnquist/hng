@@ -126,11 +126,17 @@ message takes time to travel. The usual tricks, which we would use:
   only suggest what their player wants to do.
 - **Browsers send inputs, not results.** About 30 times a second: which keys are
   down, where the mouse points, "fire pressed". Each message is numbered.
-- **The server sends snapshots.** About 20 times a second: where the soldiers
-  and vehicles near you are and what they are doing, plus events (shots fired,
-  hits, explosions, captures, kills). Only what is near enough to matter is
-  sent to each player, which saves data and stops wall-hack cheats from seeing
-  people across the map.
+- **The server sends snapshots.** 30 times a second, each player his own:
+  where the soldiers and vehicles are and what they are doing, plus events
+  (shots fired, explosions, kills). Only the soldiers whose state changed since
+  his last snapshot are in it (his browser fills in the rest from the one
+  before), and of the enemies only those he could know about: near him, firing
+  lately, marked by his side, in a vehicle, or with a clear line of sight to
+  him (checked several times a second, looking a little ahead). That saves
+  data and stops wall-hack cheats from reading every enemy's place out of the
+  messages. An enemy's health is never sent. Lists that change now and then
+  (who is in the battle, the scoreboard, weapons on the ground, binocular
+  marks) are sent apart, only when they change.
 - **Your own soldier moves at once.** Your browser moves you straight away from
   your own inputs and quietly corrects you if the server disagrees (it usually
   agrees, since it runs the same code).
@@ -245,7 +251,8 @@ battle is still a real fight.
   hits, health, ammunition or experience.
 - Inputs are checked: no moving faster than a soldier can, no firing faster than
   the gun, no impossible aim snaps every shot.
-- Only nearby information is sent (see above).
+- Only what a player could know about is sent (see above, and the note of
+  December 2026 below).
 - Limits on messages per second; a player who floods the server is dropped.
 - Experience and credits are worked out on the server from what happened.
   **Done (October 2026):** each player in an online battle has his own ribbon
@@ -670,6 +677,37 @@ post), and his browser fills each gap from the snapshot before, so the rest of
 the page sees every soldier as before. His first snapshot after joining or
 coming back has every row. Tests: `tests/sharedLists.test.js`,
 `tests/sendChanged.test.js`.
+
+**A player is sent only the enemies he could know about (December 2026).**
+So that a cheat can't read every enemy's place out of the messages, an enemy's
+row goes to a player only while he could know about him
+(`src/server/sending.js`, its numbers at the top): within 120 m; having fired
+or thrown in the last 4 seconds; marked by the player's side through
+binoculars; in a vehicle (vehicles are always sent); the man who killed him,
+for 8 seconds; dead, if he was being sent when he fell; or with a clear line
+from the player's eye (and where it will be in 0.4 s at his speed) to the
+enemy's head, chest or shoulders (and where they will be in 0.4 s), checked
+five times a second for each pair, and for 3 seconds after the last clear
+line. Walls, trunks, earth banks and the ground block a line, as they do the
+bots' sight; leaves, hedges and glass do not. A player in a vehicle also
+looks from 5 m above it (its outside camera). A line not checked lately (the
+rays of each step, 150 at most, shared in turn, ran out) counts as clear: when
+in doubt, he is sent. A teammate is always sent. When an enemy stops being
+sent the player's browser is told once and puts that soldier away (not
+drawn, no footsteps, on no map, not hit by the rounds it draws, still on the
+scoreboard and in the kill feed); when he is sent again he is put where he
+is at once. An enemy's health is never sent (a fixed number in its place, no
+bleeding), nor the wounds of another player. The game's keeper can turn the
+choosing off with `SEND_ALL=1` on the server: everyone is then sent every
+soldier. Measured with `node tools/sendingData.mjs` (30 a side with vehicles,
+the players run by bots' brains): with 30 players each is sent about 51 KB a
+second deflated before, 45 KB with only what changed, 42 KB with only whom he
+knows; in such a battle most enemies are near, firing or in a vehicle, and a
+third of what is sent is the vehicles. The checks add about 1 to 1.5
+thousandths of a second to a step of about 4.5. In two seeded battles, an
+enemy plainly in view was left out of a snapshot at 0.2 to 0.5 percent of
+the moments, never for longer than a fifth of a second (the time between two
+checks). Tests: `tests/sendKnown.test.js`.
 
 **Phase 5: run it for real (ongoing).**
 More than one game server, battles started on demand, health checks, logs and

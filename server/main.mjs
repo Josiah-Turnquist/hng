@@ -74,9 +74,12 @@ const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const PUBLIC = ['index.html', 'admin.html', 'src', 'assets', join('node_modules', 'three')];
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.txt': 'text/plain; charset=utf-8', '.glb': 'model/gltf-binary' };
 
-export function startServer({ port = Number(process.env.PORT || 8080), battleSize = Number(process.env.BATTLE_SIZE) || null, devNames = process.env.ALLOW_DEV_NAMES === '1', check = signInChecker({ allowDevNames: devNames }), authBase = NEON_AUTH_BASE_URL, authOrigin = NEON_AUTH_ORIGIN, databaseUrl = process.env.DATABASE_URL, maxBattles = Number(process.env.MAX_BATTLES || 3), admins = String(process.env.ADMIN_EMAILS || '').split(','), log = console.log, store = databaseUrl ? openProgressStore(databaseUrl, { log }) : null, warSpeed = Number(process.env.WAR_SPEED) || 6, warBattleWait = Number(process.env.WAR_BATTLE_WAIT) || 10, beatEvery = 30000, threads = process.env.BATTLE_THREADS !== '0' } = {}) {
+export function startServer({ port = Number(process.env.PORT || 8080), battleSize = Number(process.env.BATTLE_SIZE) || null, devNames = process.env.ALLOW_DEV_NAMES === '1', check = signInChecker({ allowDevNames: devNames }), authBase = NEON_AUTH_BASE_URL, authOrigin = NEON_AUTH_ORIGIN, databaseUrl = process.env.DATABASE_URL, maxBattles = Number(process.env.MAX_BATTLES || 3), admins = String(process.env.ADMIN_EMAILS || '').split(','), log = console.log, store = databaseUrl ? openProgressStore(databaseUrl, { log }) : null, warSpeed = Number(process.env.WAR_SPEED) || 6, warBattleWait = Number(process.env.WAR_BATTLE_WAIT) || 10, beatEvery = 30000, threads = process.env.BATTLE_THREADS !== '0', sendAll = process.env.SEND_ALL === '1' } = {}) {
   // Each battle in its own thread, a processor core to itself (roomProxy.js);
   // threads: false keeps them in this one (tests that look inside a battle).
+  // sendAll (SEND_ALL=1): the keeper's emergency switch, every soldier sent to
+  // every player, should choosing whom each may know about go wrong
+  // (src/server/sending.js).
   const Room = threads ? RoomProxy : BattleRoom;
   const rooms = new Set();
   const warRooms = new Map(); // war battle id -> its online battle (or the battle being made)
@@ -152,7 +155,7 @@ export function startServer({ port = Number(process.env.PORT || 8080), battleSiz
     const defenders = army === 'GE' ? 'US' : 'GE';
     const key = `${army}-${defenders}`;
     const p = (async () => {
-      const r = new Room({ perSide: battleSize || MAPS.town.onlineSize || 24, difficulty: process.env.BOT_DIFFICULTY || 'easy', attackers: army, defenders, send: (ws, text) => ws.readyState === 1 && ws.send(text) });
+      const r = new Room({ perSide: battleSize || MAPS.town.onlineSize || 24, difficulty: process.env.BOT_DIFFICULTY || 'easy', attackers: army, defenders, sendAll, send: (ws, text) => ws.readyState === 1 && ws.send(text) });
       await r.ready;
       r.onReward = rewardPlayer;
       r.onError = (e) => telemetry.record(null, 'error', { where: 'server', message: String(e?.message || e), place: String(e?.stack || '').split('\n')[1]?.trim() || '' });
@@ -189,7 +192,7 @@ export function startServer({ port = Number(process.env.PORT || 8080), battleSiz
     let made = false;
     const built = () => made || ((made = true), warOpening--);
     const p = (async () => {
-      const r = new Room({ perSide: battleSize || MAPS.town.onlineSize || 24, difficulty: process.env.BOT_DIFFICULTY || 'easy', attackers: b.att, defenders: b.def, war: { number, id, point: MAP.name(b.point) }, send: (ws, text) => ws.readyState === 1 && ws.send(text) });
+      const r = new Room({ perSide: battleSize || MAPS.town.onlineSize || 24, difficulty: process.env.BOT_DIFFICULTY || 'easy', attackers: b.att, defenders: b.def, war: { number, id, point: MAP.name(b.point) }, sendAll, send: (ws, text) => ws.readyState === 1 && ws.send(text) });
       await r.ready;
       // (The warfunds his heroes earn the army: 40 a man put down, 250 a point taken.)
       r.onReward = (x) => {

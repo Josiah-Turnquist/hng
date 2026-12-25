@@ -22,7 +22,10 @@
 //           each player his own (server/sending.js). s: [[id, x, y, z, yaw, pitch, stance, flags, weapon slot,
 //           health, vehicle, seat, bleed?]]; with sd: 1, only the soldiers whose row changed since his last
 //           snapshot (his own always): the others are as they were. Without sd (his first, after joining or
-//           coming back) every soldier he is sent. h: [ids] no longer sent to him (gone from the battle).
+//           coming back) every soldier he is sent. Only the enemies he could know about are sent, and an
+//           enemy's row has ENEMY_HEALTH for his health and never bleeding. h: [ids] no longer sent to him
+//           (an enemy he can no longer know about, or gone from the battle): told once.
+//           e: as watchEvents has them, but a player's 'h' (hurt) only to him
 //           v: the vehicles that moved or changed (vf: 1, all of them, every 60th)
 //   pickups { k: 'p', l: [[id, gun, x, y, z, yaw, ammunition, fitted]] }   the weapons lying on the ground, all of them:
 //           sent when the list changes (dropped, picked up, gone after its time) and to a player joining or back
@@ -58,7 +61,8 @@ import { upgradesOf, upgradedDef, UPGRADE_SLOTS } from '../weapons/upgrades.js';
 // engine, damage and guns, vehicleState. 5: the gun's line on foot, g.
 // 6: weapons on the ground, p, a and n. 7: the upgrades fitted to weapons in
 // r, p and a; the hello's upgrades; binocular marks, m. 8: each player his own
-// snapshot, only the soldiers that changed (sd, h).)
+// snapshot, only the soldiers that changed (sd, h), only the enemies he could
+// know about, and no enemy's health.)
 export const PROTOCOL_VERSION = 8;
 export const ACTION_LIST = Object.keys(DEFAULT_BINDINGS);
 const ACTION_NO = Object.fromEntries(ACTION_LIST.map((a, i) => [a, i]));

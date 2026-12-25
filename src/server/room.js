@@ -7,7 +7,8 @@
 // Each player's rewards are worked out here, once: when the battle is decided,
 // or when he leaves before (game/rewards.js); onReward keeps them.
 //
-//   const room = new BattleRoom({ perSide, attackers, defenders, send })
+//   const room = new BattleRoom({ perSide, attackers, defenders, send, sendAll })
+//     (sendAll: every soldier sent to every player, as before server/sending.js chose; SEND_ALL=1)
 //   await room.ready
 //   room.join(client, { userId, name, faction, cls, loadout, soldierId, tank, badges, upgrades })   -> soldier id or throws
 //     (badges and upgrades: what he wears and has fitted, checked again here: gear.js)
@@ -50,8 +51,8 @@ const SLOW_WARN = 10; // seconds between notes in the log that a battle can't ke
 export const HOLD = 60; // seconds a dropped player's soldier waits for him to come back
 
 export class BattleRoom {
-  constructor({ perSide = 12, minutes = 30, attackers = 'US', defenders = 'GE', seed = (Math.random() * 2 ** 31) | 0, send, record = false, vehicles = true, difficulty = 'easy', war = null } = {}) {
-    this.opts = { perSide, minutes, attackers, defenders, seed, vehicles, difficulty, war };
+  constructor({ perSide = 12, minutes = 30, attackers = 'US', defenders = 'GE', seed = (Math.random() * 2 ** 31) | 0, send, record = false, vehicles = true, difficulty = 'easy', war = null, sendAll = false } = {}) {
+    this.opts = { perSide, minutes, attackers, defenders, seed, vehicles, difficulty, war, sendAll };
     this.send = send;
     this.players = new Map(); // client -> { pc, userId, name, queue, budget }
     this.held = new Map(); // user id -> { client, p, since } (connection dropped; waiting for him)
@@ -70,7 +71,8 @@ export class BattleRoom {
     this.ready = makeBattle(this.opts).then((g) => {
       this.g = g;
       this.events = watchEvents(g);
-      this.sending = new Sending(g);
+      // (sendAll: every soldier to everyone, the keeper's emergency switch SEND_ALL=1: server/main.mjs.)
+      this.sending = new Sending(g, { sendAll });
       // Weapons on the ground: a player who picks one up is told what he
       // carries now, and one Scavenger took rounds for is told how many (each
       // after the step: _step).
@@ -114,6 +116,14 @@ export class BattleRoom {
     // (Everyone else sees him in the roster at once.)
     this.lists.check(this.tick, true);
     return pc.soldier.id;
+  }
+
+  // The players' soldiers (not those held for a dropped connection: they are sent nothing).
+  _viewers() {
+    const out = (this._viewList ??= []);
+    out.length = 0;
+    for (const [, p] of this.players) out.push(p.pc.soldier);
+    return out;
   }
 
   // The players, and their sides, for the shared lists.
@@ -304,6 +314,8 @@ export class BattleRoom {
       }
     }
     g.update(TICK);
+    // Who each player could know about: a few lines of sight a step (server/sending.js).
+    this.sending.step(this._viewers());
     // A weapon picked up (or ammunition scavenged): he is told what he carries
     // now, then everyone what lies on the ground (and the roster below, what
     // he is seen carrying).

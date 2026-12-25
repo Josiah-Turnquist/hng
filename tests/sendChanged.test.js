@@ -2,7 +2,9 @@
 // standing still is sent once, not in every snapshot; the browser fills in
 // the ones left out from the snapshot before (net/protocol.js readSnapshot),
 // so it sees every soldier all the same; one who moves again is sent; a player
-// coming back gets every row. With battle threads on too.
+// coming back gets every row. With battle threads on too. (Every soldier is
+// sent here, as with SEND_ALL=1: whom each player may know about is
+// tests/sendKnown.test.js.)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import WebSocket from 'ws';
@@ -14,7 +16,7 @@ import { readSnapshot, PROTOCOL_VERSION } from '../src/net/protocol.js';
 // A room that runs only when told to (room._step), with what it sends each client kept.
 async function quietRoom(opts = {}) {
   const inbox = new Map();
-  const room = new BattleRoom({ perSide: 6, seed: 11, vehicles: false, send: (c, text) => (inbox.get(c) ?? inbox.set(c, []).get(c)).push(JSON.parse(text)), ...opts });
+  const room = new BattleRoom({ perSide: 6, seed: 11, vehicles: false, sendAll: true, send: (c, text) => (inbox.get(c) ?? inbox.set(c, []).get(c)).push(JSON.parse(text)), ...opts });
   await room.ready;
   clearTimeout(room._timer);
   const snaps = (c) => (inbox.get(c) || []).filter((m) => m.k === 's');
@@ -145,7 +147,7 @@ const until = async (fn, ms = 60000) => {
 };
 
 test('with battle threads on: only what changed, and the view is whole', async () => {
-  const srv = await startServer({ port: 0, battleSize: 4, check: signInChecker({ jwksUrl: null, allowDevNames: true }), log: () => {} });
+  const srv = await startServer({ port: 0, battleSize: 4, sendAll: true, check: signInChecker({ jwksUrl: null, allowDevNames: true }), log: () => {} });
   let a;
   try {
     a = await connect(srv.port);

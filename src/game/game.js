@@ -672,7 +672,8 @@ export class Game {
   _raycastSoldiers(ox, oy, oz, dx, dy, dz, max, p, among = this.soldiers) {
     let best = null;
     for (const s of among) {
-      if (s === p.owner || s === p.ignoreTarget) continue;
+      // (Online, a soldier the server is not sending is not here: net/online.js _putAway.)
+      if (s === p.owner || s === p.ignoreTarget || s.hidden) continue;
       // Crews inside tanks are behind armor (hit through the vehicle damage model).
       if (s.vehicle && s.vehicle.def.kind === 'tracked') continue;
       const b = s.body;
