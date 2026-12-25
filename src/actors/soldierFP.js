@@ -3,21 +3,22 @@
 // and skinned to a flat copy of the soldier skeleton whose bones are placed in
 // the view directly: shoulder to elbow to wrist by two-bone IK, the hand from
 // the gun's grip anchors exactly as the third-person soldier holds it, the
-// fingers closed round the grip.
+// fingers lying on the gun as fitted to its shape (handFit.js).
 //
 //   const arms = new FirstPersonArms(textures, { faction, cls, seed, role });
 //   scene.add(arms.root);
 //   arms.setWeapon(gun, kind);   // a buildGun() result
 //   arms.place(side, shoulder, gunXf | null, { point, mode, pole });
 import * as THREE from 'three';
-import { B, BIND, BONE_NAMES, BONE_COUNT, OFFSET, LEN, FINGER_BONES, HAND_JOINTS, Pose, fingerRotations, frameRotation, poseHand, quatFromAxes, PALM_X } from './soldierRig.js';
+import { B, BIND, BONE_NAMES, BONE_COUNT, OFFSET, LEN, FINGER_BONES, Pose, frameRotation, poseHand, poseFitted } from './soldierRig.js';
 import { SkinBuilder } from './soldierGeo.js';
 import { soldierMaterial, setSoldierWear } from './soldierMaterials.js';
 import { buildOutfit, buildPerson, personParams, variantCount, mulberry } from './soldierKit.js';
 import './soldierKitUS.js';
 import './soldierKitGE.js';
 import './soldierKitSU.js';
-import { weaponInfo, handFromGun, Xf } from './soldierArms.js';
+import { SoldierArms, weaponInfo, handFromGun, Xf } from './soldierArms.js';
+import { rightRow, leftRow, ROW_L, ROW_R } from './handFit.js';
 
 const ARM = {
   [-1]: new Set([B.upperArmL, B.forearmL, B.handL, ...Object.values(FINGER_BONES[-1]).flat()]),
@@ -29,235 +30,20 @@ const _v = new THREE.Vector3(),
   _a = new THREE.Vector3(),
   _b = new THREE.Vector3(),
   _c = new THREE.Vector3(),
-  _q = new THREE.Quaternion();
-const _fc = new THREE.Vector3(),
-  _fC = new THREE.Vector3(),
-  _hn0 = new THREE.Vector3(),
-  _ht0 = new THREE.Vector3(),
-  _ht = new THREE.Vector3(),
-  _hn = new THREE.Vector3(),
-  _hf = new THREE.Vector3(),
-  _hy = new THREE.Vector3(),
-  _hz = new THREE.Vector3(),
-  _hw = new THREE.Vector3(),
-  _hs = new THREE.Vector3(),
+  _q = new THREE.Quaternion(),
+  _q2 = new THREE.Quaternion();
+const _hs = new THREE.Vector3(),
   _he = new THREE.Vector3(),
-  _hq = new THREE.Quaternion(),
   _ik = new THREE.Vector3(),
   _ik2 = new THREE.Vector3();
-const DEG = Math.PI / 180;
-// A fore-end lies in the cup of the palm, 6 cm from the wrist, sunk 4 mm into
-// the flesh (est.).
-const FORE_Y = -0.06,
-  FORE_CUP = 0.004;
-
-// What the support hand closes on, measured once per gun by rays across the
-// real model at the left hand's anchor: a fore-end (or tube) running along the
-// bore, as a circle as wide as the wood with its bottom at the wood's
-// underside, or, when something hangs below the anchor (a magazine or its
-// housing), that upright box, as a circle round its middle. Returns { c (gun
-// space), r, axis (the held part's direction, gun space) } or null.
-const _rc = new THREE.Raycaster();
-function foreSection(root, info) {
-  const L = info.anchors.gripL;
-  root.updateMatrixWorld(true);
-  // (Not the sling, which hangs below the wood.)
-  const sling = info.parts?.sling;
-  const meshes = [];
-  root.traverse((o) => {
-    if (!o.isMesh || !o.visible) return;
-    for (let p = o; p; p = p.parent) if (p === sling) return;
-    meshes.push(o);
-  });
-  if (!meshes.length) return null;
-  const M = root.matrixWorld,
-    Mi = new THREE.Matrix4().copy(M).invert();
-  // First surface met by a ray from o (gun space) along d, as a gun-space point.
-  const cast = (o, d) => {
-    _rc.set(_v.copy(o).applyMatrix4(M), _v2.copy(d).transformDirection(M));
-    _rc.far = 0.4;
-    const hit = _rc.intersectObjects(meshes, false)[0];
-    return hit ? hit.point.applyMatrix4(Mi) : null;
-  };
-  const tube = info.leftGrip === 'tube';
-  const ax = tube ? 0 : L.x,
-    ay = tube ? 0 : L.y;
-  const bottom = cast(new THREE.Vector3(ax, ay - 0.25, L.z), new THREE.Vector3(0, 1, 0));
-  if (!bottom || bottom.y > ay + 0.03) return null;
-  if (bottom.y < ay - 0.09) {
-    // An upright part: its middle at the anchor's height.
-    // (Rays from close by, so the grip and trigger guard behind are not met first.)
-    const l = cast(new THREE.Vector3(L.x - 0.12, L.y, L.z), new THREE.Vector3(1, 0, 0));
-    const rr = cast(new THREE.Vector3(L.x + 0.12, L.y, L.z), new THREE.Vector3(-1, 0, 0));
-    const fr = cast(new THREE.Vector3(L.x, L.y, L.z - 0.1), new THREE.Vector3(0, 0, 1));
-    const bk = cast(new THREE.Vector3(L.x, L.y, L.z + 0.05), new THREE.Vector3(0, 0, -1));
-    if (!l || !rr || !fr || !bk || rr.x - l.x > 0.07 || bk.z - fr.z > 0.12 || bk.z < fr.z) return null;
-    const r = Math.min(0.03, Math.max(0.012, (rr.x - l.x + (bk.z - fr.z)) / 4));
-    return { c: new THREE.Vector3((l.x + rr.x) / 2, L.y, (fr.z + bk.z) / 2), r, axis: new THREE.Vector3(0, 1, 0) };
-  }
-  // The width 1.6 cm above the underside gives the circle through the bottom
-  // (half width w at height h: r = (w^2 + h^2) / 2h; a box comes out about as
-  // wide as it is, a tube as its own radius).
-  const h = 0.016;
-  const l = cast(new THREE.Vector3(ax - 0.25, bottom.y + h, L.z), new THREE.Vector3(1, 0, 0));
-  const rr = cast(new THREE.Vector3(ax + 0.25, bottom.y + h, L.z), new THREE.Vector3(-1, 0, 0));
-  if (!l || !rr || rr.x - l.x < 0.01) return null;
-  const w = (rr.x - l.x) / 2;
-  const r = Math.min(0.04, Math.max(0.012, (w * w + h * h) / (2 * h)));
-  return { c: new THREE.Vector3((l.x + rr.x) / 2, bottom.y + r, L.z), r, axis: new THREE.Vector3(0, 0, -1) };
-}
-
-// What the fingers close on: the gun's outline round a hold (the wrist of the
-// stock or the pistol grip in the right hand, the fore-end in the left), as
-// cross sections along the held part. Each section is the gun sliced across,
-// and for each of N directions out from the held part's middle line, the
-// farthest surface met within reach (so hollows between parts count as filled,
-// but not the trigger guard, a drum magazine or a slide further off). The hand
-// is posed round a circle; a fore-end with a handguard over the barrel is
-// taller than that, and fingers closed round the circle would come out through
-// the top of the wood. Measured once per gun.
-const PROFILE_N = 48;
-const _pp = new THREE.Vector3(),
-  _pq = new THREE.Vector3();
-// The triangles of the gun's meshes (gun space; not the sling) near a stretch of
-// line from a - axis * half to a + axis * half.
-function holdTriangles(root, info, a, axis, half, reach = 0.1) {
-  root.updateMatrixWorld(true);
-  const sling = info.parts?.sling;
-  const lo = new THREE.Vector3().copy(a).addScaledVector(axis, -half);
-  const hi = new THREE.Vector3().copy(a).addScaledVector(axis, half);
-  const box = new THREE.Box3().setFromPoints([lo, hi]).expandByScalar(reach);
-  const Mi = new THREE.Matrix4().copy(root.matrixWorld).invert();
-  const M = new THREE.Matrix4();
-  const out = [];
-  const tri = new THREE.Box3();
-  const p = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
-  root.traverse((o) => {
-    if (!o.isMesh || !o.visible) return;
-    for (let q = o; q; q = q.parent) if (q === sling) return;
-    M.multiplyMatrices(Mi, o.matrixWorld);
-    const pos = o.geometry.attributes.position;
-    const idx = o.geometry.index;
-    const n = idx ? idx.count : pos.count;
-    for (let t = 0; t < n; t += 3) {
-      for (let k = 0; k < 3; k++) p[k].fromBufferAttribute(pos, idx ? idx.getX(t + k) : t + k).applyMatrix4(M);
-      if (!box.intersectsBox(tri.setFromPoints(p))) continue;
-      for (let k = 0; k < 3; k++) out.push(p[k].x, p[k].y, p[k].z);
-    }
-  });
-  return out;
-}
-// { c, axis, u, v, ts, r: [section][direction] } for a part held along axis
-// through c (gun space), over c +- axis * half, out to reach from it.
-function holdProfile(tris, c, axis, half, reach, sections = 5) {
-  const u = new THREE.Vector3(1, 0, 0);
-  if (Math.abs(u.dot(axis)) > 0.9) u.set(0, 1, 0);
-  u.addScaledVector(axis, -u.dot(axis)).normalize();
-  const v = new THREE.Vector3().crossVectors(axis, u);
-  const ts = [],
-    r = [];
-  const d = [0, 0, 0];
-  for (let s = 0; s < sections; s++) {
-    const t = -half + (2 * half * s) / (sections - 1);
-    const o = _pp.copy(c).addScaledVector(axis, t);
-    // Slice: the segments where the plane through o cuts the triangles (2D, u v).
-    const segs = [];
-    for (let i = 0; i < tris.length; i += 9) {
-      for (let k = 0; k < 3; k++) d[k] = (tris[i + 3 * k] - o.x) * axis.x + (tris[i + 3 * k + 1] - o.y) * axis.y + (tris[i + 3 * k + 2] - o.z) * axis.z;
-      if ((d[0] > 0 && d[1] > 0 && d[2] > 0) || (d[0] < 0 && d[1] < 0 && d[2] < 0)) continue;
-      const cut = [];
-      for (let k = 0; k < 3; k++) {
-        const k2 = (k + 1) % 3;
-        if ((d[k] <= 0 && d[k2] > 0) || (d[k] > 0 && d[k2] <= 0)) {
-          const w = d[k] / (d[k] - d[k2]);
-          _pq.set(tris[i + 3 * k], tris[i + 3 * k + 1], tris[i + 3 * k + 2]);
-          _pq.x += (tris[i + 3 * k2] - _pq.x) * w;
-          _pq.y += (tris[i + 3 * k2 + 1] - _pq.y) * w;
-          _pq.z += (tris[i + 3 * k2 + 2] - _pq.z) * w;
-          _pq.sub(o);
-          cut.push(_pq.dot(u), _pq.dot(v));
-        }
-      }
-      if (cut.length === 4) segs.push(cut);
-    }
-    // The farthest crossing along each direction.
-    const row = new Float32Array(PROFILE_N);
-    for (let k = 0; k < PROFILE_N; k++) {
-      const a = (k / PROFILE_N) * Math.PI * 2;
-      const dx = Math.cos(a),
-        dy = Math.sin(a);
-      for (const [ax, ay, bx, by] of segs) {
-        const ex = bx - ax,
-          ey = by - ay;
-        const den = dx * ey - dy * ex;
-        if (Math.abs(den) < 1e-12) continue;
-        const dist = (ax * ey - ay * ex) / den,
-          w = (ax * dy - ay * dx) / den;
-        if (w >= 0 && w <= 1 && dist > row[k] && dist <= reach) row[k] = dist;
-      }
-    }
-    ts.push(t);
-    r.push(row);
-  }
-  return { c: c.clone(), axis: axis.clone().normalize(), u, v, ts, r };
-}
-// Whether p (gun space) comes within margin of the outline (or inside it).
-function inProfile(P, p, margin) {
-  const rel = _pp.copy(p).sub(P.c);
-  const t = rel.dot(P.axis);
-  const ts = P.ts;
-  if (t < ts[0] - margin || t > ts[ts.length - 1] + margin) return false;
-  const x = rel.dot(P.u),
-    y = rel.dot(P.v);
-  const f = (Math.atan2(y, x) / (Math.PI * 2) + 1) * PROFILE_N;
-  const k0 = Math.floor(f) % PROFILE_N,
-    k1 = (k0 + 1) % PROFILE_N,
-    wk = f - Math.floor(f);
-  let s = 0;
-  while (s < ts.length - 2 && t > ts[s + 1]) s++;
-  const ws = Math.min(1, Math.max(0, (t - ts[s]) / (ts[s + 1] - ts[s])));
-  const at = (row) => {
-    const a = row[k0],
-      b = row[k1];
-    return a && b ? a + (b - a) * wk : Math.max(a, b);
-  };
-  const R0 = at(P.r[s]),
-    R1 = at(P.r[s + 1]);
-  const R = R0 && R1 ? R0 + (R1 - R0) * ws : Math.max(R0, R1);
-  return R > 0 && Math.hypot(x, y) < R + margin;
-}
-// A finger's joints in the hand's frame: knuckle offset, the second bone's
-// offset from it, and the tip from the second bone; finger half thickness.
-const FINGER_R = { index: 0.0088, middle: 0.009, ring: 0.0086, pinky: 0.0078 };
-const SINK = 0.0045; // how far a finger's flesh may sink into the gun (m)
-const TIP = {};
-for (const side of [-1, 1])
-  for (const f of Object.keys(FINGER_R)) {
-    const J = HAND_JOINTS[f];
-    TIP[`${side}${f}`] = new THREE.Vector3(side * (J[3][0] - J[1][0]), J[3][1] - J[1][1], J[3][2] - J[1][2]);
-  }
-// Where a finger is tested ([from, to, fraction]): on its first bone (part 0)
-// halfway along and at the middle knuckle; on the rest (part 1) three points
-// out to the tip.
-const SAMPLES = (k, m, t, part) =>
-  part === 0
-    ? [
-        [k, m, 0.5],
-        [k, m, 1],
-      ]
-    : [
-        [m, t, 0.35],
-        [m, t, 0.7],
-        [m, t, 1],
-      ];
-const PROFILES = new WeakMap(); // gun root -> { R, L } (FirstPersonArms._profiles)
-const _fq1 = new THREE.Quaternion(),
-  _fq2 = new THREE.Quaternion(),
-  _fk = new THREE.Vector3(),
-  _fm = new THREE.Vector3(),
-  _ft = new THREE.Vector3(),
-  _fw = new THREE.Vector3(),
-  _fGi = new THREE.Quaternion();
+// How the support hand cups a round part (soldierArms.js), and what it likes in
+// first person: rolled a little onto the part's near side and turned across it,
+// so the shooter sees the knuckles along it and the thumb on its left flank.
+const holdXf = SoldierArms.prototype._holdXf;
+const HOLD_TH = 0.67,
+  HOLD_AL = 0.52;
+const CUP = { cy: -0.06, cup: 0.004, tilt: 0, thumbAlong: true }; // (a gun with no fit)
+const MOVE = 0.11; // a hand goes from one hold or part to the next in this time (s)
 
 // Two-bone arm IK for the first-person arms: the elbow for wrist W, bending
 // toward pole. When W is out of the arm's reach (or too close), the shoulder,
@@ -371,109 +157,40 @@ export class FirstPersonArms {
 
   setWeapon(gun, kind) {
     this.info = gun ? weaponInfo(gun, kind) : null;
-    this.fore = this.info?.anchors.gripL ? foreSection(gun.root || gun, this.info) : null;
-    this.profiles = gun ? this._profiles(gun.root || gun) : null;
-    this.cuts = new Map(); // how far each finger may close, per hold (_clearFingers)
+    // The support hand on a fore-end, tube or magazine: the ways it may lie
+    // round it, worked out once (gun space), and the way it lies now.
+    const h = (this.fore = this.info?.hold || null);
+    this.ways = [];
+    this.holdTh = null;
+    if (h) {
+      const F = this.info.fit?.L,
+        X = new Xf();
+      for (let i = 0; i <= 6; i++)
+        for (let j = 0; j <= 5; j++) {
+          const th = h.th[0] + ((h.th[1] - h.th[0]) * i) / 6,
+            al = h.al[0] + ((h.al[1] - h.al[0]) * j) / 5;
+          this._holdAt(h, F, th, al, X);
+          const like = h.axis.y > 0.5 ? h.th[2] : HOLD_TH;
+          this.ways.push({ th, al, w: X.p.clone(), f: new THREE.Vector3(0, -1, 0).applyQuaternion(X.q), cost: Math.abs(th - like) + 0.15 * Math.abs(al - (h.axis.y > 0.5 ? h.al[2] : HOLD_AL)) });
+        }
+    }
+    this.rowR ||= new Float32Array(ROW_R);
+    this.rowL ||= new Float32Array(ROW_L);
+    if (this.info?.fit) rightRow(this.info.fit.R, 0, this.rowR);
+    this.now = { [1]: null, [-1]: null }; // where each hand was, on the gun, and what it was at
+    this.onTrigger = 0;
     this._occ(null);
   }
 
-  // What the eye sees through a peep sight close to it, in gun space: a cone
-  // from the eye along the line of sight, widening by slope (the hole's radius
-  // over its distance from the eye); null for other sights.
-  setView(view) {
-    this.view = view;
-    this.cuts?.clear();
-  }
-
-  // The outlines the fingers close on (holdProfile), where the circle the hand
-  // is posed round is a poor fit: a long gun's fore-end (a handguard over the
-  // barrel makes it taller than it is wide) in the left hand, and the wrist of
-  // its stock (sloped well back, 0.7 rad or more from upright) in the right. A
-  // pistol grip or a magazine is near enough round, and fingers pressed a
-  // little into it hide themselves. Once per gun.
-  _profiles(root) {
-    let P = PROFILES.get(root);
-    if (P) return P;
-    const info = this.info;
-    const g = info.gripAxis;
-    P = { R: null, L: null };
-    // (Out to 4.5 cm round the wrist, 5 cm round the fore-end with its handguard.)
-    if (g.z >= Math.sin(0.7)) P.R = holdProfile(holdTriangles(root, info, info.anchors.gripR, g, 0.05), info.anchors.gripR, g, 0.05, 0.045);
-    const F = this.fore;
-    if (F && info.leftGrip === 'fore' && Math.abs(F.axis.z) > 0.9) P.L = holdProfile(holdTriangles(root, info, F.c, F.axis, 0.06), F.c, F.axis, 0.06, 0.05);
-    PROFILES.set(root, P);
-    return P;
-  }
-
-  // Fingers kept off the gun's real outline (holdProfile): a finger the hand's
-  // pose puts into the wood (more than SINK: a finger pressed a little into a
-  // grip hides itself, one pushed further comes out through the wood) takes
-  // instead the bend of its two knuckles nearest to that pose which keeps it
-  // out, so it ends against the wood. For a given hold the hand always sits
-  // the same way on the gun, so this is worked out once per hold and kept.
-  // (The right index stays on the trigger.)
-  _clearFingers(side, H, G, key) {
-    const P = side > 0 ? this.profiles?.R : this.profiles?.L;
-    if (!P || !key || !this.pose.fingers) return;
-    let cut = this.cuts.get(key);
-    if (!cut) {
-      cut = {};
-      _fGi.copy(G.q).invert();
-      const toGun = (p) => p.applyQuaternion(H.q).add(H.p).sub(G.p).applyQuaternion(_fGi);
-      for (const name of Object.keys(FINGER_R)) {
-        if (side > 0 && name === 'index') continue;
-        const [A1, A2, sp] = this.pose.fingers[name];
-        const margin = FINGER_R[name] - SINK;
-        // The left fingers also keep out of what the eye sees through a peep
-        // sight (setView), with their flesh: a fingertip at the top of a fore-end
-        // that runs just under the line of sight would show in it.
-        const V = side < 0 ? this.view : null,
-          fr = FINGER_R[name] * 0.8;
-        // Whether the first bone (part 0), or the rest (part 1), is clear of the gun with the knuckles bent a1, a2.
-        const clear = (a1, a2, part) => {
-          fingerRotations(side, a1, a2, sp, _fq1, _fq2);
-          _fq2.premultiply(_fq1);
-          const k = _fk.copy(OFFSET[FINGER_BONES[side][name][0]]);
-          const m = _fm.copy(OFFSET[FINGER_BONES[side][name][1]]).applyQuaternion(_fq1).add(k);
-          const t = _ft.copy(TIP[`${side}${name}`]).applyQuaternion(_fq2).add(m);
-          for (const [a, b, w] of SAMPLES(k, m, t, part)) {
-            const g = toGun(_fw.copy(a).lerp(b, w));
-            if (inProfile(P, g, margin)) return false;
-            if (V) {
-              const rel = _pq.copy(g).sub(V.eye);
-              const along = rel.dot(V.dir);
-              if (along > 0 && rel.addScaledVector(V.dir, -along).length() < along * V.slope + fr) return false;
-            }
-          }
-          return true;
-        };
-        // As posed if that is clear; else the clear bend of the two knuckles
-        // nearest to it (so the finger ends against the wood, or just out of the
-        // sight picture), looked for on a grid of bends. Left as posed when no
-        // bend is clear.
-        if (clear(A1, A2, 0) && clear(A1, A2, 1)) continue;
-        let best = null,
-          bestD = Infinity;
-        for (let i = 0; i <= 12; i++) {
-          const a1 = (A1 * i) / 12;
-          if (!clear(a1, 0, 0)) continue; // (the first bone does not depend on the middle knuckle)
-          for (let j = 0; j <= 18; j++) {
-            const a2 = (2.3 * j) / 18;
-            const d = Math.abs(a1 - A1) + 0.7 * Math.abs(a2 - A2);
-            if (d < bestD && clear(a1, a2, 1)) {
-              bestD = d;
-              best = [a1, a2];
-            }
-          }
-        }
-        if (best) cut[name] = [best[0], best[1], sp, A1, A2]; // (and as posed, for the tests)
-      }
-      this.cuts.set(key, cut);
+  // The support hand on the held part, rolled by th and turned by al, as it
+  // fits this gun. (Gun space.)
+  _holdAt(h, F, th, al, X) {
+    holdXf(h, th, al, 0, X);
+    if (F) {
+      const row = leftRow(F, (th - h.th[0]) / (h.th[1] - h.th[0]), (al - h.al[0]) / (h.al[1] - h.al[0]), 0, (this.rowL ||= new Float32Array(ROW_L)));
+      X.p.add(_v.set(-row[0], row[1], row[2]).applyQuaternion(X.q));
     }
-    for (const name in cut) {
-      const [b1, b2] = FINGER_BONES[side][name];
-      fingerRotations(side, cut[name][0], cut[name][1], cut[name][2], this.pose.q[b1], this.pose.q[b2]);
-    }
+    return X;
   }
 
   // The gun's occluding capsules for the arms' shading (soldierMaterial, first
@@ -496,8 +213,7 @@ export class FirstPersonArms {
       u[i * 2].set(_v.x, _v.y, _v.z, r);
       u[i * 2 + 1].set(_v2.x, _v2.y, _v2.z, 0);
     };
-    const rake = info.meta.gripRake ?? (info.kind === 'rifle' ? 0.9 : 0.42);
-    const g = _v3.set(0, -Math.cos(rake), Math.sin(rake));
+    const g = info.gripAxis;
     set(1, _a.copy(an.gripR).addScaledVector(g, -0.05), _b.copy(an.gripR).addScaledVector(g, 0.05), info.gripRadius);
     if (an.gripL) {
       const L = an.gripL;
@@ -516,75 +232,51 @@ export class FirstPersonArms {
     }
   }
 
-  // The support hand on a fore-end (or a launcher's tube), as the shooter sees
-  // it. The hand can roll round the fore-end and turn along it; of the ways a
-  // hand really cups one (the palm under it, rolled up to 50 deg onto its left
-  // side; the fingers straight across it to 50 deg forward, so that it lies
-  // diagonally in the palm from the heel of the hand to the root of the index)
-  // take the one that keeps the wrist straightest for the line the forearm
-  // comes in on from its shoulder. The fore-end lies in the cup of the palm, not
-  // at the finger roots as a grip does. Writes the hand's world transform to H
-  // and returns the hold's slope across the hand (for the fingers' wrap).
-  _foreHold(G, S, pole, H) {
-    const { r, axis: A } = this.fore;
-    const c = _fc.copy(this.fore.c);
-    // The held part's axis in the hand's frame (left hand: +x toward the palm).
-    const C = _fC.set(PALM_X + r - FORE_CUP, FORE_Y, 0);
-    // Rest hold: a fore-end on the palm (palm up, fingers across to the right);
-    // an upright magazine against it (palm facing right, fingers round its
-    // front, the thumb up toward the receiver). Then rolled round the axis by
-    // th (toward the left side / the back) and turned along it by al.
-    const upright = A.y > 0.5;
-    const n0 = upright ? _hn0.set(1, 0, 0) : _hn0.set(0, 1, 0);
-    const t0 = _ht0.crossVectors(A, n0);
-    // (Preferred: rolled a little onto the fore-end's near side, so the shooter
-    // sees the knuckles along it and the thumb lies along its left flank.)
-    const [th0, th1, thPref, alPref] = upright ? [-20, 40, 10, 10] : [15, 45, 30, 30];
+  // The support hand on what it holds, as the shooter sees it: of the ways it
+  // may lie round it, the one that keeps the wrist straightest for the line the
+  // forearm comes in on from its shoulder, gone over to smoothly. Writes the
+  // hand's world transform to H.
+  _foreHold(G, S, pole, H, dt) {
+    const h = this.fore;
     let best = Infinity,
-      tilt = 0;
-    for (let ti = 0; ti <= 6; ti++)
-      for (let ai = 0; ai <= 5; ai++) {
-        const th = (th0 + ((th1 - th0) * ti) / 6) * DEG,
-          al = (upright ? -10 + ai * 8 : ai * 10) * DEG;
-        // Palm normal (toward the axis), the way across the part, wrist -> knuckles.
-        const n = _hn.copy(n0).multiplyScalar(Math.cos(th)).addScaledVector(t0, Math.sin(th));
-        const t = _ht.copy(t0).multiplyScalar(Math.cos(th)).addScaledVector(n0, -Math.sin(th));
-        const f = _hf.copy(t).multiplyScalar(Math.cos(al)).addScaledVector(A, Math.sin(al));
-        const y = _hy.copy(f).negate();
-        const z = _hz.crossVectors(n, y);
-        quatFromAxes(n, y, z, _hq);
-        const W = _hw.copy(C).applyQuaternion(_hq).negate().add(c).applyQuaternion(G.q).add(G.p);
-        armIK(S, W, pole, _hs, _he);
-        const fa = _v.copy(W).sub(_he).normalize();
-        const bend = Math.acos(Math.max(-1, Math.min(1, fa.dot(_v2.copy(f).applyQuaternion(G.q)))));
-        const cost = bend + 1.0 * Math.abs(th - thPref * DEG) + 0.15 * Math.abs(al - alPref * DEG);
-        if (cost < best) {
-          best = cost;
-          H.q.copy(G.q).multiply(_hq);
-          H.p.copy(W);
-          tilt = Math.tan(al);
-          this._holdKey = ti * 8 + ai;
-        }
+      way = null;
+    for (const T of this.ways) {
+      if (T.cost >= best) continue;
+      const W = _c.copy(T.w).applyQuaternion(G.q).add(G.p);
+      armIK(S, W, pole, _hs, _he);
+      const fa = W.sub(_he).normalize();
+      const cost = T.cost + Math.acos(Math.max(-1, Math.min(1, fa.dot(_v2.copy(T.f).applyQuaternion(G.q)))));
+      if (cost < best) {
+        best = cost;
+        way = T;
       }
-    return tilt;
+    }
+    const k = this.holdTh === null ? 1 : 1 - Math.exp(-9 * dt);
+    this.holdTh = (this.holdTh ?? 0) + (way.th - (this.holdTh ?? 0)) * k;
+    this.holdAl = (this.holdAl ?? 0) + (way.al - (this.holdAl ?? 0)) * k;
+    this._holdAt(h, this.info.fit?.L, this.holdTh, this.holdAl, H);
+    H.p.applyQuaternion(G.q).add(G.p);
+    H.q.premultiply(G.q);
   }
 
   // Place one arm. side 1 right, -1 left; shoulder: world position of the
   // shoulder joint; G: the gun's world transform (Xf); target: { mode: 'grip' |
   // 'point' | 'hidden', point (world, for 'point'), pole (world direction the
-  // elbow bends toward), curl: [fingers, index, thumb] }.
-  place(side, shoulder, G, target) {
+  // elbow bends toward), curl: [fingers, index, thumb], trigger: how far the
+  // shooting finger is from the frame to the trigger (0..1), at: a name for
+  // what the hand is at (it goes over to a new thing in a moment, not at once) }.
+  // dt: the time since the last frame (s).
+  place(side, shoulder, G, target, dt = 1) {
     const info = this.info;
     if (side > 0 || !this._occSet) this._occ(info ? G : null);
     this._occSet = true;
     const hb = side > 0 ? B.handR : B.handL;
     const ua = side > 0 ? B.upperArmR : B.upperArmL;
     const H = (this._h ||= { [1]: new Xf(), [-1]: new Xf() })[side];
-    // The support hand on a fore-end or tube ahead of the trigger.
-    const fore = side < 0 && info && G && this.fore && target.mode === 'grip' && (info.leftGrip === 'fore' || info.leftGrip === 'tube') && info.anchors.gripL.z < info.anchors.gripR.z - 0.12;
-    let tilt = 0;
+    // The support hand on a fore-end, a tube or a magazine ahead of the trigger.
+    const fore = side < 0 && info && G && this.fore && target.mode === 'grip';
     if (side < 0) this.foreHeld = !!fore;
-    if (fore) tilt = this._foreHold(G, shoulder, target.pole, H);
+    if (fore) this._foreHold(G, shoulder, target.pole, H, dt);
     else if (info && G && target.mode !== 'point' && (side > 0 || info.qLG)) {
       handFromGun(G, side > 0 ? info.qHG : info.qLG, side > 0 ? info.tHG : info.tLG, H);
     } else if (info && G) {
@@ -594,6 +286,25 @@ export class FirstPersonArms {
       else H.q.copy(G.q);
       const tip = _v.set(side * -0.02, -0.11, -0.025).applyQuaternion(H.q);
       H.p.copy(target.point).sub(tip);
+    }
+    // From one thing to the next in a moment: from where it was on the gun.
+    if (info && G && this.now) {
+      const at = target.at || target.mode;
+      const N = (this.now[side] ||= { at, t: 1, from: new Xf(), is: new Xf(), fit: target.mode === 'grip' ? 1 : 0 });
+      if (N.at !== at) {
+        N.at = at;
+        N.t = 0;
+        N.from.copy(N.is);
+      }
+      N.t = Math.min(1, N.t + dt / MOVE);
+      const Gi = _q.copy(G.q).invert();
+      if (N.t < 1) {
+        const w = 1 - N.t * N.t * (3 - 2 * N.t);
+        H.p.lerp(_v.copy(N.from.p).applyQuaternion(G.q).add(G.p), w);
+        H.q.slerp(_q2.copy(G.q).multiply(N.from.q), w);
+      }
+      N.is.p.copy(H.p).sub(G.p).applyQuaternion(Gi);
+      N.is.q.copy(Gi).multiply(H.q);
     }
     // Two-bone IK, the elbow on the side of the pole; the unseen shoulder gives
     // way along the arm when the hand is out of reach, so the hand always meets
@@ -620,13 +331,25 @@ export class FirstPersonArms {
     frameRotation(d0, fwd, new THREE.Vector3().copy(W).sub(E), new THREE.Vector3(0, 0, -1).applyQuaternion(H.q), qF);
     set(ua + 1, E, qF);
     set(hb, W, H.q);
-    // Fingers: closed round the grip; on a fore-end round the wood in the palm,
-    // the thumb along its side.
-    let c = target.curl || [1, 0.55, 0.8];
-    if (fore) c = [Math.max(c[0], 0.95), Math.max(c[1], 0.92), 1];
-    const wrap = target.mode === 'grip' && info ? (side > 0 ? info.gripRadius : fore ? this.fore.r : info.leftGrip === 'vertical' ? info.vertRadius : info.foreRadius) : 0;
-    poseHand(this.pose, side, c[0], c[1], c[2], 0, wrap, fore ? { cy: FORE_Y, cup: FORE_CUP, tilt, thumbAlong: true } : undefined);
-    if (target.mode === 'grip' && info && G && (side > 0 || fore)) this._clearFingers(side, H, G, `${side > 0 ? 'R' : `L${this._holdKey}`}|${c.join(',')}`);
+    // Fingers: as fitted to the gun; working at a part, or on a thing with no
+    // fit, bent by the curl asked for.
+    const c = target.curl || [1, 0.55, 0.8];
+    const row = !info?.fit || info.kind === 'grenade' ? null : side > 0 ? this.rowR : fore ? this.rowL : info.fit.V;
+    let w = 0;
+    if (row) {
+      const N = this.now[side];
+      const want = target.mode === 'grip' ? 1 : 0;
+      N.fit += (want - N.fit) * (1 - Math.exp(-22 * dt));
+      if (Math.abs(want - N.fit) < 0.01) N.fit = want;
+      w = N.fit;
+      if (side > 0) this.onTrigger += ((target.trigger || 0) - this.onTrigger) * (1 - Math.exp(-18 * dt));
+    }
+    if (w < 1) {
+      const wrap = target.mode === 'grip' && info ? (side > 0 ? info.gripRadius : fore ? this.fore.r : info.leftGrip === 'vertical' ? info.vertRadius : info.foreRadius) : 0;
+      if (fore) CUP.tilt = this.fore.flat ? 0 : Math.tan(this.holdAl);
+      poseHand(this.pose, side, c[0], c[1], c[2], 0, wrap, fore ? CUP : undefined);
+    }
+    if (w > 0) poseFitted(this.pose, side, row, this.onTrigger, w);
     for (const name of ['thumb', 'index', 'middle', 'ring', 'pinky']) {
       const [b1, b2] = FINGER_BONES[side][name];
       const q1 = _q.copy(H.q).multiply(this.pose.q[b1]);
@@ -651,4 +374,4 @@ export class FirstPersonArms {
     this.root.removeFromParent();
   }
 }
-export { BONE_COUNT, inProfile };
+export { BONE_COUNT };

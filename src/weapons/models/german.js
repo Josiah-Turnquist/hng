@@ -955,6 +955,7 @@ export function mp34(b) {
   b.anchor('gripR', 0, -0.07, 0.08);
   b.anchor('trigger', 0, -0.058, 0.0);
   b.anchor('gripL', 0, -0.04, -0.17);
+  b.meta.gripRake = 0.7; // the wrist of its stock slopes like a rifle's
   b.anchor('shoulder', 0, -0.09, 0.334);
   b.meta.sight = 'notch';
   b.meta.boltThrow = 0.09;
@@ -1997,7 +1998,7 @@ export function c96(b) {
   b.anchor('muzzle', 0, 0, -0.226);
   b.anchor('gripR', 0, -0.072, 0.056);
   b.anchor('trigger', 0, -0.028, 0.0);
-  b.anchor('gripL', -0.022, -0.062, -0.068); // support hand on the magazine
+  b.anchor('gripL', -0.022, -0.085, 0.052); // the support hand round the firing hand (the magazine is out of an easy reach)
   b.meta.sight = 'notch';
   b.meta.boltThrow = 0.03;
   b.meta.gripRake = 0.27;
@@ -2203,6 +2204,7 @@ export function panzerfaust60(b) {
   b.anchor('gripR', 0, -0.026, 0.02);
   b.anchor('trigger', 0, 0.034, 0.0);
   b.anchor('gripL', 0, -0.026, -0.17);
+  b.meta.gripRake = -PI / 2; // the tube held from below, the thumb toward the firer, the fingers over the lever
   b.anchor('shoulder', 0, -0.026, 0.3);
   b.meta.sight = 'post';
   b.meta.warheadAxis = [0, 0, -1];

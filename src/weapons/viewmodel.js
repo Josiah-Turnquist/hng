@@ -353,22 +353,11 @@ export class ViewModel {
     // Changing over while aiming: the head comes off one sight onto the other.
     if (next !== this.sighting) this.aimT = Math.min(this.aimT, 0.4);
     this.sighting = next;
-    if (this.fpArmsGun === this.gun) this.fpArms.setView(this._peepView());
   }
 
   setZero(index) {
     this.zeroIndex = index;
     if (this.sighting) this.sighting.setRangeIndex(index);
-    if (this.fpArmsGun === this.gun) this.fpArms.setView(this._peepView());
-  }
-
-  // What the eye sees through a peep sight (an aperture close to the eye): for
-  // the arms, so the support hand's fingers keep out of it. Gun space. (Every
-  // hole is taken as the Garand's, 3 mm in radius, the widest we have.)
-  _peepView() {
-    const s = this.sighting;
-    if (!s || s.kind !== 'aperture' || s.eyeRelief > 0.12) return null;
-    return { eye: s.eye.clone(), dir: s.losDir.clone(), slope: 0.003 / s.eyeRelief };
   }
 
   // Start a named animation step (from Weapon events): reload steps, bolt cycling.
@@ -609,7 +598,7 @@ export class ViewModel {
       this.flash.quaternion.copy(gunRoot.quaternion);
     }
 
-    this._updateArms(cam, gunRoot);
+    this._updateArms(cam, gunRoot, dt);
 
     // Lighting: match the world sun; dim it in shade or indoors.
     if (ctx.sunDir) {
@@ -716,7 +705,7 @@ export class ViewModel {
     }
   }
 
-  _updateArms(cam, gunRoot) {
+  _updateArms(cam, gunRoot, dt) {
     const anchors = this.gun.anchors;
     const toWorld = (p) => p.clone().applyMatrix4(gunRoot.matrixWorld);
     const camRight = _v2.set(1, 0, 0).applyQuaternion(cam.quaternion).clone();
@@ -725,7 +714,6 @@ export class ViewModel {
     const arms = this.fpArms;
     if (this.fpArmsGun !== this.gun) {
       arms.setWeapon(this.gun, this.kind === 'stab' || this.kind === 'swing' ? 'melee' : this.kind);
-      arms.setView(this._peepView());
       this.fpArmsGun = this.gun;
     }
     const set = (side) => (side < 0 && arms.info?.leftGrip === 'fore' ? ARMS.fore : ARMS[side]);
@@ -795,6 +783,10 @@ export class ViewModel {
     G.q.copy(gunRoot.quaternion);
     G.p.copy(gunRoot.position);
     const pinch = [0.62, 0.45, 0.65];
+    // The shooting finger lies along the frame until he aims or fires.
+    this.fired = this.flashT > 0 ? 0.6 : Math.max(0, (this.fired || 0) - dt);
+    const trigger = Math.max(this.aim, this.fired > 0 ? 1 : 0);
+    const at = act ? (act.name.startsWith('bolt') || act.name === 'charge' ? 'bolt' : act.name.startsWith('mag') ? 'mag' : act.name) : 'part';
     for (const [target, sgn] of [
       [right, 1],
       [left, -1],
@@ -802,12 +794,12 @@ export class ViewModel {
       const S = shoulder(sgn);
       const [pr, pu, pf = 0] = set(sgn).pole;
       const pole = new THREE.Vector3().addScaledVector(camRight, pr).addScaledVector(camUp, pu).addScaledVector(camFwd, pf);
-      if (sgn < 0 && leftWorld) arms.place(sgn, S, leftG || G, { mode: 'point', point: leftWorld, pole, curl: pinch });
-      else if (target) arms.place(sgn, S, G, { mode: 'point', point: toWorld(target), pole, curl: pinch });
-      else if (sgn > 0 && th?.phase === 'follow') arms.place(sgn, S, G, { mode: 'grip', pole, curl: [0.2, 0.15, 0.25] }); // let go: hand open
+      if (sgn < 0 && leftWorld) arms.place(sgn, S, leftG || G, { mode: 'point', point: leftWorld, pole, curl: pinch }, dt);
+      else if (target) arms.place(sgn, S, G, { mode: 'point', at, point: toWorld(target), pole, curl: pinch }, dt);
+      else if (sgn > 0 && th?.phase === 'follow') arms.place(sgn, S, G, { mode: 'grip', pole, curl: [0.2, 0.15, 0.25] }, dt); // let go: hand open
       // (The right index round a handle too, where there is no trigger: a
       // close-combat weapon, a kit or the wrench in the fist.)
-      else arms.place(sgn, S, G, { mode: 'grip', pole, curl: sgn > 0 ? (melee ? [1, 1, 0.85] : oneHand ? [1, 0.95, 0.7] : [1, 0.55, 0.82]) : [0.95, 0.9, 0.45] });
+      else arms.place(sgn, S, G, { mode: 'grip', pole, curl: sgn > 0 ? (melee ? [1, 1, 0.85] : oneHand ? [1, 0.95, 0.7] : [1, 0.55, 0.82]) : [0.95, 0.9, 0.45], trigger }, dt);
     }
   }
 }

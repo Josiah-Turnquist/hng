@@ -121,8 +121,9 @@ const _cp = new THREE.Vector3(),
   _cs = new THREE.Vector3();
 // How far to turn a limb's pole (its joint's side) round the line A to T so the
 // joint, l1 from A and l2 from T, stays above minY; + or - as outward() says.
+// near: the joint's side a moment ago; it goes the way that ends nearer to it.
 // The line is left in out.
-export function liftJoint(A, T, l1, l2, pole, minY, side, out) {
+export function liftJoint(A, T, l1, l2, pole, minY, side, out, near = null) {
   const u = out.copy(T).sub(A);
   let d = u.length();
   if (d < 1e-5) return 0;
@@ -134,7 +135,14 @@ export function liftJoint(A, T, l1, l2, pole, minY, side, out) {
   if (p.lengthSq() < 1e-8) return 0;
   p.normalize();
   const dir = outward(u, p, side);
-  return dir * clearTurn(A.y + u.y * along, h * p.y, h * _cs.crossVectors(u, p).y, dir, minY);
+  const c = _cs.crossVectors(u, p),
+    cy = A.y + u.y * along;
+  const turn = dir * clearTurn(cy, h * p.y, h * c.y, dir, minY);
+  if (!near || !turn) return turn;
+  const back = -dir * clearTurn(cy, h * p.y, h * c.y, -dir, minY);
+  const x = near.dot(p),
+    y = near.dot(c);
+  return x * Math.cos(back) + y * Math.sin(back) > x * Math.cos(turn) + y * Math.sin(turn) ? back : turn;
 }
 
 // Which way (1 or -1) round the line u a limb bent toward pole swings to come
@@ -242,6 +250,8 @@ export class SoldierAnimator {
     sm.air ??= 0;
     sm.relax ??= 0;
     sm.fight ??= 0;
+    sm.go ??= 0;
+    sm.dash ??= 0;
     sm.moving = damp(sm.moving, sm.speed > 0.15 ? 1 : 0, 6, dt);
     ease(sm, V, 'aim', s.aiming ? 1 : 0, 9, dt);
     // (Throwing on his feet he stands as he does to shoot: left foot ahead.)
@@ -522,8 +532,12 @@ export class SoldierAnimator {
       g = this.g;
     const mp = this.mp;
     pose.reset();
-    const run = g.run,
-      sprint = g.sprint,
+    // (His feet are at a run in a step; his body leans into it, and comes up
+    // out of it, over a few tenths of a second.)
+    ease(sm, this.smV, 'go', g.run, 5.5, this.dtNow);
+    ease(sm, this.smV, 'dash', g.sprint, 5, this.dtNow);
+    const run = sm.go,
+      sprint = sm.dash,
       v = g.v;
     const walk = smooth(0.1, 1.2, v) * (1 - run);
     const ph = this.phase * TAU;
@@ -589,27 +603,28 @@ export class SoldierAnimator {
     }
     if (k > 0.001) {
       // Kneeling on the right knee, left foot forward.
+      const sit = aimK * (this.elbowRest || 0);
       const ky = -0.3 - 0.15 * aimK;
       const ck = Math.cos(ky),
         sk = Math.sin(ky);
       const rot = (x, y, z, out) => out.set(x * ck + z * sk, y, -x * sk + z * ck);
-      // (Aiming he sinks a little onto his heel and leans in, so the left
-      // elbow comes down onto the knee.)
-      rot(0.02 - 0.02 * aimK, 0.45 - 0.058 * aimK, 0.13 + 0.015 * aimK, _v);
+      // (Aiming a long gun he sits down onto his heel, upright, the left knee
+      // ahead of him under it, so that elbow comes down onto the knee.)
+      rot(0.02 - 0.02 * aimK, 0.45 - 0.058 * aimK - 0.07 * sit, 0.13 + 0.015 * aimK - 0.105 * sit, _v);
       pose.hips.lerp(_v, k);
       _q.setFromAxisAngle(AY, ky).multiply(qAxis(_q2, AX, -0.05));
       hq.slerp(_q, k);
-      rot(-0.14 - 0.01 * aimK, ANKLE_H, -0.31 - 0.04 * aimK, _v);
+      rot(-0.14 - 0.01 * aimK - 0.01 * sit, ANKLE_H, -0.31 - 0.04 * aimK, _v);
       this.ankleT[0].lerp(_v, k);
-      rot(0.13, 0.12, 0.29 - 0.03 * aimK, _v);
+      rot(0.13, 0.12, 0.29 - 0.03 * aimK - 0.08 * sit, _v);
       this.ankleT[1].lerp(_v, k);
       this.footQ[0].slerp(_q.setFromAxisAngle(AY, ky + 0.25), k);
       this.footQ[1].slerp(_q.setFromAxisAngle(AY, ky - 0.1).multiply(qAxis(_q2, AX, -1.2)), k);
-      rot(0, 0.5, -1, _v);
+      rot(-0.2 * sit, 0.5, -1, _v);
       this.kneePole[0].lerp(_v, k);
       rot(0.1, -0.8, -0.6, _v);
       this.kneePole[1].lerp(_v, k);
-      pose.q[B.spine].slerp(_q.setFromAxisAngle(AY, -0.5 * ky).multiply(qAxis(_q2, AX, -0.12 - 0.17 * aimK)), k);
+      pose.q[B.spine].slerp(_q.setFromAxisAngle(AY, -0.5 * ky).multiply(qAxis(_q2, AX, -0.12 - 0.17 * aimK + 0.42 * sit)), k);
       if (k > 0.97) for (const f of this.feet) this._resetFoot(f, c);
     }
     // Off the ground (jumping, falling): feet tuck up under the body.
@@ -921,7 +936,7 @@ export class SoldierAnimator {
       mp = this.mp;
     const prone = this.info.prone;
     // Twist: chest faces the aim (bladed a little when shouldering a weapon).
-    const blade = (this.bladeAngle ?? 0.35) * sm.aim * (1 - prone);
+    const blade = ((this.bladeAngle ?? 0.35) + 0.2 * (this.info.kneel || 0) * (this.elbowRest || 0)) * sm.aim * lerp(1, 0.3, prone); // (lying down too, his body a little across the line)
     const target = sm.yaw - blade + (this.info.seated ? 0 : this.sway * (1 - prone));
     _v.set(0, 0, -1).applyQuaternion(mp.q[B.chest]);
     let cur = yawOf(_v.x, _v.z);
@@ -950,7 +965,7 @@ export class SoldierAnimator {
     }
     // Lean: roll about the aim's forward axis. (Kneeling to shoot, the left
     // shoulder drops a little to bring that elbow down onto the knee.)
-    const drop = -0.04 * sm.aim * (this.info.kneel || 0) * (this.bladeAngle ? 1 : 0);
+    const drop = -0.06 * sm.aim * (this.info.kneel || 0) * (this.elbowRest || 0);
     if (Math.abs(sm.lean) > 0.001 || drop) {
       _v2.set(-Math.sin(sm.yaw), 0, -Math.cos(sm.yaw));
       const L = sm.lean * 0.3 * (1 - prone) + drop;

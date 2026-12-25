@@ -1492,6 +1492,8 @@ export function bar_m1918a2(b) {
   b.anchor('gripR', 0, -0.088, 0.09);
   b.anchor('trigger', 0, -0.056, 0.0);
   b.anchor('gripL', 0, -0.05, -0.385); // rear of the fore-end
+  b.meta.holdSlide = 0.06; // (the hand stays on the wood)
+  b.meta.gripRake = 0.7; // the wrist of its stock slopes like a rifle's
   b.anchor('shoulder', 0, -0.09, 0.352);
   b.meta.sight = 'aperture';
   b.meta.boltThrow = 0.11;
@@ -1628,6 +1630,7 @@ export function m1919a6(b) {
   b.anchor('gripR', 0, -0.08, 0.045);
   b.anchor('trigger', 0, -0.045, 0.0);
   b.anchor('gripL', 0, -0.03, 0.17); // left hand on the stock under the cheek (bipod fire)
+  b.meta.frontHold = [0, 0, -0.43, 0.02]; // on his feet: round the barrel jacket, ahead of the belt box
   b.anchor('shoulder', 0, -0.09, 0.366);
   b.meta.gripRake = 0.36; // grip axis from vertical (rad)
   b.meta.sight = 'notch';

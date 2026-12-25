@@ -1012,6 +1012,7 @@ export function ppsh41(b) {
   b.anchor('gripR', 0, -0.062, 0.072);
   b.anchor('trigger', 0, -0.043, 0.0);
   b.anchor('gripL', 0, -0.06, -0.135); // on the drum / fore-end
+  b.meta.gripRake = 0.7; // the wrist of its stock slopes like a rifle's
   b.anchor('shoulder', 0, -0.095, 0.351);
   b.meta.sight = 'notch';
   b.meta.boltThrow = 0.11;
@@ -1235,6 +1236,7 @@ export function ppd40(b) {
   b.anchor('gripR', 0, -0.06, 0.072);
   b.anchor('trigger', 0, -0.041, 0.0);
   b.anchor('gripL', 0, -0.045, -0.27);
+  b.meta.gripRake = 0.7; // the wrist of its stock slopes like a rifle's
   b.anchor('shoulder', 0, -0.09, 0.341);
   b.meta.sight = 'notch';
   b.meta.boltThrow = 0.1;
@@ -1367,6 +1369,8 @@ export function dp28(b) {
   b.anchor('gripR', 0, -0.075, 0.09);
   b.anchor('trigger', 0, -0.045, 0.0);
   b.anchor('gripL', 0, -0.05, 0.2); // under the stock (bipod fire)
+  b.meta.gripRake = 0.7; // the wrist of its stock slopes like a rifle's
+  b.meta.elbowRest = 0.7; // kneeling to shoot he stays a little higher behind it, over the big flat magazine
   b.anchor('shoulder', 0, -0.08, 0.3375);
   b.meta.sight = 'notch';
   b.meta.boltThrow = 0.12;
@@ -1686,6 +1690,7 @@ export function ptrd41(b) {
   b.anchor('gripR', 0, -0.09, 0.064);
   b.anchor('trigger', 0, -0.054, 0.0);
   b.anchor('gripL', 0, -0.07, 0.144);
+  b.meta.gripRake = 0.3; // grip axis from vertical (rad)
   b.anchor('shoulder', 0, -0.045, 0.364);
   b.meta.sight = 'notch';
   b.meta.boltThrow = 0.13;

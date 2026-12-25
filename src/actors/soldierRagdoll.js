@@ -82,13 +82,22 @@ const SLACK = [];
 {
   const at = (a, b) => C.findIndex((c) => c[0] === I[a] && c[1] === I[b]);
   ['-1', '1'].forEach((s, k) => {
-    SLACK.push([at(`hip${s}`, `ankle${s}`), 0.74, 0.985, k], [at('pubis', `knee${s}`), 0.8, 0.96, k], [at('sternum', `knee${s}`), 0.68, 0.95, k]);
+    SLACK.push([at(`hip${s}`, `ankle${s}`), 0.74, 0.985, k], [at('pubis', `knee${s}`), 0.8, 0.96, k], [at('sternum', `knee${s}`), 0.84, 0.97, k]);
   });
   SLACK.push([at('pubis', 'sternum'), 0.93, 0.98, 2]);
 }
+// And how far apart his knees and feet end at most: a man who went down on his
+// knees sank forward between his legs and stayed there, folded over a split.
+const CLOSE = [];
+for (const [a, b, least, most, part] of [
+  ['knee-1', 'knee1', 1.5, 2.5, 3],
+  ['ankle-1', 'ankle1', 1.6, 4, 4],
+])
+  CLOSE.push([C.findIndex((c) => c[0] === I[a] && c[1] === I[b]), least, most, part]);
 const LOOSE_AT = 0.45, // when he begins to go slack (s after he falls), and
   LOOSE_FOR = 1.3; // how long it takes
 const CALM = 0.35; // for how long at first nothing may fling a limb about (s)
+const SLIDE = 2.5; // the fastest anything of him goes sideways or up once he is down (m/s)
 const EASE_IN = 0.7; // how long a joint held past its limit takes to come back within it (s)
 // Limbs vs torso: [limb particle, body particle].
 const BODY = ['chest', 'sternum', 'spine', 'pelvis', 'pubis'].map((n) => I[n]);
@@ -118,6 +127,7 @@ export class Ragdoll {
     this.lo0 = [...this.lo];
     this.hi0 = [...this.hi];
     this.lo1 = [...this.lo];
+    this.hi1 = [...this.hi];
     // Dropped weapon: butt, muzzle, top.
     this.gx = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
     this.go = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
@@ -142,11 +152,16 @@ export class Ragdoll {
       this.lo0[k] = Math.min(lo, d);
       this.hi0[k] = Math.max(hi, d);
       this.lo1[k] = lo;
+      this.hi1[k] = hi;
     }
     for (const [k, least, most, part] of SLACK) {
       const r = Math.sin((own + 0.31) * (12.9 + 7.7 * part)) * 437.5;
       const [a, b, lo] = C[k];
       this.lo1[k] = Math.max(lo, P[a].bind.distanceTo(P[b].bind) * (least + (most - least) * (r - Math.floor(r))));
+    }
+    for (const [k, least, most, part] of CLOSE) {
+      const r = Math.sin((own + 0.31) * (12.9 + 7.7 * part)) * 437.5;
+      this.hi1[k] = P[C[k][0]].bind.distanceTo(P[C[k][1]].bind) * (least + (most - least) * (r - Math.floor(r)));
     }
     this.speed = vel.length() + (push ? 2.6 : 1);
     // Knees give way, the upper body goes with the hit.
@@ -212,7 +227,7 @@ export class Ragdoll {
         const lo = C[k][2],
           hi = C[k][3];
         this.lo[k] = Math.max(lo + (this.lo0[k] - lo) * e, this.lo0[k] + (this.lo1[k] - this.lo0[k]) * open);
-        this.hi[k] = hi + (this.hi0[k] - hi) * e;
+        this.hi[k] = Math.min(hi + (this.hi0[k] - hi) * e, this.hi0[k] + (this.hi1[k] - this.hi0[k]) * open);
       }
     }
     let moved = 0;
@@ -279,6 +294,14 @@ export class Ragdoll {
         _a.subVectors(x[i], o[i]);
         const v = _a.length();
         if (v > top) o[i].copy(x[i]).addScaledVector(_a, -top / v);
+      }
+    } else if (this.time > LOOSE_AT + 0.4) {
+      // (Nor is a limb drawn in as he goes slack: it slides to its place.)
+      const top = SLIDE * STEP;
+      for (let i = 0; i < N; i++) {
+        _a.subVectors(x[i], o[i]);
+        const v = _a.length();
+        if (v > top && _a.y > -0.5 * v) o[i].copy(x[i]).addScaledVector(_a, -top / v);
       }
     }
     for (let i = 0; i < N; i++) moved = Math.max(moved, x[i].distanceToSquared(o[i]));

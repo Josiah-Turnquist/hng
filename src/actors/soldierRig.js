@@ -4,6 +4,7 @@
 // at the feet. In the bind pose the bones carry no rotation (only offsets), so a
 // bone's model-space rotation is simply the product of the local rotations above it.
 import * as THREE from 'three';
+import { ROW } from './handFit.js';
 
 export const B = {
   hips: 0,
@@ -253,7 +254,6 @@ const FOUR = ['index', 'middle', 'ring', 'pinky'];
 const PLAIN = {};
 export function poseHand(pose, side, curl = 0.3, index = curl, thumb = curl, spread = 0, wrap = 0, { cy = -0.083, cup = 0, tilt = 0, thumbAlong = false } = PLAIN) {
   const fb = FINGER_BONES[side < 0 ? -1 : 1];
-  const kept = (pose.fingers ||= { index: [0, 0, 0], middle: [0, 0, 0], ring: [0, 0, 0], pinky: [0, 0, 0] });
   for (let i = 0; i < 4; i++) {
     const name = FOUR[i];
     const c = name === 'index' ? index : curl;
@@ -270,11 +270,6 @@ export function poseHand(pose, side, curl = 0.3, index = curl, thumb = curl, spr
       a2 = a[1];
     const sp = SPREAD[name] * (spread + 0.3 * (1 - cc));
     fingerRotations(side, cc * a1, cc * a2, sp, pose.q[b[0]], pose.q[b[1]]);
-    // (Kept for closing the fingers on a gun's real outline: soldierFP.js.)
-    const F = kept[name];
-    F[0] = cc * a1;
-    F[1] = cc * a2;
-    F[2] = sp;
   }
   // Thumb: reaches its tip by a small two-bone solve to a point over the
   // fingers' middle joints on the far side of the grip (or of the fist).
@@ -289,6 +284,41 @@ export function poseHand(pose, side, curl = 0.3, index = curl, thumb = curl, spr
   mirrorQ(side, _hq, pose.q[t1]);
   mirrorQ(side, _hq2, pose.q[t2]);
 }
+// The fingers laid on a weapon as fitted to it (handFit.js): row has each
+// finger's bends and the thumb's tip; on: how far the shooting finger has gone
+// from the frame to the trigger (0..1); w: how far the hand has closed on it
+// from the pose the fingers are in (1: all the way).
+const _fq = new THREE.Quaternion(),
+  _fq2 = new THREE.Quaternion();
+function closeTo(q, to, w) {
+  if (w >= 1) q.copy(to);
+  else q.slerp(to, w);
+}
+export function poseFitted(pose, side, row, on = 0, w = 1) {
+  const fb = FINGER_BONES[side < 0 ? -1 : 1];
+  for (let i = 0; i < 4; i++) {
+    const name = FOUR[i],
+      o = ROW[name],
+      b = fb[name];
+    let a1 = row[o],
+      a2 = row[o + 1],
+      sp = 0;
+    if (i === 0) {
+      sp = row[o + 2];
+      if (side > 0 && on > 0) {
+        a1 += (row[ROW.on] - a1) * on;
+        a2 += (row[ROW.on + 1] - a2) * on;
+        sp += (row[ROW.on + 2] - sp) * on;
+      }
+    }
+    fingerRotations(side, a1, a2, sp, _fq, _fq2);
+    closeTo(pose.q[b[0]], _fq, w);
+    closeTo(pose.q[b[1]], _fq2, w);
+  }
+  thumbIK(_ht.set(row[ROW.thumb], row[ROW.thumb + 1], row[ROW.thumb + 2]), _tq1, _tq2);
+  closeTo(pose.q[fb.thumb[0]], mirrorQ(side, _tq1, _fq), w);
+  closeTo(pose.q[fb.thumb[1]], mirrorQ(side, _tq2, _fq), w);
+}
 // Two-bone solve of the right thumb in the hand's frame: local rotations of
 // its two bones that put the tip at T, the base knuckle bulging out.
 const _ht = new THREE.Vector3(),
@@ -298,7 +328,7 @@ const TH = HAND_JOINTS.thumb.map((p) => new THREE.Vector3(...p));
 const TH_L1 = TH[0].distanceTo(TH[1]),
   TH_L2 = TH[1].distanceTo(TH[3]);
 const TH_POLE = new THREE.Vector3(0.45, 0.2, -0.87);
-function thumbIK(T, q1, q2) {
+export function thumbIK(T, q1, q2) {
   const A = TH[0];
   const d = _hv.copy(T).sub(A);
   let dist = d.length();
