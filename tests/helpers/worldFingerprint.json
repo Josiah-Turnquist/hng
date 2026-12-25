@@ -1,10 +1,10 @@
 {
- "boxes": 36679,
+ "boxes": 36675,
  "trees": 24301,
  "trunks": 24301,
  "villageTagged": 4093,
- "boxHash": "af330e80a234ed1724198e87",
- "gridHash": "1cf36df3daa9a7849f621cb1",
+ "boxHash": "e66648c231ef0f3aacb6b60b",
+ "gridHash": "4f0ff566ad697401246d5409",
  "heightfield": "1025x1025 2048 m",
  "heightHash": "b7736d08968350f53e5d5313",
  "surfaceHash": "21164535c058bc8f80631a88",
@@ -31,5 +31,5 @@
  },
  "village": "73e67fd401c73ff9282b6a46",
  "points": "8b38aea4395fa18aa1ea1500",
- "vehicles": "b15e25bee122a7ea8737df05"
+ "vehicles": "5202bae4c798531610ba806c"
 }

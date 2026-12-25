@@ -132,7 +132,34 @@ A player reported computer crews sitting behind trees for the rest of a battle. 
 
 After: 1,049 s stuck in all on the same eight battles (189 s against a tree), and the longest a tank stood stuck fell from the rest of the battle to between 22 s and under four minutes (most under two). The count is rough: battles play out differently after any change, so it moves by a few hundred seconds from run to run. A tank standing still is often not stuck: bot tanks stop to fire, and hold within sight of the point they are supporting (`holding`). Tests: tests/vehiclesAndTrees.test.js.
 
-Still known: riders who meet something they cannot ride round give the ride up after about a quarter of a minute and go on foot; the church steps and a few village corners still stop a bot tank until the last resort moves it.
+Still known: the church steps and a few village corners still stop a bot tank until the last resort moves it.
+
+### Bicycles, motorcycles and their riders (December 2026)
+
+Measured with `node tools/rides.mjs` (12 a side, seeds 1 to 6, eight minutes each; `--each` lists every place).
+
+**Fewer parked machines.** A battle carried 53 (39 bicycles, 14 motorcycles; 66 vehicles in all at 30 a side with the jeeps and tanks). Over the six battles none of the defenders' 8 at the objectives (a row of two bicycles and a solo and a sidecar motorcycle at each) was ever ridden by a bot, and of the 10 bicycles beside village doors one was, once, for 100 m: the defenders' way to the fight is a short one through the village, never the 200 m a ride needs. Those 18 are gone (`placeAssaultBikes`). What is left is all used: at each of the attackers' five ways in, a row of two bicycles and their army's solo and sidecar motorcycles (in 56 of 60 chances a motorcycle was ridden, 21 km in all), and a bicycle at each of the 15 other points (ridden in 18 of 90, 6 km). 35 now, a third fewer, not half: going further would cut machines that are ridden. Standing machines cost little: their own steps take 0.2 to 0.3 ms of a 2.5 to 4 ms battle step at 30 a side, most of it eight bicycles on hillsides that turn slowly on their stands and never go to sleep (a fault of the parked machine in `vehicles/bike.js`, left for now). Ridden machines cost more (0.7 to 1.2 ms).
+
+**Riders** (`ai/riderBot.js`):
+
+- **He aims only where he can go straight.** He follows his route by aiming 4 to 16 m along it; aimed past a bend, the line cut across the tree or hedge bank the route went round. Now the point is brought back along the route until the straight line to it is open on the grid (`clearLine`), to no less than 3 m, as tanks keep to their corners.
+- **Passing a corner no longer ends the ride.** After a corner the leg he was on was not worked out again, so the way left looked like the few meters to the corner just passed and he got off there as if at the end of his route.
+- **Stuck, he gets the machine out.** Stopped for three seconds, he feels along what stopped him (rays fanned out ahead, then along its face to either side) and closes each piece to the routes for a minute, on the bikes' grid and on the vehicles' grid, so jeeps go round it too (nothing is closed for another vehicle). Then he gets off, waits up to 2.5 s for the new route, and walks the machine back up to 2.5 m and round by hand to face along it, onto clear ground, over 1.6 s (`Bike.turnByHand`), and gets back on. Backing off with his feet could not move a 400 kg sidecar outfit up a slope of one in nine; a human player's motorcycle is as it was. Stuck five times in one place, or eleven times in one ride, he gives the ride up.
+- **Rivers.** Water over half a meter is closed to two wheels on their grid (a bridge deck stays open), and with deep water straight on he slows to what lets him stop short of it and brakes at once: bicycles taken down to a ford too fast ran on into the river and stood in it.
+
+| | before | after |
+|---|---|---|
+| rides (got on) | 201 | 179 |
+| got off near the goal | 39 | 51 |
+| got off on seeing the enemy | 106 | 93 |
+| given up stuck | 34 | 1 |
+| found no route | 5 | 6 |
+| thrown off or wrecked | 11 | 17 |
+| times stuck (backed off, or turned round by hand) | 144 | 77 |
+| time riding | 112 min | 124 min |
+| stopped while riding | 13.2 min (12%) | 8.1 min (7%) |
+
+Before, the 34 given up stuck were at a few places: a tree by (625, -472) 11 times, a tree by (-542, -484) 9, a tree by (594, 83) 5, hedge banks by (706, 146) and (681, 140) 5, a Sherman 2, and bicycles in the river 2. After, one bicycle near a stone wall by (83, 298). Battles play out differently after any change, so the counts move from run to run. Tests: tests/riders.test.js.
 
 ## A battle on the game server (December 2026)
 

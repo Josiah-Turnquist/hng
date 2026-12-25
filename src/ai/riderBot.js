@@ -19,14 +19,25 @@ const DISMOUNT = 55; // m short of the goal's edge he gets off
 const SPOT_STOP = 260; // m: an enemy seen closer than this, he gets off to fight
 const FEEL_CREEP = 1.5; // m/s he keeps up while steering round something close ahead
 const REACH_OUTFIT = 2.2; // m from the seat a man can get on a sidecar outfit from (1.7 on a solo machine)
+const FORD_DEEP = 0.5; // m of water that closes a place to two wheels
+const LOOK_MIN = 3; // m: the shortest he aims along his route, however close what it goes round
+const STUCK_TIME = 3; // s stopped before he decides he is stuck
+const STUCK_PLACE = 8; // m: stuck again this near where he was stuck last, it is the same place
+const STUCK_TRIES = 4; // times stuck in one place before he gives the ride up
+const STOPS_MAX = 10; // times stuck in one ride before he gives it up wherever he is
+const CLOSED_FOR = 60; // s the place he got stuck at stays closed to the routes
+const CLOSE_R = 2.2; // m round each point found along what stopped him that is closed
+const TURN_TIME = 1.6; // s to walk the machine back and round by hand
+const TURN_WAIT = 2.5; // s at most he waits, off the machine, for the new route before turning it anyway
 const _p = new THREE.Vector3();
 const _d = new THREE.Vector3();
 const _hit = new RayHit();
+const _boxes = [];
 
 // The vehicle grid with costs for two wheels: roads and village streets are
-// quick, fields slower, mud and wading avoided. It shares the grid's cells,
-// areas and search buffers, so its searches take turns with that grid's
-// (shared: navgrid.js).
+// quick, fields slower, mud and shallow fords avoided, deeper water closed. It
+// shares the grid's cells, areas and search buffers, so its searches take
+// turns with that grid's (shared: navgrid.js).
 export function bikeNav(game) {
   if (game._bikeNav !== undefined) return game._bikeNav;
   const base = game.vnav || game.nav;
@@ -39,13 +50,27 @@ export function bikeNav(game) {
   for (let i = 0; i < cost.length; i++) {
     const c = base.cost[i];
     if (!c) continue;
-    const s = hf.getSurface(base.cellX(i), base.cellZ(i));
-    if (c >= 30) cost[i] = 90;
+    const x = base.cellX(i),
+      z = base.cellZ(i);
+    const s = hf.getSurface(x, z);
+    // (Water over the knees is no ford for two wheels: bicycles taken into the
+    // river at a jeeps' ford stood in it, and the ride was given up there.
+    // A bridge's deck stands above the water and is kept.)
+    const wl = game.world.waterLevelAt?.(x, z);
+    if (wl != null && wl - base.floorY[i] > FORD_DEEP) cost[i] = 0;
+    else if (c >= 30) cost[i] = 90;
     else if (s === SURF.ROAD || s === SURF.COBBLE) cost[i] = Math.max(7, c - 3);
     else if (s === SURF.MUD || s === SURF.SAND) cost[i] = Math.min(250, c * 3);
     else cost[i] = Math.min(250, Math.round(c * 1.4));
   }
   nav.cost = cost;
+  // Places closed for a while (closeFor) on this grid's own costs: reopened
+  // when its routes are asked for (reopen below), as the vehicles' grid
+  // reopens its own each step.
+  nav.closedOff = [];
+  nav.reopen = function (now) {
+    if (this.closedOff.length) this._reopen(now);
+  };
   // Straighten a route only over ground no worse than its ends, so a road
   // route keeps to the road round its bends.
   nav.lineWalkable = function (x0, z0, x1, z1) {
@@ -178,7 +203,6 @@ export class BikeRide {
     this.planT = 0;
     this.stuckT = 0;
     this.stuckN = 0;
-    this.backT = 0;
     v.claimedBy = this.s;
     v.claimT = this.game.time + 30;
     brain.path = null;
@@ -195,6 +219,7 @@ export class BikeRide {
       if (r === 'on') this._mounted();
       return true;
     }
+    if (this.phase === 'turn') return this._turn(dt);
     if (s.vehicle !== this.v) return this._end(); // thrown off, or it was wrecked
     // He looks where he rides (what he can see depends on it).
     s.yaw = this.brain.lookYaw = this.v.yaw;
@@ -209,7 +234,7 @@ export class BikeRide {
       return true;
     }
     if (this.phase === 'ride') {
-      if (this.brain.target && targetDist(this.brain) < SPOT_STOP) this.phase = 'stop';
+      if (this.brain.target && targetDist(this.brain) < SPOT_STOP) this._over('enemy');
       else this._ride(dt);
     }
     if (this.phase === 'stop') return this._stop(dt);
@@ -254,6 +279,7 @@ export class BikeRide {
       this.i = 0;
       return;
     }
+    nav.reopen(g.time);
     // (Worked out over the next few steps: asked for again each update until it comes.)
     const path = nav.findPathSoon(this, p.x, p.z, goal.x, goal.z, 120000, { partial: true });
     if (path === undefined) return;
@@ -273,7 +299,7 @@ export class BikeRide {
     const goal = this.brain.goal;
     const p = v.body.position;
     if (!goal || (this.failed || 0) > 2) {
-      this.phase = 'stop';
+      this._over('no route');
       return;
     }
     // The fight moves on: head for wherever his side now needs him.
@@ -289,7 +315,7 @@ export class BikeRide {
       }
     }
     if (Math.hypot(goal.x - p.x, goal.z - p.z) - goal.radius < DISMOUNT) {
-      this.phase = 'stop';
+      this._over('there');
       return;
     }
     if (!this.path || g.time > this.planT) this._plan();
@@ -299,42 +325,33 @@ export class BikeRide {
       return;
     }
     const u = v.speed;
-    // Backing off something he ran into.
-    if (this.backT > 0) {
-      this.backT -= dt;
-      v.driverInput(-0.7, this.backSteer, false);
-      if (this.backT <= 0) this.path = null;
-      return;
-    }
     // Pure pursuit: aim at a point a little way along the route.
-    const A = this.i > 0 ? path[this.i - 1] : this.start;
-    const B = path[this.i];
-    const ax = B.x - A.x,
-      az = B.z - A.z;
-    const len2 = Math.max(1e-6, ax * ax + az * az);
-    const tSeg = clamp(((p.x - A.x) * ax + (p.z - A.z) * az) / len2, 0, 1);
-    if ((tSeg > 0.999 || Math.hypot(B.x - p.x, B.z - p.z) < 2.5) && this.i < path.length - 1) this.i++;
-    const Ld = clamp(Math.abs(u) * 1.3, 4, 16);
-    let cx = A.x + ax * tSeg,
-      cz = A.z + az * tSeg,
-      k = this.i,
-      need = Ld,
-      tx = B.x,
-      tz = B.z;
+    // (The leg he is on worked out again once he has passed a corner: with the
+    // last leg's end kept, the way left looked like the few meters to the
+    // corner just passed, and he got off there as if at the end of his route.)
+    let A, B, ax, az, tSeg;
     for (;;) {
-      const n = path[k];
-      const seg = Math.hypot(n.x - cx, n.z - cz);
-      if (seg >= need || k === path.length - 1) {
-        const f = Math.min(1, need / Math.max(seg, 1e-6));
-        tx = cx + (n.x - cx) * f;
-        tz = cz + (n.z - cz) * f;
-        break;
-      }
-      need -= seg;
-      cx = n.x;
-      cz = n.z;
-      k++;
+      A = this.i > 0 ? path[this.i - 1] : this.start;
+      B = path[this.i];
+      ax = B.x - A.x;
+      az = B.z - A.z;
+      tSeg = clamp(((p.x - A.x) * ax + (p.z - A.z) * az) / Math.max(1e-6, ax * ax + az * az), 0, 1);
+      if (!((tSeg > 0.999 || Math.hypot(B.x - p.x, B.z - p.z) < 2.5) && this.i < path.length - 1)) break;
+      this.i++;
     }
+    const cx = A.x + ax * tSeg,
+      cz = A.z + az * tSeg;
+    // Only as far along it as he can go in a straight clear line from where
+    // he is: aimed 16 m along a route that bent round a tree or a hedge bank,
+    // he cut the corner straight into it (as tanks did until they were made
+    // to keep to their corners).
+    const nav = bikeNav(g);
+    let look = clamp(Math.abs(u) * 1.3, 4, 16);
+    let t = along(path, this.i, cx, cz, look);
+    while (nav && look > LOOK_MIN && !clearLine(nav, p.x, p.z, t.x, t.z)) t = along(path, this.i, cx, cz, (look -= 1.5));
+    this.aim = t; // (where he aims, for the tests)
+    const tx = t.x,
+      tz = t.z;
     const dx = tx - p.x,
       dz = tz - p.z;
     const alpha = wrapAngle(Math.atan2(-dx, -dz) - v.yaw); // + = to the left
@@ -356,6 +373,11 @@ export class BikeRide {
     let vt = v.pedal ? (soft ? 6 : 9) : soft ? 7.5 : 19;
     // Water ahead (a ford): through it at a walk.
     if (v.waterDepth > 0.05 || g.world.waterLevelAt?.(tx, tz) != null) vt = Math.min(vt, 2.5);
+    // Deep water straight on: no faster than he can stop short of it. (Coming
+    // down to a bend by the river too fast, bicycles ran on into the water and
+    // stood in it until the ride was given up.)
+    const wet = deepAhead(g, p.x, p.z, v.yaw, 4 + (u * u) / (2 * aBrake));
+    if (wet < Infinity) vt = Math.min(vt, Math.max(2, Math.sqrt(2 * aBrake * Math.max(0, wet - 4))));
     // Pointing well off the route (a hairpin, or after a detour): slow first.
     if (Math.abs(alpha) > 0.5) vt = Math.min(vt, Math.max(3, 9 - 6 * Math.abs(alpha)));
     let dist = Math.hypot(B.x - p.x, B.z - p.z);
@@ -378,7 +400,7 @@ export class BikeRide {
       for (let j = this.i; j < path.length - 1; j++) left += Math.hypot(path[j + 1].x - path[j].x, path[j + 1].z - path[j].z);
       vt = Math.min(vt, Math.sqrt(2 * aBrake * Math.max(0, left - 3)));
       if (left < 4) {
-        this.phase = 'stop';
+        this._over('there');
         return;
       }
     }
@@ -393,24 +415,187 @@ export class BikeRide {
       vt = Math.min(vt, Math.max(fc > 1.2 ? FEEL_CREEP : 0, Math.sqrt(2 * 3 * Math.max(0, fc - 2.5))));
     }
     const err = vt - u;
-    const drive = err > 0.4 ? clamp(err / 3, 0.35, 1) : err < -1.5 ? clamp(err / 4, v.rig ? -0.6 : -1, -0.25) : 0;
+    // (With deep water ahead he brakes at once, not once he is well over.)
+    const drive = err > 0.4 ? clamp(err / 3, 0.35, 1) : err < (wet < Infinity ? -0.3 : -1.5) ? clamp(err / (wet < Infinity ? 2 : 4), v.rig ? -0.6 : -1, -0.25) : 0;
     // Pedal hard on a bicycle while he still has the legs for it.
     const sprint = v.pedal && err > 2 && Math.abs(steer) < 0.3 && (this.s.body.stamina ?? 0) > 55;
     // Smooth hands: no sudden stabs at the bars when the route turns a corner.
     this.steer = approach(this.steer ?? 0, steer, 2.5 * dt);
     v.driverInput(drive, this.steer, false, sprint);
-    // Stuck against something (or stopped short of it): back off a little and
-    // plan again.
+    // Stuck against something (or stopped short of it): close the place to
+    // the routes, get off, walk the machine back and round to face the new
+    // route, and on again.
     if (Math.abs(u) < 0.5) this.stuckT += dt;
     else this.stuckT = Math.max(0, this.stuckT - dt);
-    if (this.stuckT > 3) {
-      this.stuckT = 0;
-      if (++this.stuckN > 3) this.phase = 'stop';
-      else {
-        this.backT = 1.6;
-        this.backSteer = -Math.sign(steer || 1);
+    if (this.stuckT > STUCK_TIME) this._stuck();
+  }
+
+  _stuck() {
+    const v = this.v;
+    const p = v.body.position;
+    this.stuckT = 0;
+    this.stops = (this.stops || 0) + 1;
+    // (Stuck again where he was stuck last: what he did there did not help.)
+    const last = this.stuckAt;
+    this.stuckN = last && Math.hypot(p.x - last.x, p.z - last.z) < STUCK_PLACE ? this.stuckN + 1 : 1;
+    this.stuckAt = { x: p.x, z: p.z };
+    if (this.stuckN > STUCK_TRIES || this.stops > STOPS_MAX) return this._over('stuck');
+    this._closeAhead();
+    this.path = null;
+    this.planT = 0;
+    // Off, and the machine walked round by hand (the paddling a rider does
+    // with his feet could not back a 400 kg outfit up a slope).
+    v.driverInput(0, 0, true);
+    v.exit(this.s);
+    v.turning = true;
+    this.phase = 'turn';
+    this.turnT = 0;
+    this.turned = false;
+  }
+
+  // Tell the routes that what stopped him is there: find it (rays fanned out
+  // ahead), feel along its face to either side, and close each piece found
+  // for a minute on the bikes' grid and on the vehicles' grid (so the jeeps go
+  // round it too). Found nothing (stopped by a slope, or by something low),
+  // close the place just ahead of the nose, as a tank does; but nothing for
+  // another vehicle in the way.
+  _closeAhead() {
+    const v = this.v;
+    const g = this.game;
+    const nav = bikeNav(g);
+    if (!nav) return;
+    const base = nav.shared;
+    const coll = g.world.collision;
+    const p = v.body.position;
+    const half = v.def.dims[2] / 2;
+    const y = g.world.hf.getHeight(p.x, p.z) + 0.5;
+    const close = (x, z) => {
+      nav.closeFor(x, z, CLOSE_R, CLOSED_FOR, g.time);
+      base?.closeFor?.(x, z, CLOSE_R, CLOSED_FOR, g.time);
+    };
+    // (Not a vehicle: it moves on, and nothing is closed for one.)
+    let vehicle = false;
+    const cast = (x, z, dx, dz, len) => {
+      if (!coll.raycast(x, y, z, dx, 0, dz, len, _hit, FLAG_SOLID, false)) return false;
+      if (_hit.box?.owner?.isVehicle) vehicle = true;
+      return !_hit.box?.owner?.isVehicle;
+    };
+    if (v.proxies) for (const q of v.proxies) q.box.enabled = false;
+    let best = null;
+    for (let a = -0.9; a <= 0.9; a += 0.3) {
+      const dx = -Math.sin(v.yaw + a),
+        dz = -Math.cos(v.yaw + a);
+      if (!cast(p.x, p.z, dx, dz, half + 3) || (best && _hit.t >= best.t)) continue;
+      const n = Math.hypot(_hit.nx, _hit.nz) || 1;
+      best = { t: _hit.t, x: p.x + dx * _hit.t, z: p.z + dz * _hit.t, nx: _hit.nx / n, nz: _hit.nz / n };
+    }
+    if (best) {
+      // Along its face, a step at a time to either side.
+      const { nx, nz } = best;
+      const tx = -nz,
+        tz = nx;
+      close(best.x + nx * 0.5, best.z + nz * 0.5);
+      for (let o = -8; o <= 8; o += 2) {
+        if (!o) continue;
+        const sx = best.x + nx * 1.5 + tx * o,
+          sz = best.z + nz * 1.5 + tz * o;
+        if (cast(sx, sz, -nx, -nz, 3.5)) close(sx - nx * (_hit.t - 0.5), sz - nz * (_hit.t - 0.5));
       }
     }
+    if (v.proxies) for (const q of v.proxies) q.box.enabled = true;
+    if (!best && !vehicle) close(p.x - Math.sin(v.yaw) * (half + 2), p.z - Math.cos(v.yaw) * (half + 2));
+  }
+
+  // Off the machine: wait (not long) for the new route, walk the machine back
+  // a little and round to face along it, and get back on.
+  _turn(dt) {
+    const v = this.v;
+    const s = this.s;
+    const brain = this.brain;
+    look(brain, dt);
+    const lost = !v.alive || v.fallen || (v.occupants[0] && v.occupants[0] !== s);
+    if (lost || (brain.target && targetDist(brain) < SPOT_STOP)) {
+      v.turning = false;
+      this.why = lost ? null : 'enemy';
+      return this._end();
+    }
+    this.turnT += dt;
+    s.body.vx = s.body.vz = 0;
+    if (!this.turned) {
+      if (!this.path) this._plan();
+      if (!this.path && this.turnT < TURN_WAIT) return true;
+      const pose = this._turnPose();
+      this.turned = true;
+      this.handFrom = { x: v.body.position.x, z: v.body.position.z };
+      if (!v.turnByHand(pose.x, pose.z, pose.yaw, TURN_TIME)) {
+        v.turning = false;
+        return this._end();
+      }
+    }
+    // He walks beside it as it goes.
+    const q = v.body.position;
+    s.body.x += q.x - this.handFrom.x;
+    s.body.z += q.z - this.handFrom.z;
+    this.handFrom.x = q.x;
+    this.handFrom.z = q.z;
+    s.yaw = brain.lookYaw = Math.atan2(-(q.x - s.body.x), -(q.z - s.body.z));
+    if (v.handT > 0) return true;
+    v.turning = false;
+    if (!v.enter(s, 0)) return this._end();
+    this.phase = 'ride';
+    this.stuckT = 0;
+    this.steer = 0;
+    this.start = { x: q.x, z: q.z };
+    this.i = 0;
+    return true;
+  }
+
+  // Where to set the machine down, and facing which way: back from what it
+  // ran into by a couple of meters if there is room, facing the first point
+  // of the new route that is not just where it stands (or, with no route yet,
+  // turned well away to the side with more room), on clear ground.
+  _turnPose() {
+    const v = this.v;
+    const g = this.game;
+    const coll = g.world.collision;
+    const hf = g.world.hf;
+    const d = v.def;
+    const cyw = Math.cos(v.yaw),
+      syw = Math.sin(v.yaw);
+    const ox = v.px - (v.cx * cyw + v.cz * syw),
+      oz = v.pz - (-v.cx * syw + v.cz * cyw);
+    const fx = -syw,
+      fz = -cyw;
+    const L = d.dims[2];
+    const sc = d.sidecar;
+    const heading = (x, z) => {
+      for (const n of this.path || []) if (Math.hypot(n.x - x, n.z - z) > 3) return Math.atan2(-(n.x - x), -(n.z - z));
+      const [fr, , fl] = this._feel(v, 0);
+      return v.yaw + (fl > fr ? 1 : -1) * 1.8;
+    };
+    // Is the machine's outline clear of anything solid (but itself) here?
+    const clear = (x, z, yaw) => {
+      const ax = -Math.sin(yaw),
+        az = -Math.cos(yaw);
+      const bx = Math.cos(yaw),
+        bz = -Math.sin(yaw);
+      const pts = [-0.5, 0, 0.5].map((k) => [k * L, 0]);
+      if (sc) pts.push([sc.z, sc.track], [sc.nose ?? -0.6, sc.track]);
+      for (const [a, b] of pts) {
+        const px = x - ax * a + bx * b,
+          pz = z - az * a + bz * b;
+        const y = hf.getHeight(px, pz);
+        if (coll.query(px - 0.4, y + 0.25, pz - 0.4, px + 0.4, y + 1.2, pz + 0.4, _boxes, FLAG_SOLID).some((o) => o.owner !== v)) return false;
+      }
+      return true;
+    };
+    for (const back of [2.5, 1.5, 0]) {
+      const x = ox - fx * back,
+        z = oz - fz * back;
+      const yaw = heading(x, z);
+      for (const turn of [0, 0.35, -0.35, 0.7, -0.7]) if (clear(x, z, yaw + turn)) return { x, z, yaw: yaw + turn };
+    }
+    return { x: ox, z: oz, yaw: heading(ox, oz) };
   }
 
   // Clear distances ahead to the right, straight on and to the left (rays at
@@ -439,6 +624,13 @@ export class BikeRide {
     return out;
   }
 
+  // The ride is over: why (for the record: 'there', 'enemy', 'stuck' or 'no
+  // route'), and he stops and gets off.
+  _over(why) {
+    this.why = why;
+    this.phase = 'stop';
+  }
+
   // Brake to a walk and get off (on the stand if it's slow enough).
   _stop(dt) {
     const v = this.v;
@@ -458,6 +650,7 @@ export class BikeRide {
   _end() {
     const v = this.v;
     if (v.claimedBy === this.s) v.claimedBy = null;
+    if (this.phase === 'turn') v.turning = false;
     const brain = this.brain;
     brain.path = null;
     brain.pathT = 0;
@@ -500,7 +693,8 @@ export class GunnerRide {
     s.yaw = this.brain.lookYaw = v.yaw + v.mgYaw;
     look(this.brain, dt);
     // The driver got off and it has stopped: out we get too.
-    if (!v.occupants[0] && Math.abs(v.speed) < 1.5) {
+    // (Not while he walks it round to get it unstuck: he gets back on.)
+    if (!v.occupants[0] && Math.abs(v.speed) < 1.5 && !v.turning) {
       v.mg.trigger = false;
       v.exit(s);
       return this._end();
@@ -562,4 +756,55 @@ export class GunnerRide {
     this.brain.noRideUntil = this.game.time + 20;
     return false;
   }
+}
+
+// The point `need` m along a route from (cx, cz), which lies on its leg to
+// path[k].
+function along(path, k, cx, cz, need) {
+  for (;;) {
+    const n = path[k];
+    const seg = Math.hypot(n.x - cx, n.z - cz);
+    if (seg >= need || k === path.length - 1) {
+      const f = Math.min(1, need / Math.max(seg, 1e-6));
+      return { x: cx + (n.x - cx) * f, z: cz + (n.z - cz) * f };
+    }
+    need -= seg;
+    cx = n.x;
+    cz = n.z;
+    k++;
+  }
+}
+
+// Is the straight line open on the grid (no closed cell on it)? The first
+// meter and a half is not looked at: the machine itself may stand in the
+// room kept round a tree it is passing.
+function clearLine(nav, x0, z0, x1, z1) {
+  const d = Math.hypot(x1 - x0, z1 - z0);
+  const steps = Math.ceil(d / (nav.cell * 0.5));
+  for (let s = 0; s <= steps; s++) {
+    const t = steps ? s / steps : 0;
+    if (t * d < 1.5) continue;
+    const i = nav.index(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t);
+    if (i < 0 || !nav.cost[i]) return false;
+  }
+  return true;
+}
+
+// How far straight on (along yaw, out to `max` m) the first water too deep to
+// ride through is, or Infinity. (Measured from the grid's floor, which on a
+// bridge is its deck.)
+function deepAhead(g, x, z, yaw, max) {
+  const w = g.world;
+  const nav = bikeNav(g);
+  if (!w.waterLevelAt || !nav) return Infinity;
+  const fx = -Math.sin(yaw),
+    fz = -Math.cos(yaw);
+  for (let d = 1; d <= max; d += 1) {
+    const px = x + fx * d,
+      pz = z + fz * d;
+    const wl = w.waterLevelAt(px, pz);
+    const i = nav.index(px, pz);
+    if (wl != null && i >= 0 && wl - nav.floorY[i] > FORD_DEEP) return d;
+  }
+  return Infinity;
 }

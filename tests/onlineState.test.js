@@ -345,6 +345,13 @@ test('online, driving here: a motorcycle, a bicycle and a tank', async () => {
     return v;
   };
   await driveOnline((srv) => srv.vehicles.find((v) => v.isBike && !v.pedal && !v.occupants.some(Boolean)));
-  await driveOnline((srv) => srv.vehicles.find((v) => v.isBike && v.pedal && !v.occupants.some(Boolean)));
+  // (A bicycle where the first one placed on the map used to stand, in the
+  // defenders' row at the police station: those bicycles were taken away in
+  // December 2026, and the first one now stands out at an access point.)
+  await driveOnline((srv) => {
+    const p = srv.mode.points.find((q) => q.id === 'O1');
+    const hint = srv.world.village.spawnHints.O1[0];
+    return srv.mode.bikes.row('bicycle', 2, hint.x, hint.z, srv.mode._facing(p), { r0: 5, r1: 30 })[0];
+  });
   await driveOnline((srv, s) => near(srv, s, 'm4a1_sherman'), { seconds: 6 });
 });

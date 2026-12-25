@@ -559,6 +559,7 @@ export class Bike extends Vehicle {
     } else this.kickT = 0;
     if (!rider && this.engineOn && Math.abs(this.u) < 0.5) this.engineOn = false;
     if (this.rightingT > 0) this._righting(dt);
+    if (this.handT > 0) return this._byHand(dt);
     this._probe();
     if (this.latCap) this.latCapAvg = this.latCapAvg ? damp(this.latCapAvg, this.latCap, 3, dt) : this.latCap;
     const h = dt / SUB;
@@ -598,6 +599,51 @@ export class Bike extends Vehicle {
 
   wake() {
     this.asleep = false;
+    this.restT = 0;
+  }
+
+  // Walked back and turned round by hand, by a rider standing beside it: to
+  // the model origin (x, z) facing yaw, over some seconds. (Only for computer
+  // riders: a machine stuck against something, a motorcycle with no reverse
+  // or a heavy sidecar outfit that his feet could not move back, is got out
+  // this way. ai/riderBot.js.) Anyone getting on ends it where it is.
+  turnByHand(x, z, yaw, seconds) {
+    if (this.fallen || !this.alive) return false;
+    const cyw = Math.cos(this.yaw),
+      syw = Math.sin(this.yaw);
+    this.hand = { x0: this.px - (this.cx * cyw + this.cz * syw), z0: this.pz - (-this.cx * syw + this.cz * cyw), yaw0: this.yaw, x, z, yaw, T: seconds };
+    this.handT = seconds;
+    this.wake();
+    return true;
+  }
+
+  _byHand(dt) {
+    const h = this.hand;
+    if (this.occupants[0]) {
+      this.handT = 0;
+      return;
+    }
+    this.handT = Math.max(0, this.handT - dt);
+    const f = smoothstep(0, 1, 1 - this.handT / h.T);
+    this.yaw = wrapAngle(h.yaw0 + wrapAngle(h.yaw - h.yaw0) * f);
+    const ox = h.x0 + (h.x - h.x0) * f,
+      oz = h.z0 + (h.z - h.z0) * f;
+    const cyw = Math.cos(this.yaw),
+      syw = Math.sin(this.yaw);
+    this.px = ox + (this.cx * cyw + this.cz * syw);
+    this.pz = oz + (-this.cx * syw + this.cz * cyw);
+    // Held upright and still while he walks it round.
+    this.vx = this.vz = this.u = this.speed = this.accel = 0;
+    this.yawRate = this.leanRate = 0;
+    this.steerG = 0;
+    // (Left on its stand if nobody gets on when it is round.)
+    const done = this.handT <= 0;
+    this.onStand = done && !this.rig;
+    if (!this.rig) this.lean = done ? this.def.lean.stand ?? 0 : 0;
+    this._settle(ox, oz);
+    this._sync();
+    if (this.proxies) this.updateProxies();
+    for (const o of this.occupants) if (o) this._seatOccupant(o);
     this.restT = 0;
   }
 
