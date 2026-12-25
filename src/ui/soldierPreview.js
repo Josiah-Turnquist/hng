@@ -379,6 +379,8 @@ function portraitSurroundings() {
         c += vec3( 4.4, 4.0, 3.4 ) * glow( d, vec3( -0.75, 0.62, 0.55 ), 14.0 );
         c += vec3( 2.2, 2.7, 3.3 ) * glow( d, vec3( 0.9, 0.42, -0.62 ), 18.0 );
         c += vec3( 1.5, 1.7, 1.9 ) * glow( d, vec3( -0.8, 0.5, -0.75 ), 18.0 );
+        // (Light thrown back up from the ground in front of him, warm: it reaches under the helmet.)
+        c += vec3( 0.5, 0.43, 0.35 ) * glow( d, vec3( -0.25, -0.3, 1.0 ), 3.0 );
         gl_FragColor = vec4( c, 1.0 );
       }`,
   });
@@ -398,6 +400,13 @@ const FINENESS = {
   high: { over: 2, pixels: 5e6, shadow: 2048 },
 };
 
+// A card that can't keep up with the finer picture (this many slow frames
+// running) draws him as Low does from then on. slowFrames: how many in a row
+// there have been, after one that took `ms`; once it is enough it stays so, or
+// the picture would go back and forth between the two.
+export const SLOW_FRAMES = 20;
+export const slowFrames = (soFar, ms) => (soFar >= SLOW_FRAMES ? soFar : ms > 45 ? soFar + 1 : 0);
+
 export class SoldierPreview {
   // quality: a function giving the graphics level in use (settings.js), or none.
   constructor(renderer, { quality = null } = {}) {
@@ -407,7 +416,10 @@ export class SoldierPreview {
     // (His cloth is seen from close by here: as finely drawn as in a battle at
     // the higher levels. The guns' materials stay at half that.)
     this.slow = 0; // slow frames in a row
-    soldierMaterial(this.lib, { cellSize: this._fine().over > 1 ? 512 : 256 });
+    const mat = soldierMaterial(this.lib, { cellSize: this._fine().over > 1 ? 512 : 256 });
+    // (A portrait is of the face: his skin gets more of the soft light from all
+    // round than his clothes do, so that it is not lost under the helmet.)
+    if (mat.userData.skinLift) mat.userData.skinLift.value = 1.2;
     this.gunMats = makeGunMaterials(this.lib);
     const scene = new THREE.Scene();
     this.scene = scene;
@@ -645,9 +657,7 @@ export class SoldierPreview {
       if (!this.running) return;
       const now = performance.now();
       const dt = Math.min(0.05, (now - last) / 1000);
-      // (A card that can't keep up with the finer picture, twenty slow frames
-      // running, draws him as Low does from then on.)
-      this.slow = now - last > 45 ? this.slow + 1 : this.slow >= 20 ? this.slow : 0;
+      this.slow = slowFrames(this.slow, now - last);
       last = now;
       this._render(dt);
       this.raf = requestAnimationFrame(tick);
@@ -685,9 +695,19 @@ export class SoldierPreview {
       if (b.width > 40 && b.height > 80) {
         cx = b.left + b.width / 2;
         top = b.top + b.height * 0.07;
+        // On a small window the name plate and his badges stand in a column at
+        // the left (styles.css): he has the rest of the box to himself, from top
+        // to bottom, instead of standing small behind them.
+        const plates = [...this.el.querySelectorAll('.fe-nameplate, .hx-badges')].map((e) => e.getBoundingClientRect()).filter((r) => r.height);
+        const right = Math.max(b.left, ...plates.map((r) => r.right));
+        const beside = plates.length > 0 && right < b.left + b.width * 0.68 && plates.every((r) => r.left < b.left + b.width * 0.1);
+        if (beside) {
+          cx = (right + b.right) / 2;
+          top = b.top + b.height * 0.03;
+        }
         // Feet above whatever sits under him (the name plate, or his badge),
         // if it is in the lower half of the box.
-        const under = [...this.el.querySelectorAll('.fe-nameplate, .hx-badges')].map((e) => e.getBoundingClientRect()).filter((r) => r.height && r.top > b.top + b.height * 0.5);
+        const under = beside ? [] : plates.filter((r) => r.top > b.top + b.height * 0.5);
         bottom = under.length ? Math.min(b.bottom, ...under.map((r) => r.top)) - b.height * 0.035 : b.bottom - b.height * 0.04;
       }
     }
@@ -761,8 +781,9 @@ export class SoldierPreview {
   }
 
   // How finely to draw him (FINENESS), by the graphics level in use.
+  // (tests/soldierPreview.test.js)
   _fine() {
-    if (this.slow >= 20) return FINENESS.low;
+    if (this.slow >= SLOW_FRAMES) return FINENESS.low;
     const q = this.quality?.();
     return FINENESS[!q ? 'high' : q.shadowMapSize < 2048 || !q.shadows ? 'low' : q.aa === 'fxaa' ? 'medium' : 'high'];
   }

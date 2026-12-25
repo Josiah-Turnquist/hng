@@ -1137,9 +1137,9 @@ function faceOf(r, { age, tired, asian }) {
   either('brow', 0.4, 'High', 'Low');
   // Eyes.
   either('eyeOpen', asian ? 0.15 : 0.35);
-  add('eyeOpen+', 0.05);
+  add('eyeOpen-', 0.12);
   either('eyeSlant', 0.4);
-  add('lidHeavy', asian ? 0 : 0.12 + 0.45 * r() * r());
+  add('lidHeavy', asian ? 0 : 0.22 + 0.4 * r() * r());
   add('eyeBags', 0.25 * r() + 0.4 * tired * age);
   // Nose.
   if (!asian) either('noseBend', 0.45);

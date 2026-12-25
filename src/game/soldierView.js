@@ -11,6 +11,8 @@ import { makeGunMaterials } from '../weapons/models/kit.js';
 import { throwActionT } from './throwing.js';
 import { meleeActionT } from './melee.js';
 import { setSoldierShade } from '../actors/soldierMaterials.js';
+import { ShaderChunk } from 'three';
+import { addPatch, after } from '../render/materialPatch.js';
 import { FootShade } from './footShade.js';
 
 const KIND = {
@@ -43,8 +45,35 @@ const gunMats = new WeakMap();
 export function worldGunMaterials(game) {
   const tex = game.world.textures;
   let mats = gunMats.get(tex);
-  if (!mats) gunMats.set(tex, (mats = makeGunMaterials(tex)));
+  if (!mats) {
+    gunMats.set(tex, (mats = makeGunMaterials(tex)));
+    for (const m of new Set(Object.values(mats))) if (m.isMeshStandardMaterial) outdoors(m);
+  }
   return mats;
+}
+
+// A gun out in the world. Its steel mirrors the bright sky only where it faces
+// up; its sides and underneath mirror the ground, which is dark and no color
+// much (all sky, the whole gun shone blue). Under trees there is less sky still.
+// And, as on the soldiers, which way it faces is read inside each triangle, so
+// that thin parts do not sparkle.
+const guns = { value: 0 }; // how much of the sky the trees keep off, where the camera is
+function outdoors(m) {
+  addPatch(m, 'gun-outdoors', (sh) => {
+    sh.uniforms.uGunShade = guns;
+    const inside = (n) => ShaderChunk[n].replaceAll('varying ', 'centroid varying ');
+    sh.vertexShader = sh.vertexShader.replace('#include <normal_pars_vertex>', inside('normal_pars_vertex'));
+    sh.fragmentShader = after(
+      after(sh.fragmentShader.replace('#include <normal_pars_fragment>', inside('normal_pars_fragment')), '#include <common>', 'uniform float uGunShade;'),
+      '#include <aomap_fragment>',
+      `{
+  float gUp = smoothstep( - 0.7, 0.9, inverseTransformDirection( normal, viewMatrix ).y ) * ( 1.0 - uGunShade );
+  float gGrey = dot( reflectedLight.indirectSpecular, vec3( 0.3, 0.59, 0.11 ) );
+  reflectedLight.indirectSpecular = mix( vec3( 1.03, 1.0, 0.94 ) * gGrey, reflectedLight.indirectSpecular, 0.5 * gUp ) * ( 0.3 + 0.7 * gUp );
+  reflectedLight.indirectDiffuse *= 1.0 - uGunShade;
+}`,
+    );
+  });
 }
 
 // What shows on a soldier of what he carries now (soldierKit.js carryOf): his
@@ -141,6 +170,16 @@ const _state = {
   seated: false,
 };
 
+// How much of a wood stands over a point: 0 in the open .. 1 among the trees.
+// (The map's own number for it is over 0 in a wood, from a little at its edge,
+// and well under 0 in the open: used as it was, it made every man in a village
+// a third brighter than the street he stood in, and hardly darker in a wood.)
+function underTrees(game, x, z) {
+  const f = game.world.vegetation?.site?.forest(x, z) ?? 0;
+  const t = Math.min(1, Math.max(0, (f + 0.02) / 0.16));
+  return t * t * (3 - 2 * t);
+}
+
 // How much the view is magnified over the normal field of view (1 unless
 // looking through a scope or zoomed sights).
 const DEG = Math.PI / 180;
@@ -175,7 +214,8 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   // thrown grenade, a weapon picked up or put back at a crate).
   if (s.alive && (s.view.carryT -= dt) <= 0) {
     s.view.carryT = 0.5;
-    s.view.wood = game.world.vegetation?.site?.forest?.(b.x, b.z) ?? 0;
+    s.view.wood = underTrees(game, b.x, b.z);
+    guns.value = 0.45 * underTrees(game, camPos.x, camPos.z);
     const c = carried(s);
     const k = carryKey(c);
     if (k !== s.view.carryKey) {
@@ -186,8 +226,8 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   // Under the trees of a wood less of the sky reaches him (the sun's shadows
   // are drawn; this is the light from all round, which has none), easing in and
   // out as he walks: without it he shone against the dark between the trunks.
-  s.view.shade ??= 0.38 * (s.view.wood || 0);
-  s.view.shade += (0.38 * (s.view.wood || 0) - s.view.shade) * Math.min(1, dt * 1.5);
+  s.view.shade ??= 0.5 * (s.view.wood ?? 0);
+  s.view.shade += (0.5 * (s.view.wood ?? 0) - s.view.shade) * Math.min(1, dt * 1.5);
   setSoldierShade(m.skeleton, s.view.shade);
   const st = _state;
   const smooth = (t) => t * t * (3 - 2 * t);

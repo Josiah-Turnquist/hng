@@ -313,7 +313,29 @@ function headLook(lod) {
       uv[i * 2 + 1] += (ey > 0 ? 0.0085 : -0.008) * near;
     }
   }
-  const L = { uv, si, sw, sky: new Float32Array(n * 3), blood: list(), burn: list(), brow: list(), thin: list(), socket: list(), shade: list(), hollow: list(), brim: list(), high: list(), low: list(), side: list(), flap: list() };
+  // (What the head is painted by goes by where a point is; the picture it is
+  // drawn with turns back on itself behind the ear, for at the very back of the
+  // head it is so coarse that no strand of hair would show.)
+  const drawn = uv.slice();
+  for (let i = 0; i < n; i++) {
+    const back = 1 - (1 - uv[i * 2]) ** (1 / 1.8); // 0 the face .. 1 the back of the head
+    const over = Math.max(0, back - 0.59);
+    if (over > 0) drawn[i * 2] = 0.8 + 0.88 * Math.min(over, 0.28 - over);
+  }
+  // The coarse mouth has one point at its corner and a few of the inside of the
+  // lips left over, dark ones: together they pinched it small and open. Its lips
+  // go by where they are in the picture instead, as wide as the line drawn there.
+  let lip = M.lip;
+  if (lod) {
+    lip = list();
+    for (let i = 0; i < n; i++) {
+      const u = uv[i * 2],
+        v = uv[i * 2 + 1];
+      lip[i] = smooth01(0.034, 0.012, Math.abs(v - 0.298)) * smooth01(0.17, 0.1, u);
+      if (lip[i] > 0 && u > 0.13) drawn[i * 2 + 1] = 0.301;
+    }
+  }
+  const L = { lip, uv: drawn, si, sw, sky: new Float32Array(n * 3), blood: list(), burn: list(), brow: list(), thin: list(), socket: list(), shade: list(), hollow: list(), brim: list(), high: list(), low: list(), side: list(), flap: list() };
   const spot = (u, v, cu, cv, ru, rv) => Math.exp(-(((u - cu) / ru) ** 2) - ((v - cv) / rv) ** 2);
   for (let i = 0; i < n; i++) {
     const u = uv[i * 2],
@@ -327,19 +349,22 @@ function headLook(lod) {
     for (let k = 0; k < 4; k++) (si[i * 4 + k] = o[k]), (sw[i * 4 + k] = o[4 + k]);
     // The sky it sees. (Light that gets into a hollow of skin comes out of it red.)
     // (The few points of the coarse face are not each to stand for a deep fold.)
-    const sky = lod ? 0.45 + 0.55 * M.sky[i] : Math.min(1, M.sky[i] * 1.12);
-    L.sky[i * 3] = sky ** 0.5;
-    L.sky[i * 3 + 1] = sky ** 0.72;
-    L.sky[i * 3 + 2] = sky ** 0.78;
+    // (Never quite dark: between the lips and in the nostrils a black point would show from far off.)
+    // (The mouth's hardly at all, its line is drawn; the ear's as it is, or the ear is a flat flap.)
+    const open = M.ear[i] > 0.1 ? 0.15 : Math.abs(v - 0.3) < 0.05 && u < 0.2 ? 0.8 : 0.45;
+    const sky = lod ? open + (1 - open) * M.sky[i] : Math.min(1, Math.max(0.22, M.sky[i] * 1.12));
+    L.sky[i * 3] = sky ** 0.68;
+    L.sky[i * 3 + 1] = sky ** 0.95;
+    L.sky[i * 3 + 2] = sky ** 1.02;
     // Blood near the surface: cheeks, the end of the nose, ears, round the eyes, the chin.
-    L.blood[i] = 0.34 * spot(u, v, 0.25, 0.49, 0.13, 0.1) + 0.34 * spot(u, v, 0.02, 0.49, 0.075, 0.08) + 0.5 * M.ear[i] + 0.2 * spot(u, v, 0.19, 0.66, 0.11, 0.05) + 0.16 * spot(u, v, 0.02, 0.2, 0.08, 0.05);
+    L.blood[i] = 0.34 * spot(u, v, 0.25, 0.49, 0.13, 0.1) + 0.42 * spot(u, v, 0.02, 0.49, 0.075, 0.08) + 0.75 * M.ear[i] + 0.2 * spot(u, v, 0.19, 0.66, 0.11, 0.05) + 0.16 * spot(u, v, 0.02, 0.2, 0.08, 0.05);
     // Where the sun burns: the nose, the cheekbones, the tops of the ears, the back of the neck; without a helmet the brow.
     const lids = 1 - 0.8 * spot(u, v, 0.19, 0.67, 0.12, 0.045);
     L.burn[i] = lids * (spot(u, v, 0.03, 0.55, 0.08, 0.12) + 0.8 * spot(u, v, 0.28, 0.58, 0.14, 0.08) + 0.7 * spot(u, v, 0.72, 0.68, 0.09, 0.08) + 0.7 * smooth01(0.7, 0.9, u) * smooth01(0.35, 0.2, v));
     L.brow[i] = lids * 0.5 * spot(u, v, 0, 0.82, 0.3, 0.06);
     // Thin skin round the eyes: darker, more so on a tired man.
     L.thin[i] = spot(u, v, 0.175, 0.628, 0.075, 0.022);
-    L.socket[i] = 0.3 * spot(u, v, 0.105, 0.665, 0.03, 0.035);
+    L.socket[i] = 0.42 * spot(u, v, 0.105, 0.67, 0.034, 0.04) + 0.3 * spot(u, v, 0.18, 0.7, 0.1, 0.028);
     // Under the jaw.
     L.shade[i] = 1 - 0.2 * smooth01(0.185, 0.13, v) * smooth01(0.62, 0.45, u);
     L.hollow[i] = 0.12 * spot(u, v, 0.33, 0.37, 0.13, 0.12);
@@ -422,7 +447,7 @@ function buildSculptedHead(b, p, { lod = 0, info = {} } = {}) {
   const recede = (p.recede || 0) * 0.016,
     sides = p.sides ?? 0.8;
   for (let i = 0; i < n; i++) {
-    const lip = 0.8 * M.lip[i];
+    const lip = 0.8 * L.lip[i];
     const wb = Math.min(0.85, L.blood[i] * ruddy) * (1 - lip);
     const ws = sunned > 0 ? sunned * Math.min(1, L.burn[i] + (helmet ? 0 : L.brow[i])) : 0;
     const wh = Math.min(0.8, tired * L.thin[i] + L.socket[i]);
@@ -651,7 +676,7 @@ function sculptedHand(side, gloved) {
     for (let f = 0; f < 5; f++) {
       if (part !== f + 1 && part !== 0) continue;
       q.set(px, py, pz);
-      for (let j = f ? 0 : 1; j < 3; j++) r += 0.34 * back[k] * Math.exp(-((q.distanceTo(J[f][j]) / (j ? 0.008 : 0.011)) ** 2));
+      for (let j = f ? 0 : 1; j < 3; j++) r += 0.5 * back[k] * Math.exp(-((q.distanceTo(J[f][j]) / (j ? 0.008 : 0.011)) ** 2));
     }
     if (part) r += 0.12 * (1 - back[k]) * smooth01(-0.02, 0.02, q.set(px, py, pz).sub(J[part - 1][2]).dot(q.clone().copy(J[part - 1][3]).sub(J[part - 1][2]).normalize()));
     red[k] = Math.min(0.6, r);
