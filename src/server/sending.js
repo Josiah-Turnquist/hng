@@ -87,7 +87,10 @@ export class Sending {
     }
     this.commonText = JSON.stringify(this.common).slice(1, -1);
     this.head = `{"k":"s","t":${tick},"tm":${Math.round(g.time * 1000)},"s":[`;
-    this.tail = `,"v":${JSON.stringify(vehicleRows(g, sent, full))},"p":${JSON.stringify(pointRows(g))},"m":${JSON.stringify(clockOf(g))}${sent ? `,"vf":${full ? 1 : 0}` : ''}`;
+    this.vehicles = `,"v":${JSON.stringify(vehicleRows(g, sent, full))}`;
+    // (The points: left out of a player's snapshot while they are as he was last sent them.)
+    this.points = JSON.stringify(pointRows(g));
+    this.tail = `,"m":${JSON.stringify(clockOf(g))}${sent ? `,"vf":${full ? 1 : 0}` : ''}`;
   }
 
   // One player's snapshot: his own row always, and every other row he is sent
@@ -118,7 +121,8 @@ export class Sending {
       }
     const hurt = this.hurt.get(me.id);
     const events = hurt ? [this.commonText, JSON.stringify(hurt).slice(1, -1)].filter(Boolean).join(',') : this.commonText;
-    return `${this.head}${out.join(',')}]${fresh ? '' : ',"sd":1'}${away.length ? `,"h":[${away.join(',')}]` : ''}${this.tail},"e":[${events}],"a":${ack | 0}}`;
+    const points = fresh || memory.points !== this.points ? `,"p":${(memory.points = this.points)}` : '';
+    return `${this.head}${out.join(',')}]${fresh ? '' : ',"sd":1'}${away.length ? `,"h":[${away.join(',')}]` : ''}${this.vehicles}${points}${this.tail},"e":[${events}],"a":${ack | 0}}`;
   }
 }
 

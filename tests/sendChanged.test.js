@@ -146,6 +146,46 @@ const until = async (fn, ms = 60000) => {
   return false;
 };
 
+test('the points are sent when they change, and to a player just in: not 30 times a second', async () => {
+  const { room, snaps, steps } = await quietRoom();
+  try {
+    room.join('A', { userId: 'Able', name: 'Able', faction: 'US', cls: 'infantry' });
+    const g = room.g;
+    steps(2);
+    const first = snaps('A')[0];
+    assert.equal(first.p.length, g.mode.points.length, 'his first snapshot has every point');
+    // Nothing happening at the points (the battle has just begun, nobody has reached one): none sent.
+    const still = () => g.mode.points.map((q) => [q.owner, Math.round(q.c * 100)].join()).join(';');
+    const was = still();
+    let before = snaps('A').length;
+    steps(60);
+    assert.equal(still(), was, 'a quiet second at the points');
+    const quiet = snaps('A').slice(before);
+    assert.ok(quiet.length >= 29);
+    assert.equal(quiet.filter((m) => m.p).length, 0, 'no points sent in a quiet second');
+    // A point changes hands: sent, and what the browser reads is as the server has it.
+    const pt = g.mode.points[0];
+    before = snaps('A').length;
+    pt.owner = pt.owner === 0 ? 1 : 0;
+    pt.c = pt.owner === 0 ? 1 : -1;
+    steps(2);
+    const after = snaps('A').slice(before);
+    const withPoints = after.filter((m) => m.p);
+    assert.ok(withPoints.length >= 1, 'the points sent when one changed');
+    const read = readSnapshot(withPoints.at(-1)).points.find((q) => q.id === pt.id);
+    assert.equal(read.owner, pt.owner);
+    // A snapshot without them reads as "no news".
+    const none = after.find((m) => !m.p) ?? { ...first, p: undefined };
+    assert.equal(readSnapshot(none).points, null);
+    // A second player in: every point in his first.
+    room.join('B', { userId: 'Baker', name: 'Baker', faction: 'US', cls: 'infantry' });
+    steps(2);
+    assert.equal(snaps('B')[0].p.length, g.mode.points.length);
+  } finally {
+    room.close();
+  }
+});
+
 test('with battle threads on: only what changed, and the view is whole', async () => {
   const srv = await startServer({ port: 0, battleSize: 4, sendAll: true, check: signInChecker({ jwksUrl: null, allowDevNames: true }), log: () => {} });
   let a;

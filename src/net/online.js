@@ -832,7 +832,7 @@ export class OnlineBattle {
 
   _points(snap) {
     const mode = this.game.mode;
-    if (!mode?.points) return;
+    if (!mode?.points || !snap.points) return;
     for (const p of snap.points) {
       const mp = mode.byId?.[p.id];
       if (!mp) continue;

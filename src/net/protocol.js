@@ -19,7 +19,8 @@
 //           on each weapon he carries, slot by slot, [upgrade ids] or 0, and only when he has any:
 //           a scope shows on his gun)
 //   snapshot{ k: 's', t: tick, tm: battle time, s: soldiers, v: vehicles, p: points, m: [clock tenths, sudden death], e: events, a: last input seq applied, sd, h, vf }
-//           each player his own (server/sending.js). s: [[id, x, y, z, yaw, pitch, stance, flags, weapon slot,
+//           each player his own (server/sending.js). p: only when the points are not as he was last
+//           sent them. s: [[id, x, y, z, yaw, pitch, stance, flags, weapon slot,
 //           health, vehicle, seat, bleed?]]; with sd: 1, only the soldiers whose row changed since his last
 //           snapshot (his own always): the others are as they were. Without sd (his first, after joining or
 //           coming back) every soldier he is sent. Only the enemies he could know about are sent, and an
@@ -346,7 +347,8 @@ export function readSnapshot(m, prev = null) {
     soldiers,
     hidden,
     vehicles: m.v.map(([id, def, x, y, z, qx, qy, qz, qw, turret, gun, hp, alive, ...state]) => ({ id, def, x: x / 100, y: y / 100, z: z / 100, q: [qx / 10000, qy / 10000, qz / 10000, qw / 10000], turretYaw: turret / 10000, gunElev: gun / 10000, hp, alive: !!alive, state: state.length ? state : null })),
-    points: m.p.map(([id, owner, c, closed]) => ({ id, owner: owner < 0 ? null : owner, control: c / 100, closed: !!closed })),
+    // (Left out while they are as the player was last sent them: null, and the browser keeps what it has.)
+    points: m.p ? m.p.map(([id, owner, c, closed]) => ({ id, owner: owner < 0 ? null : owner, control: c / 100, closed: !!closed })) : null,
     clock: { timeLeft: (m.m?.[0] ?? 0) / 10, suddenDeath: !!m.m?.[1] },
     events: m.e,
     ack: m.a,
