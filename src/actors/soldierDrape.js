@@ -160,9 +160,9 @@ export function trouserDrape({ side = 1, seed = 1, knee = 0.425, end = 0.84, sty
   const br = style === 'breeches' ? 1 : 0;
   const F = [];
   // Behind the knee: three deep folds across, the outer two bowed toward it.
-  F.push(across(r, PI - 0.1 + 0.2 * j(1), K - 0.042 + 0.006 * j(2), 0.075, 0.011 * (1 + 0.2 * j(3)), 0.009, { curve: -5, lean: 1.3 }));
-  F.push(across(r, PI + 0.05 + 0.2 * j(4), K + 0.005 + 0.004 * j(5), 0.085, 0.014 * (1 + 0.15 * j(6)), 0.0095));
-  F.push(across(r, PI - 0.05 + 0.2 * j(7), K + 0.052 + 0.006 * j(8), 0.07, 0.0105 * (1 + 0.2 * j(9)), 0.009, { curve: 5, lean: 0.77 }));
+  F.push(across(r, PI - 0.1 + 0.2 * j(1), K - 0.042 + 0.006 * j(2), 0.068, 0.0068 * (1 + 0.2 * j(3)), 0.0115, { curve: -5, lean: 1.4 }));
+  F.push(across(r, PI + 0.05 + 0.2 * j(4), K + 0.005 + 0.004 * j(5), 0.072, 0.0112 * (1 + 0.12 * j(6)), 0.0115));
+  F.push(across(r, PI - 0.05 + 0.2 * j(7), K + 0.052 + 0.006 * j(8), 0.066, 0.0066 * (1 + 0.2 * j(9)), 0.0115, { curve: 5, lean: 0.7 }));
   // In front: a break above the knee and one under the bag of the kneecap.
   F.push(across(r, 0.05 + 0.2 * j(10), K - 0.078 + 0.008 * j(11), 0.058, 0.006, 0.0095, { curve: -4 }));
   F.push(across(r, 0.1 + 0.2 * j(12), K + 0.095 + 0.008 * j(13), 0.052, 0.0058, 0.0095, { curve: 4 }));
@@ -188,7 +188,7 @@ export function trouserDrape({ side = 1, seed = 1, knee = 0.425, end = 0.84, sty
     // The bag of the knee, in front and below the kneecap.
     d += 0.007 * bump(s, K + 0.03, 0.075) * Math.max(0, Math.cos(phi)) ** 2;
     // The hollow of the bent knee between its folds.
-    d -= 0.003 * bump(s, K + 0.005, 0.08) * Math.max(0, -Math.cos(phi)) ** 2;
+    d -= 0.002 * bump(s, K + 0.005, 0.08) * Math.max(0, -Math.cos(phi)) ** 2;
     if (tuck) {
       for (let n = 0; n < 2; n++) {
         const sc = tuck - 0.052 - n * 0.034 + 0.013 * Math.sin(phi * (1 + n) + ph + n * 2);

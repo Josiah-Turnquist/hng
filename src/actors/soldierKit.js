@@ -13,7 +13,8 @@ import { B, BIND, HEAD_CENTER } from './soldierRig.js';
 import { SkinBuilder, torsoWeights, armWeights, legWeights, rigid, smooth01, weightsAt } from './soldierGeo.js';
 import { CELL, CAMO_GREY } from './soldierMaterials.js';
 import { camoCell, CAMO_BASE } from './soldierCamo.js';
-import { buildTorsoGarment, buildSeat, buildSleeve, buildElbowPatch, buildTrouserLeg, trouserRows, bodySpheres, buildLegWrap, buildPuttee, buildBoot, garmentPoint, garmentOffset, garmentFolds, torsoPoint, torsoNormal, torsoTheta, chainPoint, armChain, legChain, interpRows, frontness, backness, hash1, noise3, lerp, TORSO_ROWS } from './soldierBody.js';
+import { buildTorsoGarment, buildSeat, buildSleeve, buildElbowPatch, buildTrouserLeg, buildKneePatch, buildThighPocket, legDrape, trouserRows, bodySpheres, garmentPoint, garmentOffset, garmentFolds, torsoPoint, torsoNormal, torsoTheta, chainPoint, armChain, legChain, interpRows, frontness, backness, hash1, noise3, lerp, TORSO_ROWS } from './soldierBody.js';
+import { buildBoot, buildLegging, buildGaiter, buildPuttee } from './soldierFeet.js';
 import { buildHead, buildNeck, buildHand, buildForearm } from './soldierHead.js';
 import { Frame, torsoFrame, torsoBand, torsoStrap, rigidAt, pouch, buckle, starDecal } from './soldierGear.js';
 
@@ -118,15 +119,41 @@ export class Outfit {
 
   // Trousers: seat and legs. end: where the legs stop (distance along the leg
   // from the hip joint: ~0.84 at the ankle, ~0.5 inside tall boots).
-  trousers({ color, cell = CELL.wool, style = 'straight', end = 0.84, blouse = 0, tuck, seatTop = 1.06, waistband = false, bulk = 0.004, folds = 1 }) {
+  // blouse: how far they billow where they are gathered in at `tuck`: over the
+  // top edge of leggings or gaiters, or (into) down inside a tall boot.
+  trousers({ color, cell = CELL.wool, style = 'straight', end = 0.84, blouse = 0, tuck = end - 0.03, into = false, seatTop = 1.06, waistband = false, bulk = 0.004, folds = 1, fly = true }) {
     const b = this.b;
     ({ color, cell } = this.cloth(color, cell));
     b.material(cell);
     b.paint(color);
-    buildSeat(b, { top: seatTop, lod: this.lod, waistband });
-    for (const s of [-1, 1]) buildTrouserLeg(b, s, { lod: this.lod, end, style, blouse, tuck, bulk, folds, seed: this.variant + s });
+    const cut = { end, style, blouse, tuck, folds, seed: this.variant };
+    const drape = this.lod === 0 && folds ? { [-1]: legDrape(-1, cut), 1: legDrape(1, cut) } : null;
+    buildSeat(b, { top: seatTop, lod: this.lod, waistband, bulk, style, drape, fly });
+    for (const s of [-1, 1]) buildTrouserLeg(b, s, { lod: this.lod, bulk, into, ...cut });
     // A tunic or jacket skirt built after this hangs clear of these legs.
     this.legCut = trouserRows(bulk, style);
+    this.legs = { bulk, style, drape };
+  }
+
+  // Patches sewn over the knees, on the trousers as cut.
+  kneePatches({ color, cell, ...shape } = {}) {
+    if (this.lod > 0) return;
+    this.b.material(cell);
+    this.b.paint(color);
+    const { bulk, style, drape } = this.legs;
+    for (const s of [-1, 1]) buildKneePatch(this.b, s, { bulk, style, drape: drape && drape[s] }, shape);
+  }
+
+  // Cargo pockets on the thighs, of the trousers' own cloth.
+  thighPockets({ color, cell, metal, fill } = {}) {
+    if (this.lod === 2) return;
+    ({ color, cell } = this.cloth(color, cell));
+    const { bulk, style, drape } = this.legs;
+    for (const s of [-1, 1]) {
+      this.b.material(cell);
+      this.b.paint(color);
+      buildThighPocket(this.b, s, { bulk, style, drape: drape && drape[s] }, { lod: this.lod, metal, fill });
+    }
   }
 
   // Sleeves, both sides.
@@ -464,96 +491,32 @@ export class Outfit {
   }
 
   // ---- footwear ----------------------------------------------------------
-  // US M1938 canvas leggings over service shoes: laced up the outside with
-  // hooks, a strap under the instep. Top at ~25 cm over the ankle.
-  leggings({ color, hooks = 0x3a3528 } = {}) {
-    const b = this.b;
-    b.material(CELL.duck);
-    b.paint(color);
-    for (const s of [-1, 1]) buildLegWrap(b, s, 0.53, 0.8, [0.058, 0.064], [0.05, 0.056], { lod: this.lod, flareTop: 0.004, rim: 0.002 });
-    if (this.lod > 0) return;
-    b.material(CELL.metal);
-    b.paint(hooks);
-    for (const s of [-1, 1]) {
-      b.bones(s < 0 ? B.shinL : B.shinR);
-      const P = legChain(s);
-      for (let i = 0; i < 7; i++) {
-        const sv = 0.56 + i * 0.036;
-        const c = chainPoint(P, sv, new THREE.Vector3());
-        const t = (sv - 0.53) / 0.27;
-        const r = lerp(0.063, 0.054, t) + 0.002;
-        // Hooks along a line on the outside, a little to the front.
-        b.ellipsoid([c.x + s * r * 0.93, c.y, c.z + 0.004 - r * 0.32], [0.0035, 0.0035, 0.0035], { nu: 4, nv: 2 });
-      }
-      // The lace zig-zag: dark cord.
-      b.material(CELL.duck);
-      b.paint(0x4a4232);
-      const pts = [];
-      for (let i = 0; i < 15; i++) {
-        const sv = 0.56 + i * 0.016;
-        const c = chainPoint(P, sv, new THREE.Vector3());
-        const t = (sv - 0.53) / 0.27;
-        const r = lerp(0.064, 0.055, t) + 0.0025;
-        const off = i % 2 ? 0.006 : -0.006;
-        pts.push(V(c.x + s * r * 0.94, c.y, c.z + 0.004 - r * 0.32 + off));
-      }
-      b.part(false);
-      b.strap(pts, 0.003, 0.0015, () => V(s, 0, -0.3).normalize(), { flat: true });
-      b.material(CELL.metal);
-      b.paint(hooks);
-    }
-  }
-
-  // Tall leather boots: shaft from s0 (top) to the ankle, accordion folds.
-  // Tall boots: the shaft runs down into the foot (rounded in at the ankle);
-  // laces: rows of lacing up the front (jump boots), toeCap: a stitched cap.
-  tallBoots({ color, sole, s0 = 0.47, gloss = 0.25, folds = 1, cell = CELL.leather, r0 = [0.065, 0.072], laces = 0, laceColor = null, toeCap = false } = {}) {
-    const b = this.b;
-    for (const s of [-1, 1]) {
-      b.material(cell, gloss);
-      b.paint(color);
-      buildLegWrap(b, s, s0, 0.81, r0, [0.049, 0.054], { lod: this.lod, flareTop: 0.005, folds, seed: this.variant * 3 + s, laces, laceColor, capEnd: 0.5 });
-      buildBoot(b, s, { lod: this.lod, upper: color, sole, high: 0.16, cell, gloss, laces: false, toeCap, seed: this.variant + s });
-    }
-    b.material(CELL.wool, 0);
-  }
-  shoes({ color, sole, high = 0.13, suede = false, toeCap = false, gloss = 0, laces = true } = {}) {
-    for (const s of [-1, 1]) buildBoot(this.b, s, { lod: this.lod, upper: color, sole, high, suede, toeCap, gloss, laces, seed: this.variant + s });
+  // What is on his feet (soldierFeet.js), a pair of each.
+  // US M1938 canvas leggings over service shoes: laced up the outside round
+  // hooks, a strap under the instep. Top ~40 cm above the ground.
+  leggings({ color, lace, hooks } = {}) {
+    for (const s of [-1, 1]) buildLegging(this.b, s, { lod: this.lod, color, lace, hooks, seed: this.variant + 2 });
     this.b.material(CELL.wool, 0);
   }
-  // Short canvas gaiters (German M43 Gamaschen) with two leather straps.
+  // Tall boots pulled on (German marching boots, Soviet kirza boots): creased
+  // round the ankle. high: the top, above the ground (m).
+  tallBoots({ color, high = 0.375, folds = 1, gloss = 0.25, ...rest } = {}) {
+    for (const s of [-1, 1]) buildBoot(this.b, s, { lod: this.lod, upper: color, shaft: 'pulled', high, folds, gloss, seed: this.variant * 3 + 1, ...rest });
+    this.b.material(CELL.wool, 0);
+  }
+  // Laced shoes, ankle boots and jump boots.
+  shoes({ color, high = 0.145, laces = 7, ...rest } = {}) {
+    for (const s of [-1, 1]) buildBoot(this.b, s, { lod: this.lod, upper: color, high, laces, seed: this.variant + 1, ...rest });
+    this.b.material(CELL.wool, 0);
+  }
+  // Short canvas gaiters (German Gamaschen) with two leather straps.
   gaiters({ color, strap }) {
-    const b = this.b;
-    b.material(CELL.duck);
-    b.paint(color);
-    for (const s of [-1, 1]) buildLegWrap(b, s, 0.69, 0.8, [0.052, 0.058], [0.05, 0.055], { lod: this.lod, flareTop: 0.003, rim: 0.002 });
-    if (this.lod) return;
-    for (const s of [-1, 1]) {
-      const P = legChain(s);
-      b.bones(s < 0 ? B.shinL : B.shinR);
-      for (const sv of [0.715, 0.765]) {
-        const c = chainPoint(P, sv, new THREE.Vector3());
-        b.material(CELL.leather);
-        b.paint(strap);
-        b.part();
-        b.tube(
-          [
-            { c: c.clone().add(V(0, 0.008, 0.004)), rx: 0.0565, rz: 0.0625 },
-            { c: c.clone().add(V(0, -0.008, 0.004)), rx: 0.0565, rz: 0.0625 },
-          ],
-          { seg: 16 },
-        );
-        b.material(CELL.metal);
-        b.paint(0x55554c);
-        b.box(V(c.x + s * 0.055, c.y, c.z - 0.01), [0.004, 0.018, 0.016], { r: 0.0015 });
-      }
-    }
+    for (const s of [-1, 1]) buildGaiter(this.b, s, { lod: this.lod, color, strap, seed: this.variant + 5 });
+    this.b.material(CELL.wool, 0);
   }
   puttees({ color }) {
-    const b = this.b;
-    b.material(CELL.wool);
-    b.paint(color);
-    for (const s of [-1, 1]) buildPuttee(b, s, 0.53, 0.8, { lod: this.lod });
+    for (const s of [-1, 1]) buildPuttee(this.b, s, { lod: this.lod, color, seed: this.variant + s });
+    this.b.material(CELL.wool, 0);
   }
 
   // ---- finishing ---------------------------------------------------------

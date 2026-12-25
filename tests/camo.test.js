@@ -68,8 +68,11 @@ test('a uniform asked for in a print is made of it; without, it is as before', (
 
 test("pockets are of the garment's cloth, not of their buttons' metal", () => {
   const b = buildOutfit('GE', 'infantry', 1, 0, 'rifle').b;
-  // (Four pockets with a button each: about 240 vertices of metal a pocket was the fault.)
-  assert.ok((cells(b).get(CELL.metal) || 0) < 1100, `${cells(b).get(CELL.metal)} metal vertices`);
+  // (Four pockets with a button each: about 240 vertices of metal a pocket was the fault.
+  // Counted from the knees up: his boots have hobnails and a heel iron.)
+  let metal = 0;
+  for (let i = 0; i < b.count; i++) if (b.mat[i * 2] === CELL.metal && b.pos[i * 3 + 1] > 0.5) metal++;
+  assert.ok(metal > 0 && metal < 1100, `${metal} metal vertices`);
 });
 
 test('a soldier model takes a print by its id, at every level of detail', () => {

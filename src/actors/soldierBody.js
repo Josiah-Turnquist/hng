@@ -1,8 +1,8 @@
 // Body and garment shapes for the procedural soldier, built in the bind pose at
 // real scale: the tunic or jacket (with folds gathered at the belt, under the
 // arms and in the skirt), the trousers' seat and legs (knee folds, blousing
-// over leggings and boots), sleeves (elbow folds, cuffs or rolled up), boots,
-// shoes, leggings, puttees and gaiters. The outfits (soldierKit*.js) choose
+// over leggings and boots) and sleeves (elbow folds, cuffs or rolled up).
+// Boots, shoes, leggings, puttees and gaiters: soldierFeet.js. The outfits (soldierKit*.js) choose
 // the cut, cloth and colors and add the equipment on top.
 //
 // Sizes: a 1.78 m man (US Army 1946 survey mean stature 1.74 m; chest girth
@@ -11,9 +11,8 @@
 // out to the arms (the top of the sleeve runs on from the shoulder line).
 import * as THREE from 'three';
 import { B, BIND, HEAD_CENTER } from './soldierRig.js';
-import { torsoWeights, legWeights, armWeights, footWeights, smooth01 } from './soldierGeo.js';
+import { torsoWeights, legWeights, armWeights, setN, smooth01 } from './soldierGeo.js';
 import { CELL } from './soldierMaterials.js';
-
 import { sleeveDrape, trouserDrape } from './soldierDrape.js';
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const PI = Math.PI;
@@ -380,21 +379,110 @@ export function buildTorsoGarment(b, g, lod = 0) {
 
 // Trousers seat: the pelvis from the crotch up to the waistband (mostly under
 // the tunic skirt).
-export function buildSeat(b, { top = 1.06, grow = 0.004, lod = 0, waistband = false } = {}) {
-  const nu = [22, 12, 8][lod];
-  const ys = [];
-  const step = [0.03, 0.06, 0.1][lod];
-  for (let y = 0.785; y < top; y += step) ys.push(y);
+// The seat and hips of the trousers: one skin over the pelvis and the tops of
+// both legs, so the legs run out of it without a step. Going round at each
+// height it takes whichever lies further out, the hips or a thigh, eased
+// together where they meet: a shallow drape across the front between the
+// thighs, the seat behind, and the crotch closed underneath. rows: the cut of
+// the legs; drape: their folds, by side (-1, 1).
+const SEAT_Y = [0.8, 0.811, 0.826, 0.843, 0.862, 0.884, 0.91, 0.94, 0.972, 1.006, 1.036];
+const _sr = [0, 0, 0, 0, 0],
+  _st = [0, 0, 0, 0];
+function seatPoint(rows, drape, theta, y, out, grow) {
+  const dx = Math.cos(theta),
+    dz = Math.sin(theta);
+  interpRows(TORSO_ROWS, Math.max(y, 0.885), _st);
+  const cz = (_st[2] + _st[3]) / 2,
+    hd = (_st[3] - _st[2]) / 2 + 0.004,
+    hw = _st[1] + 0.004;
+  // The hips, shrinking toward the crotch.
+  let r = 1 / Math.pow(Math.pow(Math.abs(dx) / hw, 2.3) + Math.pow(Math.abs(dz) / hd, 2.3), 1 / 2.3);
+  r *= lerp(0.16, 1, smooth01(0.79, 0.905, y));
+  if (y < 1.01) {
+    const s = BIND[B.thighR].y - y;
+    interpRows(rows, Math.max(rows[0][0], s), _sr);
+    let far = 0;
+    for (const side of [-1, 1]) {
+      const a = _sr[1],
+        c = _sr[2],
+        lx = side * (BIND[B.thighR].x + 0.0118 * Math.max(0, s)),
+        lz = _sr[3] - 0.0118 * Math.max(0, s);
+      const ox = -lx / a,
+        oz = (cz - lz) / c,
+        vx = dx / a,
+        vz = dz / c;
+      const A = vx * vx + vz * vz,
+        Bq = 2 * (ox * vx + oz * vz),
+        disc = Bq * Bq - 4 * A * (ox * ox + oz * oz - 1);
+      if (disc <= 0) continue;
+      let t = (-Bq + Math.sqrt(disc)) / (2 * A);
+      if (t <= 0) continue;
+      if (drape) t += drape[side].at(s, Math.atan2((cz + dz * t - lz) / c, (dx * t - lx) / a));
+      far = Math.max(far, t);
+    }
+    // Eased together: widely in front and behind, hardly at the sides.
+    const k = 0.006 + 0.03 * dz * dz;
+    const h = Math.max(0, k - Math.abs(far - r)) / k;
+    r = Math.max(far, r) + (h * h * k) / 4;
+  }
+  r += grow;
+  return out.set(dx * r, y, cz + dz * r);
+}
+// The seat moves with the thighs as the legs do, and its middle with the hips.
+function seatWeights(x, y, z, o) {
+  if (y > 1.03) return torsoWeights(x, y, z, o);
+  // (Behind, above where the legs come in, less: as a tunic's skirt over it
+  // does, or the seat would come through that when he lies down.)
+  const th = smooth01(1.005, 0.845, y) * smooth01(0.0, 0.05, Math.abs(x)) * (1 - 0.5 * smooth01(0.86, 0.92, y) * smooth01(0.0, 0.05, z));
+  const sp = smooth01(0.93, 1.1, y) * 0.5 * smooth01(0.95, 1.03, y);
+  setN(o, [B.hips, (1 - th) * (1 - sp), B.spine, (1 - th) * sp, x < 0 ? B.thighL : B.thighR, th]);
+}
+
+export function buildSeat(b, { top = 1.06, lod = 0, waistband = false, bulk = 0.004, style = 'straight', drape = null, fly = true } = {}) {
+  const rows = trouserRows(bulk, style);
+  const ys = (lod === 0 ? SEAT_Y : lod === 1 ? [0.8, 0.83, 0.88, 0.94, 1.0] : [0.8, 0.86, 0.95]).filter((y) => y < top - 0.01);
   ys.push(top);
+  const n = [28, 14, 8][lod];
+  // (Angles from the middle of the back round to it again; at full detail
+  // with close ones either side of the seam there and of the fly.)
   const us = [];
-  for (let i = 0; i <= nu; i++) us.push(i / nu);
-  b.bones(torsoWeights);
+  for (let i = 0; i <= n; i++) us.push(PI / 2 + (i / n) * 2 * PI);
+  if (lod === 0) us.push(PI / 2 + 0.03, PI / 2 + 2 * PI - 0.03, 1.5 * PI + 0.05, 1.5 * PI + 0.12);
+  us.sort((p, q) => p - q);
+  b.bones(lod < 2 ? seatWeights : torsoWeights);
   b.part();
-  b.grid(us, ys, (u, y, out) => torsoPoint(-PI / 2 + (u - 0.5) * 2 * PI, y, out, grow - 0.004 * smooth01(0.84, 0.8, y)), { center: V(0, 0.95, 0), wrapU: true });
+  const base = b.count;
+  b.grid(
+    us,
+    ys,
+    (u, y, out) => {
+      // (The bottom edge dips into the thighs it lies on.)
+      let g = 0.0008 + 0.0014 * smooth01(0.815, 0.87, y) - 0.007 * smooth01(0.812, 0.8, y);
+      if (lod === 0) {
+        g -= 0.0022 * bump(u, PI / 2, 0.03) + 0.0022 * bump(u, PI / 2 + 2 * PI, 0.03);
+        // The fly: a doubled edge down the front.
+        if (fly && y > 0.86) g += 0.0022 * smooth01(1.5 * PI + 0.12, 1.5 * PI + 0.05, u) * smooth01(1.5 * PI - 0.3, 1.5 * PI - 0.05, u);
+      }
+      seatPoint(rows, drape, u, y, out, g);
+    },
+    { center: V(0, 0.93, 0), wrapU: true },
+  );
+  if (lod === 0) {
+    const cols = us.length;
+    for (let j = 0; j < ys.length; j++)
+      for (let i = 0; i < cols; i++) {
+        const u = us[i];
+        const f = i === 0 || i === cols - 1 ? 0.5 : fly && ys[j] > 0.85 && Math.abs(u - 1.5 * PI - 0.12) < 0.01 ? 0.62 : 1;
+        // (Between the thighs no light comes in from either side.)
+        const n = base + j * cols + i;
+        const deep = 1 - 0.55 * smooth01(0.875, 0.815, ys[j]) * smooth01(0.055, 0.02, Math.abs(b.pos[n * 3]));
+        for (let q = 0; q < 3; q++) b.col[n * 3 + q] *= f * deep;
+      }
+  }
   if (waistband && lod < 2) {
-    // A 4 cm waistband with belt loops.
+    // A 4 cm waistband.
     b.part();
-    b.grid(us, [top - 0.04, top - 0.035, top - 0.005, top], (u, y, out) => torsoPoint(-PI / 2 + (u - 0.5) * 2 * PI, y, out, grow + 0.003 * (y > top - 0.038 && y < top - 0.002 ? 1 : 0)), { center: V(0, 0.95, 0), wrapU: true });
+    b.grid(us, [top - 0.04, top - 0.035, top - 0.005, top], (u, y, out) => seatPoint(rows, null, u, y, out, 0.001 + 0.0035 * (y > top - 0.038 && y < top - 0.002 ? 1 : 0)), { center: V(0, 0.95, 0), wrapU: true });
   }
 }
 
@@ -425,15 +513,16 @@ export function chainPoint(points, s, out) {
 export const chainLength = (points) => points[0].distanceTo(points[1]) + points[1].distanceTo(points[2]);
 
 // A tube along a chain: profile rows [s, rx, rz, dz, dx]; s along the chain.
-// disp(s, a) adds a radial offset at angle a (0 = +X side, PI/2 = front).
-export function limbTube(b, points, profile, { seg = 10, capStart = 0.6, capEnd = 0.6, side = [1, 0, 0], disp = null } = {}) {
+// disp(s, a) adds a radial offset at angle a (0 = +X side, PI/2 = back), and
+// shade(s, a) darkens the cloth there (1 = as painted).
+export function limbTube(b, points, profile, { seg = 10, capStart = 0.6, capEnd = 0.6, side = [1, 0, 0], disp = null, shade = null } = {}) {
   const rings = profile.map(([s, rx, rz, dz = 0, dx = 0]) => {
     const c = chainPoint(points, s, new THREE.Vector3());
     c.z += dz;
     c.x += dx;
     return { c, rx, rz, s };
   });
-  b.tube(rings, { seg, capStart, capEnd, side, disp: disp ? (k, a, ring) => (ring.s === undefined ? 0 : disp(ring.s, a)) : null });
+  b.tube(rings, { seg, capStart, capEnd, side, disp: disp ? (k, a, ring) => (ring.s === undefined ? 0 : disp(ring.s, a)) : null, shade: shade ? (k, a, ring) => (ring.s === undefined ? 1 : shade(ring.s, a)) : null });
 }
 // Angle on a limb tube built with side [1,0,0] and a downward chain: the frame
 // is S = +X, F = T x S. For a chain going down (T ~ -Y), F = (0,0,1)... so
@@ -613,209 +702,182 @@ export function trouserRows(k = 0.004, style = 'straight') {
   ];
 }
 
-export function buildTrouserLeg(b, side, { lod = 0, bulk = 0.004, end = 0.84, style = 'straight', blouse = 0, tuck = end - 0.03, folds = 1, seed = 1 } = {}) {
-  const rows = trouserRows(bulk, style);
-  const sK = BIND[B.thighR].distanceTo(BIND[B.shinR]);
-  const ds = [0.014, 0.06, 0.12][lod];
-  let prof;
-  if (blouse) {
-    // Closer rings round the tuck, so the roll of cloth over the edge reads.
-    prof = lod === 0 && folds ? foldProfile(rows, -0.09, tuck - 0.05, ds, [sK + 0.005], { reach: 0.08 }) : denseProfile(rows, -0.09, tuck - 0.05, ds);
-    const near = [[-0.03, -0.014, -0.004, 0.005, 0.012, 0.02], [-0.014, 0.012], []][lod].map((d) => tuck + d);
-    const pad = rows.map((r) => [r[0], r[1], r[2], r[3] ?? 0, r[4] ?? 0]);
-    for (const s of [...near, end]) if (s > prof[prof.length - 1][0] + 0.002 && s <= end) prof.push([s, ...interpRows(pad, s).slice(1)]);
-    // The roll hangs down over the top edge; below that the leg is drawn in
-    // (est. 8 mm plus the overhang), so it stays inside the boot or wrap.
-    for (const r of prof) {
-      const s = r[0];
-      const over = smooth01(tuck - 0.065, tuck - 0.012, s) * (1 - smooth01(tuck - 0.002, tuck + 0.008, s));
-      const pull = smooth01(tuck + 0.004, tuck + 0.02, s) * (0.008 + blouse);
-      r[1] += blouse * over - pull;
-      r[2] += blouse * over - pull;
+// What the folds of a trouser leg are worked out from (soldierDrape.js); the
+// seat follows the same ones where it lies over the top of the leg.
+export function legDrape(side, { end = 0.84, style = 'straight', blouse = 0, tuck = end - 0.03, folds = 1, seed = 1 } = {}) {
+  return trouserDrape({ side, seed: seed + side, knee: BIND[B.thighR].distanceTo(BIND[B.shinR]), end, style, tuck: blouse ? tuck : 0, k: folds });
+}
+
+// into: the leg goes down inside a boot, whose top edge (at `tuck`) stands
+// round it. Without: it blouses out over the top of a legging, gaiter or boot,
+// and hangs a finger's breadth below that edge. No blouse: an open hem over
+// the shoe.
+export function buildTrouserLeg(b, side, { lod = 0, bulk = 0.004, end = 0.84, style = 'straight', blouse = 0, tuck = end - 0.03, folds = 1, seed = 1, into = false } = {}) {
+  const rows = trouserRows(bulk, style).map((r) => [...r, 0]);
+  // (An issue trouser leg is cut nearly straight: ~46 cm round the hem; est.)
+  if (!blouse)
+    for (const r of rows) {
+      const w = smooth01(0.55, 0.84, r[0]);
+      r[1] += 0.008 * w;
+      r[2] += 0.013 * w;
     }
-  } else prof = lod === 0 && folds ? foldProfile(rows, -0.09, end, ds, [sK + 0.005], { reach: 0.08 }) : denseProfile(rows, -0.09, end, ds);
+  const sK = BIND[B.thighR].distanceTo(BIND[B.shinR]);
+  const ds = [0.0135, 0.06, 0.12][lod];
+  // (The top is inside the seat, which reaches down to s ~0.12.)
+  const s0 = lod < 2 ? 0.05 : -0.09;
+  const stop = blouse ? tuck - 0.045 : end;
+  const prof = lod === 0 && folds ? foldProfile(rows, s0, stop, ds, [sK + 0.005], { reach: 0.08 }) : denseProfile(rows, s0, stop, ds);
+  const ring = (s) => [s, ...interpRows(rows, s).slice(1)];
+  if (blouse && into) {
+    // Drawn in over the last few centimetres to go down inside the boot.
+    for (const d of [[-0.034, -0.024, -0.014, -0.004, 0.012], [-0.02, -0.002, 0.012], [0.002]][lod]) {
+      const r = ring(tuck + d);
+      const t = smooth01(-0.036, 0.0, d);
+      const z = -0.005 + ((r[0] - sK) / 0.4157) * 0.025; // the middle of the leg there
+      const slack = blouse * bump(d, -0.034, 0.03);
+      // (Flat-sided at a distance, the leg must be slimmer not to come through.)
+      const slim = [1, 0.92, 0.82][lod];
+      prof.push([r[0], lerp(r[1], 0.0585 * slim, t) + slack, lerp(r[2], 0.0685 * slim, t) + slack, lerp(r[3], 0.0165 - z, t), 0]);
+    }
+  } else if (blouse) {
+    // The roll of cloth: out over the edge, round under it and back in.
+    const over = blouse + 0.0085;
+    for (const [d, k, q] of [
+      [[-0.034, 0.45, 1], [-0.022, 0.8, 1], [-0.01, 1, 1], [0.002, 0.95, 1], [0.009, 0.6, 1], [0.0125, 0, 0.98], [0.0135, 0, 0.8]],
+      [[-0.015, 1, 1], [0.008, 0.6, 1], [0.012, 0, 0.8]],
+      [[0.008, 1, 1]],
+    ][lod]) {
+      const r = ring(tuck + d);
+      prof.push([r[0], (r[1] + over * k) * q, (r[2] + over * k) * q, r[3], 0]);
+    }
+  } else if (lod < 2) {
+    // The hem, turned up inside.
+    const r = ring(end);
+    prof.push([end + 0.0012, r[1] - 0.004, r[2] - 0.004, r[3], 0], [end + 0.0014, r[1] * 0.6, r[2] * 0.6, r[3], 0]);
+  }
   b.bones(legWeights(side));
   b.part();
   // The folds (soldierDrape.js): gathered behind the knee, bagging over it,
   // pulled across the thigh from the crotch, stacked over a boot or legging.
-  const drape = lod === 0 && folds ? trouserDrape({ side, seed, knee: sK, end, style, tuck: blouse ? tuck : 0, k: folds }) : null;
+  const drape = lod === 0 && folds ? legDrape(side, { end, style, blouse, tuck, folds, seed }) : null;
   const disp = drape
     ? (s, a) => {
         let d = drape.at(s, a);
-        // Blousing: a few irregular folds in the roll, none at the edge itself.
-        if (blouse) d += folds * bump(s, tuck - 0.02, 0.025) * (0.0015 + blouse * 0.35) * foldWave(a * 5 + noise1(a * 1.3, seed) * 2.5);
+        if (blouse && !into) {
+          // The roll sags unevenly, in a few soft folds.
+          const w = bump(s, tuck - 0.008, 0.062) * (s > tuck + 0.011 ? 0 : 1);
+          d += folds * w * (0.0035 + blouse * 0.5) * (foldWave(a * 5 + (s - tuck) * 25 + noise1(Math.sin(a) * 2 + 3, seed + side) * 4) - 0.35);
+        }
         return d;
       }
     : null;
-  limbTube(b, legChain(side), prof, { seg: [22, 8, 5][lod], capStart: 0.8, capEnd: blouse ? 0.25 : 0.5, disp, shade: drape && drape.shade });
+  limbTube(b, legChain(side), prof, { seg: [22, 8, 5][lod], capStart: lod < 2 ? 0 : 0.8, capEnd: 0, disp, shade: drape && drape.shade });
 }
 
-// A boot shaft / legging / gaiter: a tube around the lower leg from s0 to s1
-// with radii r0 (top) and r1 (bottom). opts.folds: accordion folds (kirza and
-// jackboots bunch at the ankle); laces: rows of lacing up the front (laced
-// boots); capEnd: rounds the bottom in, so a shaft runs into the foot of the
-// boot without a step.
-export function buildLegWrap(b, side, s0, s1, r0, r1, { lod = 0, flareTop = 0.004, folds = 0, seed = 1, rim = 0.003, laces = 0, laceColor = null, capEnd = 0 } = {}) {
-  // Radii and backward offset of the ring at s (the calf bulges behind).
-  const at = (s, top = false) => {
-    const t = (s - s0) / (s1 - s0);
-    const calf = Math.max(0, 1 - Math.abs(s - 0.6) / 0.16) * 0.007;
-    return [r0[0] + (r1[0] - r0[0]) * t + calf * 0.6 + (top ? flareTop : 0), r0[1] + (r1[1] - r0[1]) * t + calf + (top ? flareTop : 0), 0.004 + calf * 0.8];
-  };
-  const prof = [];
-  const n = [8, 3, 1][lod];
-  for (let i = 0; i <= n; i++) {
-    const s = s0 + ((s1 - s0) * i) / n;
-    prof.push([s, ...at(s, i === 0)]);
-  }
-  b.bones(legWeights(side));
-  b.part();
-  const disp =
-    lod === 0 && folds
-      ? (s, a) => {
-          const w = smooth01(s0 + (s1 - s0) * 0.45, s1 - 0.02, s);
-          return w * folds * 0.005 * foldWave(s * 140 + Math.sin(a * 2 + seed) * 1.5 + seed);
-        }
-      : null;
-  limbTube(b, legChain(side), prof, { seg: [14, 8, 5][lod], capStart: 0, capEnd, disp });
-  if (laces && lod === 0) {
-    // Laces crossing between the eyelets, a few mm proud of the front.
-    const P = legChain(side);
-    const c = new THREE.Vector3();
-    const col = b.color.clone();
-    b.paint(laceColor ?? col.clone().multiplyScalar(0.55));
-    b.part(false);
-    for (let i = 0; i < laces; i++) {
-      const s = s0 + 0.025 + ((s1 - s0 - 0.07) * i) / Math.max(1, laces - 1);
-      const [, rz, dz] = at(s);
-      chainPoint(P, s, c);
-      b.box(V(c.x, c.y, c.z + dz - rz - 0.0012), [0.026, 0.0035, 0.004], { rot: [0, 0, (i % 2 ? 1 : -1) * 0.2], r: 0.001, seg: [4, 2] });
-    }
-    b.paint(col);
-  }
-  // Top rim (thickness of the leather / canvas), turned in.
-  if (lod < 2 && rim) {
-    const P = legChain(side);
-    const c0 = chainPoint(P, s0, new THREE.Vector3());
-    c0.z += 0.004;
-    const ft = flareTop + r0[0];
-    b.tube(
-      [
-        { c: c0.clone(), rx: ft, rz: r0[1] + flareTop },
-        { c: c0.clone().add(V(0, -0.0005, 0)), rx: ft - rim, rz: r0[1] + flareTop - rim },
-        { c: c0.clone().add(V(0, -0.02, 0)), rx: ft - rim, rz: r0[1] + flareTop - rim },
-      ],
-      { seg: [14, 8][lod] },
-    );
-  }
-}
-
-// Puttees (Soviet obmotki): a spiral of overlapping wool tape around the leg.
-// The grid follows the helix, so each turn is three rows: the tape's lower edge
-// steps out over the turn below it.
-export function buildPuttee(b, side, s0, s1, { lod = 0, r0 = [0.054, 0.06], r1 = [0.046, 0.052], turns = 9 } = {}) {
-  if (lod > 0) return buildLegWrap(b, side, s0, s1, r0, r1, { lod, flareTop: 0.002, rim: 0 });
+// Cloth sewn onto a trouser leg, following it and its folds: from s0 to s1
+// down the leg, `half` radians either way of the angle a0 (0 = the outside of
+// the leg, -PI/2 = the front). lift(u, v), shade(u, v): how far it stands off
+// and how dark it is, u and v running -1..1 across and down it. width(v)
+// narrows it.
+function legPanel(b, side, { bulk, style, drape }, { s0, s1, a0, half, nu = 10, nv = 12, lift, shade, width = null, snug = false }) {
+  const rows = trouserRows(bulk, style);
   const P = legChain(side);
-  b.bones(legWeights(side));
-  b.part();
-  const seg = 12;
-  const us = [];
-  for (let i = 0; i <= seg; i++) us.push((i / seg) * 2 * PI);
-  const vs = [];
-  for (let k = 0; k < turns; k++) vs.push(k, k + 0.12, k + 0.9);
-  vs.push(turns);
   const c = new THREE.Vector3();
+  const us = [],
+    vs = [];
+  if (snug) {
+    // (Lying close: its columns where the leg's own are, or the leg's flat
+    // faces would come through between them.)
+    const step = (2 * PI) / 22;
+    us.push(-1, 1);
+    for (let i = -11; i <= 11; i++) {
+      const u = (i * step - a0) / half;
+      if (u > -0.97 && u < 0.97) us.push(u);
+    }
+    us.sort((p, q) => p - q);
+    nu = us.length - 1;
+  } else for (let i = 0; i <= nu; i++) us.push((2 * i) / nu - 1);
+  for (let i = 0; i <= nv; i++) vs.push((2 * i) / nv - 1);
+  b.bones(legWeights(side));
+  const base = b.count;
   b.grid(
     us,
     vs,
-    (a, t, o) => {
-      // Height along the leg of this point of the helix (top turn first).
-      const f = Math.min(1, Math.max(0, (t + a / (2 * PI)) / (turns + 1)));
-      const s = s0 + (s1 - s0) * f;
-      const tt = (s - s0) / (s1 - s0);
+    (u, v, o) => {
+      const s = (s0 + s1) / 2 + (v * (s1 - s0)) / 2;
+      const w = width ? width(v) : 1;
+      let a = a0 + (snug ? Math.max(-w, Math.min(w, u)) : u * w) * half;
+      if (side < 0) a = PI - a;
+      const r = interpRows(rows, s);
+      const d = lift(u, v) + (drape ? drape.at(s, a) : 0);
       chainPoint(P, s, c);
-      const calf = Math.max(0, 1 - Math.abs(s - 0.6) / 0.16) * 0.006;
-      const ph = t - Math.floor(t);
-      const lift = 0.0026 * (1 - ph) + 0.0005 * Math.sin(ph * PI);
-      const rx = lerp(r0[0], r1[0], tt) + calf * 0.6 + lift,
-        rz = lerp(r0[1], r1[1], tt) + calf + lift;
-      o.set(c.x + Math.cos(a) * rx, c.y, c.z + 0.004 + calf * 0.8 + Math.sin(a) * rz);
+      o.set(c.x + Math.cos(a) * (r[1] + d), c.y, c.z + r[3] + Math.sin(a) * (r[2] + d));
     },
-    // Not wrapped: the helix closes on itself one turn lower (same positions).
-    { wrapU: false, normal: (p) => new THREE.Vector3(p.x - lerp(P[1].x, P[2].x, (P[1].y - p.y) / (P[1].y - P[2].y)), 0, p.z - 0.004 - lerp(P[1].z, P[2].z, (P[1].y - p.y) / (P[1].y - P[2].y))) },
+    { center: chainPoint(P, (s0 + s1) / 2, new THREE.Vector3()) },
   );
+  vs.forEach((v, j) => us.forEach((u, i) => {
+    const f = shade(u, v);
+    for (let q = 0; q < 3; q++) b.col[(base + j * (nu + 1) + i) * 3 + q] *= f;
+  }));
 }
 
-// ---------------------------------------------------------------------------
-// Footwear. kind: 'shoe' (laced ankle boot / service shoe), 'jackboot' (the
-// foot of a tall boot; the shaft is a leg wrap), 'jump' (toe cap, tall laced).
-// high: top of the ankle part (m).
-export function buildBoot(b, side, { lod = 0, upper = 0x3a2a1e, sole = 0x1a1612, high = 0.15, width = 1, cell = CELL.leather, gloss = 0, laces = true, toeCap = false, heel = 0.028, seed = 1, suede = false } = {}) {
-  const ax = BIND[side < 0 ? B.footL : B.footR].x;
-  b.bones(footWeights(side));
-  b.material(suede ? CELL.suede : cell, gloss);
-  b.paint(upper);
+// A patch sewn over the front of the knee, oval or square-cornered. leg: the
+// cut of the trousers { bulk, style, drape }.
+export function buildKneePatch(b, side, leg, { s0 = 0.36, s1 = 0.5, half = 0.85, oval = false } = {}) {
+  const rim = (u, v) => Math.max(Math.abs(u), Math.abs(v)) > 0.98;
+  b.part(false);
+  legPanel(b, side, leg, {
+    s0,
+    s1,
+    half,
+    a0: -PI / 2,
+    nv: 18,
+    snug: true,
+    lift: (u, v) => (rim(u, v) ? 0.0016 : 0.0036),
+    shade: (u, v) => (rim(u, v) ? 0.6 : 1),
+    width: oval ? (v) => Math.sqrt(Math.max(0.02, 1 - v * v * 0.98)) : null,
+  });
+}
+
+// The cargo pocket of jump trousers: a bellows pocket on the outer front of
+// the thigh, sagging with what is in it, under a buttoned-down flap. fill: how
+// far it stands out (m).
+export function buildThighPocket(b, side, leg, { fill = 0.02, lod = 0, metal = 0x48463e } = {}) {
+  const at = { a0: -0.42, half: 0.68 };
+  const edge = (u, v) => Math.max(Math.abs(u), Math.abs(v));
+  const box = (u, v) => 1 - smooth01(0.72, 0.99, edge(u, v));
   b.part();
-  const w = width;
-  // Foot rings from the heel (z +0.078) to the toe: [z, rx, rz(height half), yc].
-  // A broad, round 1940s toe (army lasts were wide): ~30 cm overall for a
-  // size 9-10 (est.).
-  const rings = [
-    [0.078, 0.028, 0.044, 0.062],
-    [0.066, 0.039, 0.057, 0.068],
-    [0.04, 0.043 * w, 0.063, 0.074],
-    [0.0, 0.045 * w, 0.058, 0.066],
-    [-0.04, 0.047 * w, 0.051, 0.056],
-    [-0.08, 0.049 * w, 0.043, 0.047],
-    [-0.12, 0.049 * w, 0.036, 0.04],
-    [-0.15, 0.047 * w, 0.031, 0.036],
-    [-0.172, 0.043 * w, 0.027, 0.033],
-    [-0.19, 0.035 * w, 0.023, 0.031],
-  ].map(([z, rx, rz, yc]) => ({ c: V(ax + side * 0.004 * (z < -0.05 ? 1 : 0), yc + heel - 0.028, z), rx, rz }));
-  const pick = lod === 0 ? rings : lod === 1 ? rings.filter((_, i) => i % 2 === 0 || i === rings.length - 1) : [rings[1], rings[4], rings[8]];
-  // A slightly squared section: flat under the foot, the sides nearly upright
-  // where they meet the sole.
-  b.tube(pick, { seg: [12, 8, 5][lod], capStart: 0.5, capEnd: 0.55, side: [1, 0, 0], exp: lod < 2 ? 2.6 : 2 });
-  // Ankle / shaft.
-  b.tube(
-    [
-      { c: V(ax, 0.06 + heel - 0.028, 0.018), rx: 0.043, rz: 0.049 },
-      { c: V(ax, high * 0.6 + 0.04, 0.018), rx: 0.044, rz: 0.049 },
-      { c: V(ax, high, 0.016), rx: 0.046, rz: 0.051 },
-    ],
-    { seg: [12, 8, 5][lod], capStart: 0, capEnd: 0 },
-  );
-  if (lod < 2) {
-    if (toeCap && lod === 0) {
-      b.part();
-      b.tube(
-        rings.slice(6).map((r) => ({ c: r.c.clone().add(V(0, 0.0012, 0)), rx: r.rx + 0.0015, rz: r.rz + 0.0015 })),
-        { seg: 12, capStart: 0, capEnd: 0.55, exp: 2.6 },
-      );
-    }
-    // Lacing: the tongue and the laces up the instep.
-    if (laces && lod === 0) {
-      b.part();
-      b.material(CELL.leather, 0);
-      const lc = b.color.clone();
-      b.paint(new THREE.Color(upper).multiplyScalar(0.7));
-      for (let i = 0; i < 4; i++) {
-        const y = 0.085 + i * ((high - 0.1) / 4);
-        const z = -0.06 + i * 0.016;
-        const c = V(ax, y + heel - 0.028, z - 0.004 - (0.046 - Math.min(0.046, y * 0.15)));
-        b.box([c.x, c.y, c.z], [0.03, 0.005, 0.006], { r: 0.002, rot: [0.5 - i * 0.08, 0, 0], seg: [4, 2] });
-      }
-      b.paint(lc);
-    }
+  legPanel(b, side, leg, {
+    ...at,
+    s0: 0.175,
+    s1: 0.365,
+    nu: lod ? 4 : 10,
+    nv: lod ? 4 : 11,
+    lift: (u, v) => (edge(u, v) > 0.98 ? 0.0008 : 0.005 + fill * box(u, v) * (0.45 + 0.55 * smooth01(-0.7, 0.5, v)) + (lod ? 0 : 0.003 * Math.sin(u * 7 + side) * box(u, v))),
+    shade: (u, v) => (edge(u, v) > 0.98 ? 0.55 : 1),
+  });
+  if (lod) return;
+  b.part();
+  legPanel(b, side, leg, {
+    a0: at.a0,
+    half: at.half * 1.05,
+    s0: 0.168,
+    s1: 0.225,
+    nu: 8,
+    nv: 4,
+    lift: (u, v) => (v < -0.9 || Math.abs(u) > 0.98 ? 0.001 : v > 0.98 ? 0.007 : 0.0095) + fill * 0.55 * smooth01(-1, 0.5, v) * (1 - smooth01(0.7, 1, Math.abs(u))),
+    shade: (u, v) => (v > 0.98 ? 0.6 : Math.abs(u) > 0.98 ? 0.65 : 1),
+  });
+  // Two snap fasteners.
+  b.material(CELL.metal);
+  b.paint(metal);
+  b.part(false);
+  const P = legChain(side);
+  const r = interpRows(trouserRows(leg.bulk, leg.style), 0.212);
+  for (const u of [-0.55, 0.55]) {
+    const a = at.a0 + u * at.half;
+    const d = 0.0108 + fill * 0.55 + (leg.drape ? leg.drape.at(0.212, side < 0 ? PI - a : a) : 0);
+    const c = chainPoint(P, 0.212, new THREE.Vector3());
+    b.ellipsoid([c.x + side * Math.cos(a) * (r[1] + d), c.y, c.z + r[3] + Math.sin(a) * (r[2] + d)], [0.0055, 0.0055, 0.0055], { nu: 6, nv: 3 });
   }
-  // Sole and heel (rubber or leather, studded for German boots): the outline
-  // of the foot with a 3-4 mm welt, flat and square-edged.
-  b.material(CELL.leather, 0);
-  b.paint(sole);
-  b.part();
-  if (lod < 2) {
-    const soleRings = pick.filter((_, i) => lod > 0 || i % 2 === 0 || i === pick.length - 1).map((r) => ({ c: V(r.c.x, 0.008 + heel * 0.15, r.c.z), rx: r.rx + 0.003, rz: 0.008 }));
-    b.tube(soleRings, { seg: 8, capStart: 0.35, capEnd: 0.4, exp: 5, side: [1, 0, 0] });
-  } else b.box([ax + side * 0.002, 0.008 + heel * 0.15, -0.065], [0.098 * w, 0.016, 0.27], { r: 0.007, seg: [8, 2] });
-  b.box([ax, heel * 0.6, 0.048], [0.076 * w, heel, 0.072], { r: 0.006 });
 }

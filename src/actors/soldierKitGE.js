@@ -224,13 +224,13 @@ function infantry(o) {
   const boots = o.chance(0.6);
   const model = o.chance(0.5) ? 'M40' : 'M43';
   const tc = o.shade(model === 'M40' ? GE.tunicM40 : GE.tunicM43, 0.05, o.r() * 0.15);
-  if (boots) o.trousers({ color: o.shade(GE.trousers, 0.05), style: 'straight', end: 0.49, blouse: 0.004 });
-  else o.trousers({ color: o.shade(GE.trousers, 0.05), style: 'straight', end: 0.72, blouse: 0.006 });
+  if (boots) o.trousers({ color: o.shade(GE.trousers, 0.05), style: 'straight', end: 0.592, tuck: 0.562, blouse: 0.006, into: true });
+  else o.trousers({ color: o.shade(GE.trousers, 0.05), style: 'straight', end: 0.71, blouse: 0.007 });
   feldbluse(o, model, { color: tc });
-  if (boots) o.tallBoots({ color: GE.boots, sole: GE.sole, s0: 0.46, gloss: 0.3, folds: 1 });
+  if (boots) o.tallBoots({ color: GE.boots, sole: GE.sole, high: 0.368, gloss: 0.3, nails: true, iron: 2, loops: 0x8a8268 });
   else {
     o.gaiters({ color: o.shade(GE.gaiters, 0.06), strap: GE.leather });
-    o.shoes({ color: GE.boots, sole: GE.sole, high: 0.14, gloss: 0.2 });
+    o.shoes({ color: GE.boots, sole: GE.sole, gloss: 0.2, laceTo: 4, nails: true, iron: 2 });
   }
   // The assault frame (Gefechtsgepäck, issued from 1939): a webbing A-frame
   // on the Y-straps carrying the mess tin, a small bag and the shelter
@@ -265,13 +265,13 @@ function recon(o) {
   const b = o.b;
   const lod = o.lod;
   o.dirt = 0.35 + 0.4 * o.r();
-  o.trousers({ color: o.shade(GE.trousers, 0.05), style: 'straight', end: 0.49, blouse: 0.004 });
+  o.trousers({ color: o.shade(GE.trousers, 0.05), style: 'straight', end: 0.592, tuck: 0.562, blouse: 0.006, into: true });
   // Splinter smock (pullover) over the tunic: loose, thigh length, laced neck.
   o.torso({ hem: 0.74, belt: 1.045, cinch: 0.012, blouse: 0.016, flare: 0.02, grow: 0.016, folds: 1.3 }, { color: CAMO_GREY, cell: CELL.splinter });
   o.collar('fold', CAMO_GREY, { cell: CELL.splinter });
   o.sleeves({ color: CAMO_GREY, cell: CELL.splinter, cuff: 'band', bulk: 0.008, wide: 0.003 });
   for (const s of [-1, 1]) o.patch(s * 0.1, 1.33, 0.13, 0.03, { color: CAMO_GREY, cell: CELL.splinter, thick: 0.006, bulge: 0.002 });
-  o.tallBoots({ color: GE.boots, sole: GE.sole, s0: 0.46, gloss: 0.3, folds: 1 });
+  o.tallBoots({ color: GE.boots, sole: GE.sole, high: 0.368, gloss: 0.3, nails: true, iron: 2, loops: 0x8a8268 });
   beltKit(o, { bread: true, can: o.chance(0.5), spade: o.chance(0.5) });
   if (o.carries('binoculars', true)) binocularCase(b, torsoFrame(o.g, -PI / 2 + 0.35, 1.25, 0.012), { color: 0x1c1a17, lod });
   if (o.carry?.grenades && lod === 0) stickGrenade(b, o.beltFrame(-PI / 2 - 0.35, 1.06, 0.012), lod);
@@ -303,8 +303,9 @@ function paratrooper(o) {
     b.part(false);
     for (const d of [-1, 1]) f.box(b, d * 0.02, 0, 0, 0.04, 0.011, 0.0015, { r: 0.002, rot: [0, 0, d * 0.12] });
   }
-  // Side-laced jump boots.
-  o.shoes({ color: GE.boots, sole: GE.sole, high: 0.17, gloss: 0.2 });
+  // Jump boots of the second pattern, laced up the front (the first had its
+  // lacing at the side), with ribbed rubber soles.
+  o.shoes({ color: GE.boots, sole: GE.sole, high: 0.2, laces: 10, gloss: 0.2, rubber: true });
   const smg = o.role === 'smg';
   beltKit(o, { bread: true, can: false, spade: o.chance(0.6), harness: true, bandolierFJ: !smg });
   if (!smg) bandolier(b, o.g, GE, { lod, kind: 'FJ', color: water ? 0x7c7860 : 0x6a6c5a });
@@ -355,7 +356,7 @@ function tanker(o) {
       f.ell(b, 0, 0.002, 0.0025, 0.0055, 0.0065, 0.0015, { nu: 8, nv: 3 });
     }
   }
-  o.shoes({ color: GE.boots, sole: GE.sole, high: 0.14, gloss: 0.25 });
+  o.shoes({ color: GE.boots, sole: GE.sole, gloss: 0.25, nails: true, iron: 1 });
   o.belt(1.04, 0.045, { color: GE.leather, cell: CELL.leather });
   buckle(b, o.beltFrame(-PI / 2, 1.0175, 0.006), { w: 0.055, h: 0.045, color: 0x4a4a46, frame: true, lod });
   if (o.carries('pistol', true)) holster(b, o.beltFrame(-PI / 2 - 0.9, 1.01, 0.008), { color: GE.leather, lod, kind: 'GE' });
