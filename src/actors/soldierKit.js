@@ -528,7 +528,7 @@ export class Outfit {
     const grime = new THREE.Color(0.05, 0.045, 0.035);
     const seed = this.variant * 3.7;
     b.recolor((x, y, z, nx, ny, nz, col, cell) => {
-      if (cell === CELL.skin || cell === CELL.hair || cell === CELL.metal) return;
+      if (cell === CELL.skin || cell === CELL.face || cell === CELL.metal) return;
       const n = noise3(x * 40 + seed, y * 40, z * 40); // blotches
       const n2 = noise3(x * 9, y * 9 + seed, z * 9); // patches
       const n3 = noise3(x * 3 + seed, y * 3, z * 3 - seed); // whole panels
@@ -626,14 +626,16 @@ export function buildOutfit(faction, cls = 'infantry', variant = 0, lod = 0, rol
 // The person under the uniform: face and hands, varied by a seeded RNG.
 // Skin tones (sRGB) from fair to dark; weights per army for the men who fought
 // in Normandy and on the Eastern Front in 1944 (est.).
-const SKIN = [0xe8c4ab, 0xdcae92, 0xd0a184, 0xbe8d6e, 0xa8765a, 0x8e6047, 0x6e4835, 0x553628];
+const SKIN = [0xdcb092, 0xd6a787, 0xd0a184, 0xbe8d6e, 0xa8765a, 0x8e6047, 0x6e4835, 0x553628];
 const SKIN_WEIGHTS = {
   US: [3, 4.5, 4, 2.5, 1.2, 0.4, 0.15, 0.05],
-  GE: [3.5, 4.5, 3.5, 1.6, 0.4, 0.05, 0, 0],
-  SU: [3, 4, 3.5, 2.5, 1.4, 0.5, 0.05, 0],
+  GE: [3.5, 4.5, 3.5, 1.6, 0.4, 0, 0, 0],
+  SU: [3, 4, 3.5, 2.6, 1.6, 0, 0, 0],
 };
+// Dark brown, brown, black, light brown, dark blond, auburn, blond, ash brown.
 const HAIR = [0x2a1e16, 0x3a2a1e, 0x16120f, 0x5e4a33, 0x84693f, 0x5e3320, 0x9a7a4a, 0x4a3a2a];
-const EYES = [0x4a3424, 0x3e5262, 0x56643e, 0x2a1e16, 0x5a6a78, 0x6a5a3a];
+// Dark brown, blue-grey, green, black-brown, grey, hazel, blue.
+const EYES = [0x4e3626, 0x5a7286, 0x5f6a4c, 0x33241c, 0x727e86, 0x66563a, 0x54748e];
 
 function pickWeighted(rng, w) {
   let sum = 0;
@@ -647,11 +649,13 @@ function pickWeighted(rng, w) {
 }
 
 export function personParams(faction, rng) {
+  // (Men of the same number in different armies are not brothers.)
+  for (let i = { GE: 3, SU: 5 }[faction] || 0; i > 0; i--) rng();
   const tone = pickWeighted(rng, SKIN_WEIGHTS[faction] || SKIN_WEIGHTS.US);
   const dark = tone >= 5;
   // Soviet soldiers from Central Asia and the Far East (est. one in eight).
   const asian = faction === 'SU' && rng() < 0.13;
-  let hairI = dark || asian ? (rng() < 0.75 ? 2 : 0) : pickWeighted(rng, [3, 3, 1.5, 2, 1.2, 0.6, 0.6, 2]);
+  const hairI = dark || asian ? (rng() < 0.75 ? 2 : 0) : pickWeighted(rng, tone === 4 ? [3, 2, 3, 0, 0, 0, 0, 0.5] : [3, 3, 1.5, 2, 1.2, 0.6, 0.6, 2]);
   const r = () => rng();
   const skin = new THREE.Color(SKIN[asian ? Math.max(1, Math.min(4, tone + 1)) : tone]);
   // Small random warmth shift, and a summer in the field: tanned and weathered.
@@ -659,47 +663,139 @@ export function personParams(faction, rng) {
   skin.lerp(new THREE.Color(0x9a6a4c), 0.12 + 0.12 * r()).multiplyScalar(0.94);
   // (Less orange than the swatches: under warm light and the filmic tone
   // curve they came out like a tan in a bottle.)
-  skin.offsetHSL(0, -0.14, 0);
+  skin.offsetHSL(0, dark ? -0.16 : -0.1, -0.015);
   const hair = new THREE.Color(HAIR[hairI]).multiplyScalar(0.85 + 0.3 * r());
-  const eyeI = dark || asian ? 3 : pickWeighted(rng, [3, 2.5, 1.2, 1.5, 1.2, 0.8]);
-  return {
+  const eyeI = dark || asian || tone === 4 ? (rng() < 0.3 ? 0 : 3) : pickWeighted(rng, hairI === 4 || hairI === 6 ? [1, 3, 1.2, 0.2, 1.6, 0.8, 2.5] : [3, 2, 1.2, 1.2, 1.2, 1.2, 1]);
+  // How old he is (0: eighteen .. 1: thirty-five and looking it), and how worn out.
+  const age = r() ** 1.3;
+  const tired = 0.15 + 0.85 * r();
+  const look = {
     tone,
     asian,
     skin,
     hair,
+    age,
+    tired,
     brows: hair.clone().multiplyScalar(0.75),
-    lips: skin.clone().lerp(new THREE.Color(0x8e4840), dark ? 0.3 : 0.5),
-    eyeColor: new THREE.Color(EYES[eyeI]),
-    stubble: r() < 0.7 ? 0.25 + 0.75 * r() : 0.05 * r(),
-    ruddy: 0.5 + r() * (dark ? 0.3 : 1.0),
-    dirt: r() < 0.6 ? r() * 0.8 : 0,
-    recede: r() < 0.2 ? r() : 0,
+    lips: skin.clone().lerp(new THREE.Color(0x8e4840), dark ? 0.25 : 0.3 + 0.25 * r()),
+    eyeColor: new THREE.Color(EYES[eyeI]).multiplyScalar(0.8 + 0.4 * r()),
+    // (Shaved this morning, days ago, or hardly needing to: the youngest have little.)
+    stubble: (r() < 0.75 ? 0.25 + 0.75 * r() : 0.12 * r()) * (0.45 + 0.55 * Math.min(1, age * 2.2)),
+    ruddy: 0.45 + r() * (dark ? 0.3 : 0.9),
+    burn: r() < 0.45 ? 0.25 + 0.6 * r() : 0.1 * r(),
+    dirt: r() < 0.75 ? 0.15 + r() * 0.75 : 0,
+    browThick: r(),
+    recede: r() < 0.15 + 0.35 * age ? r() : 0,
     sides: 0.55 + r() * 0.4,
     hairTop: 0.006 + r() * 0.012,
     shape: {
-      jaw: 0.93 + r() * 0.14,
-      chin: 0.95 + r() * 0.12,
-      width: (asian ? 1.03 : 0.97) + r() * 0.06,
-      nose: 0.85 + r() * 0.3,
-      noseW: (asian ? 1.08 : 0.9) + r() * 0.22,
-      noseBridge: asian ? 0.15 + r() * 0.3 : 0.75 + r() * 0.35,
-      noseHook: r() < 0.25 ? r() : r() < 0.2 ? -r() : 0,
+      jaw: 0.92 + r() * 0.15,
+      chin: 0.93 + r() * 0.16,
+      width: (asian ? 1.03 : 0.96) + r() * 0.08,
+      nose: 0.85 + r() * 0.27,
+      noseW: (asian ? 1.04 : 0.86) + r() * 0.28,
+      noseBridge: asian ? 0.15 + r() * 0.3 : 0.7 + r() * 0.45,
+      noseHook: r() < 0.3 ? r() : r() < 0.3 ? -r() : 0,
       brow: (asian ? 0.6 : 0.8) + r() * 0.45,
-      cheek: (asian ? 1.25 : 0.8) + r() * 0.4,
+      cheek: (asian ? 1.05 : 0.75) + r() * 0.5,
       cheekY: (r() - 0.5) * 0.008,
-      lips: 0.75 + r() * 0.45,
-      eyeSize: 0.92 + r() * 0.14,
-      eyeSpace: 0.96 + r() * 0.08,
+      lips: 0.74 + r() * 0.46,
+      eyeSize: 0.93 + r() * 0.13,
+      eyeSpace: 0.95 + r() * 0.1,
       lid: asian ? 0.7 + r() * 0.3 : r() * 0.2,
       lidOpen: 0.9 + r() * 0.15,
-      length: 0.95 + r() * 0.1,
+      length: 0.95 + r() * 0.09,
       forehead: 0.9 + r() * 0.25,
       earSize: 0.92 + r() * 0.16,
       earOut: 0.6 + r() * 0.9,
       skull: 0.96 + r() * 0.07,
-      gaunt: r() * 0.8,
+      gaunt: 0.15 + r() * 0.85,
     },
   };
+  look.face = faceOf(r, look);
+  return look;
+}
+
+// The rest of a man's face, in amounts (0..1) of the head's own shapes
+// (headMeshData.js, named in tools/extract_head.py): what kind of face it is,
+// the set of it (grim, tired, hard, or at rest), his nose, mouth, chin and
+// ears, his age, and a little crookedness.
+function faceOf(r, { age, tired, asian }) {
+  const f = {};
+  const add = (name, v) => (f[name] = (f[name] || 0) + Math.max(0, v));
+  // One way or the other of a pair, up to `most`.
+  const either = (name, most, up = '+', down = '-') => {
+    const v = (r() * 2 - 1) * most;
+    add(name + (v > 0 ? up : down), Math.abs(v));
+  };
+  // The build of the face.
+  const kind = r();
+  const much = 0.3 + 0.5 * r();
+  if (kind < 0.2) add('longBox', much * 0.6);
+  else if (kind < 0.4) add('wedge', much);
+  else if (kind < 0.52) add('diamond', much * 0.6);
+  else if (kind < 0.64) add('round', much * 0.55);
+  add('fat-', 0.1 + 0.4 * r());
+  either('jawBones', 0.35);
+  add('chinPoint', r() < 0.3 ? 0.4 * r() : 0);
+  add('chinCleft', r() < 0.25 ? 0.5 + 0.5 * r() : 0);
+  add('cheekHollow', 0.6 * r() * r());
+  add('underbite', r() < 0.15 ? 0.35 * r() : 0);
+  // The set of it.
+  const set = r();
+  const how = 0.5 + 0.5 * r();
+  if (set < 0.3) {
+    // Grim: the mouth shut hard, the brows down.
+    add('browsDown', 0.28 * how);
+    add('lipsTight', 0.25 * how);
+    add('mouthDown', 0.3 * how);
+  } else if (set < 0.5) {
+    // Hard: eyes narrowed against the light.
+    add('browsDown', 0.36 * how);
+    add('squint', 0.25 * how);
+  } else if (set < 0.72) {
+    // Worn out: heavy lids, brows drawn up in the middle.
+    add('browsWorry', 0.45 * how);
+    add('lidHeavy', 0.35 * how);
+    add('mouthDown', 0.25 * how);
+  } else if (set < 0.82) {
+    // Half amused.
+    add('mouthUp', 0.45 * how);
+    add('squint', 0.25 * how);
+  } else add('browsDown', 0.08 * how);
+  either('brow', 0.4, 'High', 'Low');
+  // Eyes.
+  either('eyeOpen', asian ? 0.15 : 0.35);
+  add('eyeOpen+', 0.05);
+  either('eyeSlant', 0.4);
+  add('lidHeavy', asian ? 0 : 0.12 + 0.45 * r() * r());
+  add('eyeBags', 0.25 * r() + 0.4 * tired * age);
+  // Nose.
+  if (!asian) either('noseBend', 0.45);
+  add('noseGreek', r() < 0.2 ? 0.5 * r() : 0);
+  add('noseFlare', 0.4 * r());
+  either('noseTip', 0.45);
+  // (Not far: with a long nose besides, it ends in a spike.)
+  either('noseDeep', 0.12);
+  add('noseDeep-', asian ? 0 : 0.12);
+  either('noseBridge', 0.7);
+  // Mouth.
+  either('upperLip', asian ? 0.1 : 0.3);
+  either('lowerLip', asian ? 0.1 : 0.25);
+  either('mouth', 0.3, 'High', 'Low');
+  // Ears.
+  either('earLobe', 0.6);
+  add('earSquare', 0.5 * r());
+  add('earBack', 0.3 * r());
+  // Years: the face settles and the lines from nose to mouth deepen.
+  add('age+', 0.1 + 0.75 * age);
+  add('laughLines', 0.55 * age);
+  // No face is the same on both sides.
+  add('crookedNose', 0.5 * r() * r());
+  add('crookedMouth', 0.5 * r() * r());
+  add('crookedJaw', 0.5 * r());
+  add('crookedBrow', 0.35 * r());
+  return f;
 }
 
 // The person: head, neck, hands (and forearms for rolled sleeves). info: the
@@ -709,8 +805,8 @@ export function buildPerson(params, lod = 0, info = {}) {
   skin.lowPoly = lod === 2;
   skin.lod = lod;
   const helmet = info.headgear === 'helmet' || info.headgear === 'tank';
-  buildHead(skin, params, { lod, helmet, cap: info.headgear === 'cap' });
-  buildNeck(skin, { lod, skin: params.skin });
+  buildHead(skin, params, { lod, helmet, cap: info.headgear === 'cap', earsIn: info.headgear === 'tank' });
+  buildNeck(skin, { lod, person: params });
   // The head and neck are shaded by the body, the collar and the headgear
   // (the hands are on the gun, so not by where they hang in the bind pose).
   skin.bakeSphereAO(info.spheres || bodySpheres(info.headgear), lod === 2 ? 0.35 : 0.75, 0, skin.count, { inside: 'edge' });

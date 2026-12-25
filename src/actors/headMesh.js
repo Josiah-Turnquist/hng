@@ -11,7 +11,8 @@
 // Every man's head is his own: MakeHuman's targets (one feature each: nose,
 // chin, cheeks, lips, eyes, ears, fat; and the heads of its asian and african
 // men) are added in the amounts headShape works out from the person's
-// parameters (soldierKit.js personParams).
+// parameters (soldierKit.js personParams), and p.face, which names targets
+// itself.
 //
 //   const shape = headShape(params)          // { name: amount } of the targets
 //   const m = headMesh(shape, { coarse })    // coarse: the middle distance's few hundred vertices
@@ -20,6 +21,8 @@
 //     m.colors[skin]: Float32Array r, g, b for each vertex, 1 = that skin's middle tone
 //       (skin 0 caucasian, 1 asian, 2 african: MakeHuman's skins)
 //     m.eyes: { L: Vector3, R: Vector3, r }   // the eyeballs' centres and radius
+//   headUV({ coarse }), faceUV(point): where a vertex, or a point, lies in the face's
+//     texture (CELL.face): the same for every man, so lips and brows line up
 //   HEAD_SIZE: the plain head's skull, for headgear (soldierGear.js skull)
 import * as THREE from 'three';
 import { HEAD_DATA } from './headMeshData.js';
@@ -128,11 +131,41 @@ export function headShape(p = {}) {
     w.eyeFold = Math.min(1, s.lid ?? 0.8) * 0.6;
   } else if ((p.tone ?? 0) >= 5) w.african = Math.min(1, 0.55 + 0.2 * (p.tone - 5));
   else if (p.tone === 4) w.african = 0.2;
+  // The rest of his face, named by the data's own names (soldierKit.js faceOf).
+  for (const [name, v] of Object.entries(p.face || {})) if (v > 0.01) w[name] = Math.min(1, (w[name] || 0) + v);
   return w;
 }
 
 // Which of MakeHuman's skins a person's color variation comes from.
 export const skinOf = (p = {}) => (p.asian ? 1 : (p.tone ?? 0) >= 5 ? 2 : 0);
+
+// Where each vertex lies in the face's own texture (soldierMaterials.js
+// soldierFace): the same place on every man, whatever his face's shape. u: from
+// the middle of the face (0) round to the back of the head (1), either side
+// alike, with more room for the front; v: up the neck, the face and the crown,
+// with more room for the face.
+export function faceUV(p) {
+  const th = Math.atan2(Math.abs(p.x - HEAD_CENTER.x), -(p.z - HEAD_CENTER.z - 0.01)) / Math.PI;
+  const k = (p.y - HEAD_CENTER.y + 0.035) / 0.09;
+  return [1 - (1 - th) ** 1.8, 0.5 + (0.5 * k) / Math.sqrt(1 + k * k)];
+}
+let uvs = null;
+export function headUV({ coarse = false } = {}) {
+  if (!uvs) {
+    const P = headMesh({}).positions;
+    const all = new Float32Array((P.length / 3) * 2);
+    for (let i = 0; i < P.length / 3; i++) {
+      const [u, v] = faceUV({ x: P[i * 3], y: P[i * 3 + 1], z: P[i * 3 + 2] });
+      all[i * 2] = u;
+      all[i * 2 + 1] = v;
+    }
+    const ix = data().coarse;
+    const few = new Float32Array(ix.length * 2);
+    for (let i = 0; i < ix.length; i++) for (let k = 0; k < 2; k++) few[i * 2 + k] = all[ix[i] * 2 + k];
+    uvs = { all, few };
+  }
+  return coarse ? uvs.few : uvs.all;
+}
 
 const cache = new Map();
 export function headMesh(shape = {}, { coarse = false } = {}) {

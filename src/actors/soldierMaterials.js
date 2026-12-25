@@ -25,7 +25,7 @@ export const CELL = {
   paint: 8, // painted steel with grit and chips: helmets, canteens, cans
   metal: 9, // small metal parts: buttons, buckles, D-rings, rivets
   skin: 10,
-  hair: 11,
+  face: 11, // the skin and hair of a head, painted in a fixed layout (headMesh.js headUV)
   splinter: 12, // German Splittertarn (own colors)
   waterCamo: 13, // German Sumpftarn 1943 (own colors)
   amoeba: 14, // Soviet amoeba (MKK) camouflage (own colors)
@@ -34,6 +34,7 @@ export const CELL = {
   hand: 17, // bare hands, painted in a fixed layout (soldierHead.buildHand sets the UVs)
   pack: 18, // sewn canvas packs and their flaps, painted in a fixed layout (soldierGear.softBag, layFlat)
   sack: 19, // a drawstring sack, painted in a fixed layout
+  eye: 20, // (no texture cell of its own: an eyeball, drawn by the shader; uv = where on it, in radii from its front)
 };
 // Where each painted piece lies in its cell: [u0, v0, u1, v1].
 export const PACK_UV = {
@@ -304,17 +305,160 @@ const GLSL = {
       height = -pore * 0.00007 + fine * 0.00005;
       alpha = 1.0;
     }`,
-  soldierHair: /* glsl */ `
-    // Short hair: strands along v.
+  soldierFace: /* glsl */ `
+    // Half a head in a fixed layout (the other half is its mirror): u from the
+    // middle of the face (0) round past the eye (0.19), the temple (0.45) and
+    // the ear (0.71) to the back (1); v from the collar (0.07) up over the lips
+    // (0.3), the nostrils (0.44), the eyes (0.67) and the brows (0.73) to the
+    // crown (0.92). A tenth of u is about 17 mm at the face, of v 20 mm.
+    // The four numbers a point are not a color but, for the shader to put
+    // together with the man's own coloring (soldierMaterial, FRAG_FACE):
+    //   red    how light the skin is (0.5 = as painted on the mesh)
+    //   green  hair: the strands of the brow; on the scalp, the strands of the cropped hair
+    //   blue   stubble
+    //   alpha  the lines of age
+    float fcG(vec2 p, vec2 c, vec2 r) { vec2 d = (p - c) / r; return exp(-dot(d, d)); }
+    float fcL(float d, float w) { return exp(-(d * d) / (w * w)); }
+    // Hairs side by side: across them and along them (mm), w mm wide, l mm long.
+    float fcHairs(float across, float along, float w, float l, float seed) {
+      return vnoise(vec2(across / w, along / l) + 200.0, vec2(4096.0), seed);
+    }
+    // Two sets of them, one crossing over the other.
+    float fcTwo(float across, float along, float gk, float seed) {
+      float a = fcHairs(across, along, 0.52 / gk, 7.0, seed);
+      float b = fcHairs(across + along * 0.16, along + 3.0, 0.66 / gk, 6.0, seed + 0.5);
+      return 0.55 * max(a, b) + 0.45 * a * b + 0.1;
+    }
     void surface(vec2 uv, out vec3 albedo, out float rough, out float height, out float metal, out float alpha) {
-      float strands = vnoise(vec2(uv.x * 160.0, uv.y * 12.0), vec2(160.0, 12.0), 421.0);
-      float s2 = vnoise(vec2(uv.x * 320.0, uv.y * 30.0), vec2(320.0, 30.0), 422.0);
-      float clump = fbm01(uv, vec2(10.0), 3, 423.0);
-      albedo = vec3(0.5) * (0.7 + 0.35 * strands + 0.15 * s2) * (0.9 + 0.2 * clump) / 0.97;
-      rough = 0.55 + 0.2 * s2;
+      // (Set in from the cell's edges, mirrored over the middle line, so that far
+      // off the cells beside it do not run into the face: FRAG_MAP does the same.)
+      uv = (uv - 0.03) / 0.94;
+      uv.x = abs(uv.x);
+      // (Millimetres on the skin, as near as the drawing's scale allows.)
+      float wy = clamp((uv.y - 0.5) * 2.0, -0.94, 0.94);
+      vec2 mm = vec2(mix(uv.x * 170.0, 298.0 * (1.0 - pow(max(0.0, 1.0 - uv.x), 0.556)), 0.6), mix(wy * 100.0, 90.0 * wy / sqrt(1.0 - wy * wy), 0.6)) + 500.0;
+      // (On a small texture the grain is drawn coarser, never finer than two texels.)
+      float gk = clamp(uSize / 512.0, 0.4, 1.0);
+      float u = uv.x;
+      float v = uv.y;
+      float t = 1.0;
+      float h = 0.0;
+      float lines = 0.0;
+      // Pores and a fine uneven grain, coarser on the nose and the cheeks beside it.
+      float coarse = max(fcG(uv, vec2(0.03, 0.5), vec2(0.09, 0.1)), 0.8 * fcG(uv, vec2(0.17, 0.5), vec2(0.1, 0.1)));
+      float pore = smoothstep(0.62, 0.95, vnoise(mm * 0.8 * gk, vec2(4096.0), 801.0));
+      float fine = vnoise((mm + vec2(mm.y, -mm.x) * 0.31) * 0.9 * gk, vec2(4096.0), 802.0);
+      float mid = vnoise(mm * 0.33, vec2(4096.0), 803.0);
+      float mott = vnoise(mm * 0.09, vec2(4096.0), 804.0);
+      t *= (1.0 - pore * (0.04 + 0.08 * coarse)) * (0.97 + 0.06 * fine) * (0.96 + 0.08 * mid) * (0.95 + 0.1 * mott);
+      h += fine * 0.05 - pore * (0.06 + 0.1 * coarse) + mid * 0.05;
+      // The eye: the lash line of the upper lid (thicker to the outside), a
+      // finer one below, the fold of the lid over it.
+      float ex = (u - 0.193) / 0.069; // -1 the inner corner .. 1 the outer
+      float in1 = smoothstep(1.35, 0.95, abs(ex));
+      float up = 0.664 + 0.031 * (1.0 - ex * ex) + 0.004 * ex;
+      float dn = 0.663 - 0.01 * (1.0 - ex * ex);
+      t *= 1.0 - 0.85 * in1 * fcL(v - up - 0.001, 0.0056 + 0.0018 * ex);
+      t *= 1.0 - 0.3 * in1 * smoothstep(-0.8, 0.6, ex) * fcL(v - dn, 0.0035);
+      float fold = up + 0.017 - 0.006 * ex * ex;
+      t *= 1.0 - 0.3 * in1 * fcL(v - fold, 0.0032);
+      h -= 0.35 * in1 * fcL(v - fold, 0.004);
+      // Between the lids, where the near head has its eyeball: a dark eye, for the far head, which has none.
+      t *= 1.0 - 0.8 * smoothstep(1.0, 0.8, abs(ex)) * smoothstep(up + 0.002, up - 0.003, v) * smoothstep(dn - 0.002, dn + 0.003, v);
+      // The wet rim under the eye.
+      t *= 1.0 + 0.12 * in1 * fcL(v - dn + 0.005, 0.003);
+      // Lips: dark where they meet, darker still at the corner, creased from top to bottom.
+      float ly = 0.303 + 0.0065 * smoothstep(0.0, 0.04, u) - 0.006 * smoothstep(0.1, 0.147, u);
+      float inL = smoothstep(0.155, 0.135, u);
+      float lipH = 0.042 * sqrt(max(0.0, 1.0 - pow(u / 0.145, 2.0)));
+      float lip = inL * smoothstep(1.0, 0.8, abs(v - ly) / max(lipH, 0.001));
+      t *= 1.0 - 0.72 * inL * fcL(v - ly, v > ly ? 0.0045 : 0.0085);
+      t *= 1.0 - 0.45 * fcG(uv, vec2(0.147, 0.3), vec2(0.01, 0.009));
+      float lc = vnoise(vec2(mm.x * 1.1, mm.y * 0.1), vec2(4096.0), 811.0);
+      t *= 1.0 - lip * 0.1 * smoothstep(0.5, 0.9, lc);
+      h -= lip * 0.2 * smoothstep(0.4, 0.95, lc);
+      // The edge of the lips is soft and a little lighter above.
+      t *= 1.0 + 0.07 * inL * fcL(v - ly - lipH - 0.006, 0.006);
+      t *= 1.0 - 0.14 * inL * fcL(v - ly + lipH + 0.012, 0.012);
+      // Nostril, and the groove round the wing of the nose.
+      t *= 1.0 - 0.75 * fcG(uv, vec2(0.05, 0.4365), vec2(0.022, 0.0085));
+      float gr = length((uv - vec2(0.07, 0.468)) / vec2(0.034, 0.036)) - 1.0;
+      t *= 1.0 - 0.2 * fcL(gr, 0.14) * smoothstep(0.055, 0.085, u);
+      // Lines of age: the forehead, between the brows, crow's feet, under the
+      // eyes, from the nose to the mouth, round the mouth and across the neck.
+      float wv = (vnoise(vec2(mm.x * 0.045, mm.y * 0.012), vec2(4096.0), 821.0) - 0.5) * 0.02;
+      float brk = smoothstep(0.3, 0.7, vnoise(vec2(mm.x * 0.07, mm.y * 0.12), vec2(4096.0), 822.0));
+      float fz = smoothstep(0.785, 0.81, v) * smoothstep(0.885, 0.86, v) * smoothstep(0.36, 0.2, u);
+      lines += 0.42 * fz * brk * (fcL(v - 0.806 - wv, 0.0048) + fcL(v - 0.829 - wv * 1.2, 0.005) + fcL(v - 0.851 - wv, 0.0045));
+      lines += 0.5 * fcL(u - 0.028 - 0.1 * (v - 0.72), 0.0055) * smoothstep(0.69, 0.71, v) * smoothstep(0.765, 0.74, v);
+      for (int i = 0; i < 4; i++) {
+        float a = (float(i) - 1.4) * 0.42;
+        vec2 d = uv - vec2(0.275, 0.665);
+        float along = d.x * cos(a) + d.y * sin(a);
+        lines += 0.5 * fcL(-d.x * sin(a) + d.y * cos(a) + along * along * 1.2, 0.0024) * smoothstep(0.0, 0.015, along) * smoothstep(0.075, 0.03, along);
+      }
+      lines += 0.7 * fcL(v - (0.622 + 0.55 * pow(u - 0.19, 2.0) * 6.0), 0.005) * smoothstep(0.11, 0.14, u) * smoothstep(0.27, 0.23, u);
+      float nl = 0.102 + 0.068 * sin(clamp((0.485 - v) / 0.19, 0.0, 1.0) * 1.5708);
+      lines += 0.55 * fcL(u - nl, 0.013) * smoothstep(0.485, 0.45, v) * smoothstep(0.29, 0.34, v);
+      lines += 0.4 * fcL(u - 0.165 - 0.1 * (0.29 - v), 0.006) * smoothstep(0.29, 0.275, v) * smoothstep(0.22, 0.25, v);
+      lines += 0.5 * smoothstep(0.16, 0.13, v) * smoothstep(0.55, 0.3, u) * (fcL(v - 0.128 - wv, 0.0025) + fcL(v - 0.107 + wv, 0.0025));
+      h -= lines * 0.4;
+      // The neck: the cords from behind the ears down to the breastbone, the
+      // hollow in front of each, and the Adam's apple.
+      float nk = smoothstep(0.17, 0.14, v + 0.1 * smoothstep(0.25, 0.6, u) * step(v, 0.4) - 0.14 * smoothstep(0.3, 0.65, u)) * smoothstep(0.05, 0.08, v);
+      float cd = u - mix(0.1, 0.66, smoothstep(0.05, 0.31, v));
+      float cord = nk * fcL(cd, 0.045);
+      float pit = nk * fcL(cd + 0.085, 0.04);
+      float apple = fcG(uv, vec2(0.0, 0.118), vec2(0.035, 0.02));
+      t *= 1.0 + 0.05 * cord - 0.13 * pit + 0.05 * apple;
+      h += 2.6 * cord - 1.2 * pit + 3.0 * apple;
+      // The brow: hairs growing up and out from the nose, then lying along it,
+      // the lower ones up and the upper ones down to meet in a ridge.
+      float bs = clamp((u - 0.045) / 0.305, 0.0, 1.0); // 0 by the nose .. 1 the tail
+      float bc = mix(0.729, 0.745, smoothstep(0.0, 0.62, bs)) - 0.036 * pow(max(0.0, (bs - 0.6) / 0.4), 1.6);
+      float bw = mix(0.0165, 0.0135, bs) * (1.0 - 0.72 * smoothstep(0.55, 1.0, bs));
+      float across = (v - bc) / bw;
+      float ends = smoothstep(0.03, 0.075, u) * smoothstep(0.365, 0.3, u);
+      vec2 bm = vec2(u * 170.0, (v - bc) * 210.0);
+      float w0 = smoothstep(0.24, 0.1, bs);
+      float w2 = smoothstep(0.4, 0.7, bs);
+      float upright = fcTwo(bm.x - 0.3 * bm.y, bm.y, gk, 831.0);
+      float slanting = fcTwo(bm.x * 0.6 - 0.8 * bm.y, bm.x * 0.8 + 0.6 * bm.y, gk, 833.0);
+      float lying = fcTwo(bm.y * 0.97 - 0.16 * bm.x, bm.x, gk, 835.0);
+      float strand = mix(mix(slanting, upright, w0), lying, w2);
+      float body = ends * exp(-pow(abs(across), 2.6)) * (0.62 + 0.38 * smoothstep(0.0, 0.25, bs));
+      float brow = clamp(body * 0.34 + body * smoothstep(0.3, 0.72, strand) * 0.8, 0.0, 1.0);
+      // A few stray hairs round it.
+      brow = max(brow, 0.6 * ends * exp(-pow(abs(across) / 1.7, 2.0)) * smoothstep(0.62, 0.8, strand));
+      h += brow * strand * 0.5;
+      // The scalp: cropped hair combed back and down, in clumps.
+      float inBrow = step(u, 0.43) * step(v, 0.79);
+      float sway = mm.x + (vnoise(mm * vec2(0.05, 0.03), vec2(4096.0), 841.0) - 0.5) * 14.0 + mm.y * 0.2;
+      float c1 = fcTwo(sway, mm.y, gk, 842.0);
+      float c2 = fcHairs(sway, mm.y, 2.6, 18.0, 843.0);
+      float scalp = clamp(0.62 * c1 + 0.38 * c2, 0.0, 1.0);
+      // (Between the brow's part of the picture and the scalp's a bare strip, or one would run into the other.)
+      float hair = mix(scalp * max(smoothstep(0.445, 0.46, u), smoothstep(0.8, 0.812, v)), brow, inBrow);
+      h += (1.0 - inBrow) * scalp * 0.3;
+      // Stubble: the beard's ground from the sideburns down the jaw to the
+      // throat, and the upper lip; thin on the cheeks, none on the lips.
+      float top = mix(0.375, 0.6, smoothstep(0.3, 0.56, u));
+      float bd = smoothstep(top + 0.02, top - 0.06, v) * smoothstep(0.075, 0.135, v) * smoothstep(0.68, 0.6, u);
+      bd *= mix(1.0, smoothstep(0.64, 0.5, u) * 0.9 + 0.1, step(0.4, v));
+      float mo = smoothstep(0.125, 0.1, u) * smoothstep(0.412, 0.395, v) * smoothstep(0.332, 0.345, v) * (0.75 + 0.25 * smoothstep(0.0, 0.03, u));
+      float aroundMouth = smoothstep(0.95, 1.25, length((uv - vec2(0.0, 0.302)) / vec2(0.158, 0.05)));
+      bd = max(bd * aroundMouth * (1.0 - 0.45 * fcG(uv, vec2(0.1, 0.24), vec2(0.03, 0.03))), mo * aroundMouth * 0.95);
+      float dots = smoothstep(0.25, 0.95, vnoise((mm + vec2(mm.y * 0.4, 0.0)) * vec2(1.0, 0.75) * gk, vec2(4096.0), 851.0));
+      float stub = bd * (0.4 + 0.6 * dots);
+      h += bd * dots * 0.08;
+      // Oily on the forehead, the nose, the cheekbones and the lips; dull on the cheeks and jaw.
+      float oil = fcG(uv, vec2(0.02, 0.56), vec2(0.045, 0.14)) + 0.8 * fcG(uv, vec2(0.0, 0.82), vec2(0.24, 0.05)) + 0.7 * fcG(uv, vec2(0.27, 0.585), vec2(0.09, 0.035)) + 0.4 * fcG(uv, vec2(0.0, 0.2), vec2(0.06, 0.03));
+      rough = 0.62 - 0.22 * min(1.0, oil) - 0.16 * lip + 0.06 * fine + 0.06 * pore;
+      rough = mix(rough, 0.62, max(brow, (1.0 - inBrow) * step(0.8, v)));
+      albedo = vec3(clamp(0.5 * t, 0.0, 1.0), hair, stub);
       metal = 0.0;
-      height = (strands * 0.6 + s2 * 0.4) * 0.0004;
-      alpha = 1.0;
+      height = h * 0.003;
+      alpha = clamp(lines, 0.0, 1.0);
     }`,
   soldierSplinter: /* glsl */ `
     // German Splittertarn (1931): angular green and brown patches on a tan-grey
@@ -663,7 +807,7 @@ const CELLS = [
   ['soldierPaint', 0.2, 1],
   ['soldierMetal', 0.1, 1],
   ['soldierSkin', 0.1, 0.6],
-  ['soldierHair', 0.08, 1],
+  ['soldierFace', 1, 1], // half a head
   ['soldierSplinter', 0.6, 1],
   ['soldierWaterCamo', 0.6, 1],
   ['soldierAmoeba', 0.7, 1],
@@ -693,7 +837,7 @@ const ROWS = Math.ceil(CELLS.length / COLS);
 // and `gloss` makes eyes, lips and polished leather shine.
 const VERT_DECL = /* glsl */ `
 attribute vec2 soldierMat;
-flat varying vec2 vSCell;
+flat varying vec4 vSCell; // the texture cell; his own wear; his hair's color; his face (setSoldierWear)
 varying float vSGloss;
 varying vec2 vSUv;
 varying float vSCrease;
@@ -703,7 +847,7 @@ varying vec3 vSBindN;`;
 // between bones (elbows, knees, the waist, armpits, the crotch), where cloth
 // bunches. The first-person sleeves, seen from a hand's breadth, get more.
 const vertMain = (base) => /* glsl */ `
-vSCell = vec2( soldierMat.x, 0.0 );
+vSCell = vec4( soldierMat.x, 0.0, 0.0, 0.0 );
 vSGloss = soldierMat.y;
 vSUv = uv;
 // The bind pose position and normal: fixed on the body however he moves, so
@@ -715,7 +859,7 @@ vSBindN = normal;
   {
     int sSz = textureSize( boneTexture, 0 ).x;
     int sJ = ${BONE_COUNT * 4};
-    if ( sJ < sSz * sSz ) vSCell.y = texelFetch( boneTexture, ivec2( sJ % sSz, sJ / sSz ), 0 ).x;
+    if ( sJ < sSz * sSz ) vSCell.yzw = texelFetch( boneTexture, ivec2( sJ % sSz, sJ / sSz ), 0 ).xyz;
   }
   float sMaxW = max( max( skinWeight.x, skinWeight.y ), max( skinWeight.z, skinWeight.w ) );
   vSCrease = ${base.toFixed(2)} + 0.9 * smoothstep( 0.0, 0.3, 1.0 - sMaxW );
@@ -755,7 +899,7 @@ const FRAG_DECL = /* glsl */ `
 uniform vec4 uSCells[${CELLS.length}];
 uniform sampler2D uSCamo;
 uniform vec4 uSCamoCells[${CAMOS.length}];
-flat varying vec2 vSCell;
+flat varying vec4 vSCell;
 varying float vSGloss;
 varying vec2 vSUv;
 varying float vSCrease;
@@ -768,6 +912,9 @@ vec2 sWrUv;
 vec2 sWDx;
 vec2 sWDy;
 float sSkin = 0.0;
+bool sOwnColor = false; // the vertex color is already in
+float sGloss = 0.0; // how wet or polished (a head keeps how much hair there is in its place)
+float sRough = -1.0; // roughness, where the shader draws the thing itself (eyes)
 float sCloth = 0.0;
 float sCrease = 0.0;
 int sCellI = 0;
@@ -959,6 +1106,58 @@ const WEATHER = /* glsl */ `
   }
 }`;
 
+// A head (CELL.face): the skin painted on the mesh, with the face's own texture
+// (soldierFace) and the man's own hair, stubble, age and dirt (setSoldierWear).
+// vSGloss is how much hair grows there. Everything here is on the bind pose, so
+// it stays put, and none of it is finer than the texture, so it holds far off.
+const FRAG_FACE = /* glsl */ `
+    float hc = vSCell.z;
+    vec3 sHair = hc > 0.5 ? vec3( floor( hc / 65536.0 ), mod( floor( hc / 256.0 ), 256.0 ), mod( hc, 256.0 ) ) / 255.0 : vec3( 0.2, 0.16, 0.13 );
+    sHair *= sHair; // (kept as square roots)
+    float mc = vSCell.w;
+    float sStub = mod( mc, 32.0 ) / 31.0;
+    float sAge = mod( floor( mc / 32.0 ), 32.0 ) / 31.0;
+    float sBrow = mc > 0.5 ? 0.6 + 0.4 * mod( floor( mc / 32768.0 ), 16.0 ) / 15.0 : 0.8;
+    vec3 fc = diffuseColor.rgb * vColor * sTexel.r * 1.07;
+    fc *= 1.0 - vec3( 0.34, 0.42, 0.44 ) * sTexel.a * sAge;
+    float inBrow = step( vSUv.x, 0.437 ) * step( vSUv.y, 0.795 );
+    // Stubble: the grey-blue shadow of a beard under the skin, and its hairs.
+    float sb = sTexel.b * sStub;
+    fc = mix( fc, fc * vec3( 0.54, 0.555, 0.58 ) + sHair * 0.12, sb * 0.8 );
+    fc *= sDirtOn;
+    fc = mix( fc, sHair * 0.7, min( 1.0, sTexel.g * 1.05 ) * sBrow * inBrow );
+    // The hair: thinning out strand by strand at its edge.
+    float ha = vSGloss * ( 1.0 - inBrow );
+    float hk = smoothstep( 0.0, 0.42, ha * 1.4 - ( 1.0 - sTexel.g ) * 0.7 );
+    fc = mix( fc, sHair * ( 0.45 + 1.0 * sTexel.g ), hk );
+    sSkin *= 1.0 - 0.8 * hk;
+    diffuseColor.rgb = fc;`;
+// An eyeball (CELL.eye), drawn point by point: vSUv is where on it, in its own
+// radii from the middle of its front; the vertex color is the iris's. The white
+// is far from white (the lids and lashes shade it), with a few vessels toward
+// the corners; the iris has fibres, a dark rim and a paler ring round the pupil.
+const FRAG_EYE = /* glsl */ `
+    vec2 e = vSUv;
+    float ed = length( e );
+    float ea = atan( e.y, e.x );
+    float aa = max( sEyeAA, 0.004 );
+    vec3 iris = vColor;
+    float fib = 0.5 + 0.5 * sin( ea * 23.0 + sin( ea * 7.0 ) * 2.0 + ed * 9.0 );
+    iris *= 0.75 + 0.5 * fib * smoothstep( 0.4, 0.05, sEyeAA * 8.0 );
+    iris = mix( iris, iris * 1.25 + vec3( 0.006, 0.004, 0.002 ), smoothstep( 0.29, 0.18, ed ) );
+    iris *= 1.0 - 0.72 * smoothstep( 0.29, 0.385, ed );
+    iris = mix( iris, vec3( 0.004 ), smoothstep( 0.145 + aa, 0.145 - aa, ed ) );
+    vec3 white = vec3( 0.31, 0.28, 0.255 );
+    float cor = smoothstep( 0.4, 0.85, abs( e.x ) );
+    float ves = 1.0 - smoothstep( 0.0, 0.16, abs( sin( e.y * 21.0 + sin( e.x * 17.0 ) * 1.3 + e.x * 6.0 ) ) );
+    white = mix( white, vec3( 0.46, 0.24, 0.19 ), cor * 0.45 + 0.25 * ves * cor * step( sEyeAA, 0.03 ) );
+    vec3 ec = mix( white, iris, smoothstep( 0.385 + aa, 0.385 - aa, ed ) );
+    // The upper lid and its lashes shade the top of it.
+    float shade = 1.0 - 0.6 * smoothstep( -0.04, 0.27, e.y ) - 0.2 * smoothstep( -0.18, -0.34, e.y ) - 0.2 * smoothstep( 0.35, 0.8, abs( e.x ) );
+    diffuseColor.rgb = ec * shade;
+    sCav = shade;
+    sRough = mix( 0.3, 0.07, smoothstep( 0.45, 0.37, ed ) );`;
+
 // (Cells are square in texels; with fewer rows than columns they are shorter
 // in v: the cell's v size is its u size times columns / rows.)
 const FRAG_MAP = /* glsl */ `
@@ -967,13 +1166,19 @@ const FRAG_MAP = /* glsl */ `
   // A camouflage print (soldierCamo.js): the cloth is cotton, the print is
   // laid over it below.
   int sCamo = -1;
+  float sEyeAA = length( fwidth( vSUv ) );
+  bool sEye = sc == ${CELL.eye};
+  bool sFace = sc == ${CELL.face};
+  sGloss = sFace ? 0.0 : vSGloss;
+  sOwnColor = sFace || sEye;
+  if ( sEye ) sc = ${CELL.skin};
   if ( sc >= ${CAMO_BASE} ) {
     sCamo = sc - ${CAMO_BASE};
     sc = ${CELL.cotton};
   }
   sCellI = sc;
   vec4 cr = uSCells[ sc ];
-  vec2 t = vSUv * cr.w;
+  vec2 t = sFace ? 0.03 + 0.94 * vSUv : vSUv * cr.w;
   float pad = 0.006;
   vec2 csz = vec2( cr.z, cr.z * ${(COLS / ROWS).toFixed(6)} );
   vec2 span = csz * ( 1.0 - 2.0 * pad );
@@ -985,10 +1190,27 @@ const FRAG_MAP = /* glsl */ `
   if ( m > lim ) { gx *= lim / m; gy *= lim / m; }
   sDx = gx;
   sDy = gy;
-  sSkin = ( sc == 10 || sc == ${CELL.hand} ) ? 1.0 : 0.0;
+  sSkin = ( ( sc == ${CELL.skin} && ! sEye ) || sFace || sc == ${CELL.hand} ) ? 1.0 : 0.0;
   bool sBag = sc == ${CELL.pack} || sc == ${CELL.sack};
   sCloth = ( sc <= 5 || ( sc >= 12 && sc <= 15 ) || sBag ) ? 1.0 : 0.0;
-  diffuseColor *= textureGrad( map, sAtlasUv, sDx, sDy );
+  vec4 sTexel = textureGrad( map, sAtlasUv, sDx, sDy );
+  // Bare skin is dirty too: dust and grease rubbed in, streaked by sweat.
+  vec3 sDirtOn = vec3( 1.0 );
+  float sDirt = mod( floor( vSCell.w / 1024.0 ), 32.0 ) / 31.0;
+  if ( sSkin * sDirt > 0.0 ) {
+    vec3 dp = vSBind * vec3( 30.0, 22.0, 30.0 ) + fract( vSCell.y * 7.7 ) * 40.0;
+    float dm = smoothstep( 0.42, 0.78, sNoise3( dp ) * 0.65 + sNoise3( dp * vec3( 4.3, 2.3, 4.3 ) ) * 0.35 ) * sDirt;
+    sDirtOn = mix( vec3( 1.0 ), vec3( 0.56, 0.53, 0.49 ), dm * ( sFace ? 0.75 : 0.5 ) );
+    sDust = dm * 0.4;
+  }
+  if ( sFace ) {
+${FRAG_FACE}
+  } else if ( sEye ) {
+${FRAG_EYE}
+  } else {
+    diffuseColor *= sTexel;
+    diffuseColor.rgb *= sDirtOn;
+  }
   if ( sBag ) {
     // A painted pack: the threads of its canvas come from the canvas cell,
     // laid flat on it from the side it faces (x2: the cloth averages 0.5), and
@@ -1040,7 +1262,7 @@ const FRAG_MAP = /* glsl */ `
   float wk = sc <= 2 ? 1.0 : ( sc == 3 || sBag ) ? 0.6 : sc == 5 ? 0.3 : ( sc >= 12 && sc <= 14 ) ? 1.0 : 0.0;
   // (Faint on skin: the hands and faces have their shapes in the mesh; strong,
   // it read as scars across the wrists and knuckles.)
-  sCrease = sc == 10 ? 0.16 * smoothstep( 0.4, 1.0, vSCrease ) : wk * vSCrease;
+  sCrease = sEye ? 0.0 : sc == 10 ? 0.16 * smoothstep( 0.4, 1.0, vSCrease ) : wk * vSCrease;
   if ( sCrease > 0.001 ) {
     sCav = mix( 1.0, textureGrad( map, sWrUv, sWDx, sWDy ).r * 2.0, min( 1.0, sCrease ) );
     diffuseColor.rgb *= sCav;
@@ -1059,7 +1281,7 @@ function cellUniforms(atlas) {
 // blotches fall), from his seed. Soldiers with the same kit share their outfit
 // geometry and the material, so the value rides in a spare texel of his
 // skeleton's bone texture, just after the bone matrices (read once per vertex).
-export function setSoldierWear(skeleton, seed) {
+export function setSoldierWear(skeleton, seed, person = null) {
   const n = skeleton.bones.length;
   const need = n * 4 + 1;
   let size = Math.max(4, Math.ceil(Math.sqrt(need) / 4) * 4);
@@ -1074,6 +1296,14 @@ export function setSoldierWear(skeleton, seed) {
   const x = Math.sin(seed * 91.7 + 3.1) * 43758.5453;
   // (Never 0: 0 means "not set" to the shader.)
   skeleton.boneMatrices[n * 16] = 0.02 + 0.97 * (x - Math.floor(x));
+  // The color of his hair (square roots, a byte each) and the look of his face:
+  // stubble, age, dirt and how heavy his brows are, for the head's part of the shader.
+  if (person) {
+    const byte = (c) => Math.round(Math.sqrt(Math.min(1, Math.max(0, c))) * 255);
+    const of = (v, n) => Math.round(Math.min(1, Math.max(0, v || 0)) * n);
+    skeleton.boneMatrices[n * 16 + 1] = byte(person.hair.r) * 65536 + byte(person.hair.g) * 256 + byte(person.hair.b);
+    skeleton.boneMatrices[n * 16 + 2] = of(person.stubble, 31) + of(person.age, 31) * 32 + of(person.dirt, 31) * 1024 + of(person.browThick ?? 0.5, 15) * 32768;
+  }
   skeleton.boneTexture.needsUpdate = true;
 }
 
@@ -1145,7 +1375,9 @@ export function soldierMaterial(textures, { viewmodel = false, cellSize } = {}) 
         fs = after(fs, '#include <map_fragment>', 'diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 0.84, 0.82, 0.8 ), sSkin ) * ( 1.0 + 0.35 * sCloth );');
       }
       fs = replace(fs, '#include <map_fragment>', FRAG_MAP);
-      fs = replace(fs, '#include <roughnessmap_fragment>', THREE.ShaderChunk.roughnessmap_fragment.replace('texture2D( roughnessMap, vRoughnessMapUv )', 'textureGrad( roughnessMap, sAtlasUv, sDx, sDy )') + '\nroughnessFactor = mix( roughnessFactor, 0.16, vSGloss );\n' + WEATHER);
+      // (Heads and eyes have put their own vertex colors in already.)
+      fs = replace(fs, '#include <color_fragment>', 'if ( ! sOwnColor ) {\n#include <color_fragment>\n}');
+      fs = replace(fs, '#include <roughnessmap_fragment>', THREE.ShaderChunk.roughnessmap_fragment.replace('texture2D( roughnessMap, vRoughnessMapUv )', 'textureGrad( roughnessMap, sAtlasUv, sDx, sDy )') + '\nroughnessFactor = sRough >= 0.0 ? sRough : mix( roughnessFactor, 0.16, sGloss );\n' + WEATHER);
       fs = replace(fs, '#include <metalnessmap_fragment>', THREE.ShaderChunk.metalnessmap_fragment.replace('texture2D( metalnessMap, vMetalnessMapUv )', 'textureGrad( metalnessMap, sAtlasUv, sDx, sDy )'));
       // (replaceAll: the chunk samples the normal map in both its object and tangent space branches.)
       fs = replace(
@@ -1159,7 +1391,7 @@ export function soldierMaterial(textures, { viewmodel = false, cellSize } = {}) 
       // Skin: a soft sheen, not a bright edge round the face against the sky.
       // The folds, seams and creases keep out some of the sky light.
       fs = after(fs, '#include <aomap_fragment>', 'reflectedLight.indirectDiffuse *= mix( 1.0, sCav, 0.6 );\nreflectedLight.indirectSpecular *= sCav;');
-      fs = after(fs, '#include <lights_physical_fragment>', 'material.specularColor *= 1.0 - 0.75 * sCloth - 0.45 * sSkin * ( 1.0 - vSGloss );\nmaterial.specularF90 = mix( material.specularF90, 0.15, sCloth );\nmaterial.specularF90 = mix( material.specularF90, 0.12, sSkin * ( 1.0 - vSGloss ) );');
+      fs = after(fs, '#include <lights_physical_fragment>', 'material.specularColor *= 1.0 - 0.75 * sCloth - 0.45 * sSkin * ( 1.0 - sGloss );\nmaterial.specularF90 = mix( material.specularF90, 0.15, sCloth );\nmaterial.specularF90 = mix( material.specularF90, 0.12, sSkin * ( 1.0 - sGloss ) );');
       fs = replace(
         fs,
         '#include <lights_physical_pars_fragment>',
@@ -1167,7 +1399,11 @@ export function soldierMaterial(textures, { viewmodel = false, cellSize } = {}) 
           'vec3 irradiance = dotNL * directLight.color;',
           `vec3 irradiance = dotNL * directLight.color;
 	float sWrap = saturate( ( dot( geometryNormal, directLight.direction ) + 0.4 ) / 1.4 );
-	irradiance += max( sWrap - dotNL, 0.0 ) * directLight.color * vec3( 0.42, 0.2, 0.14 ) * sSkin;
+	// (Added to the soft light only. It was once added to the light the shine is
+	// worked out from as well: where the skin turns edge-on to the eye just past
+	// the shadow line, that shine is divided by next to nothing, and a bright
+	// white fringe ran round every face and hand.)
+	reflectedLight.directDiffuse += max( sWrap - dotNL, 0.0 ) * directLight.color * vec3( 0.42, 0.2, 0.14 ) * sSkin * BRDF_Lambert( material.diffuseColor );
 	// Wool and cotton: no glossy highlight but a soft, wide sheen where the
 	// cloth turns away from the eye (loose fibres catching the light), a little
 	// past the shadow line too; paler on dusty cloth.

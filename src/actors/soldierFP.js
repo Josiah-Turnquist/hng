@@ -357,7 +357,7 @@ export class FirstPersonArms {
       this.mesh.geometry.dispose();
       this.root.remove(this.mesh);
     }
-    setSoldierWear(this.skeleton, seed); // the same wear as his body in the world
+    setSoldierWear(this.skeleton, seed, person); // the same wear as his body in the world
     const geo = arms.toGeometry();
     const m = new THREE.SkinnedMesh(geo, this.material);
     m.bind(this.skeleton, new THREE.Matrix4());

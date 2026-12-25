@@ -56,7 +56,7 @@ function outfitFor(faction, cls, variant, role, lod, camo = null, carry = null) 
 // and the trousers differ), the colors a little lighter or darker (+-7%) and
 // more or less faded (est.; dye lots, washing and sun varied a lot). Applied to
 // a copy of the outfit's colors, the rest of the geometry stays shared.
-const TINT_SKIP = new Set([CELL.skin, CELL.hair, CELL.metal, CELL.hand]);
+const TINT_SKIP = new Set([CELL.skin, CELL.face, CELL.eye, CELL.metal, CELL.hand]);
 function tintColors(src, mat, count, seed, out = new Float32Array(src.length)) {
   const k = new Map();
   for (let i = 0; i < count; i++) {
@@ -146,7 +146,7 @@ export class SoldierModel {
     this.root.add(this.bones[0]);
     const inverses = BIND.map((p) => new THREE.Matrix4().makeTranslation(-p.x, -p.y, -p.z));
     this.skeleton = new THREE.Skeleton(this.bones, inverses);
-    setSoldierWear(this.skeleton, seed); // his own dirt, fading and sweat (soldierMaterials.js)
+    setSoldierWear(this.skeleton, seed, this.person); // his own dirt, fading and sweat, his hair and the look of his face (soldierMaterials.js)
     this.meshes = [[], [], []];
     this._geos = [];
     this.lod = -1;

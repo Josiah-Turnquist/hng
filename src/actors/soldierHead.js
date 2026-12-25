@@ -7,12 +7,12 @@
 // 196 mm, breadth 153 mm, chin to vertex 232 mm, bizygomatic breadth 140 mm,
 // bigonial breadth 110 mm, ear length 63 mm, nose 52 x 35 mm.
 import * as THREE from 'three';
-import { B, BIND, HEAD_CENTER, HAND_JOINTS, FINGER_NAMES, FINGER_BONES, handPoint } from './soldierRig.js';
+import { B, HEAD_CENTER, HAND_JOINTS, FINGER_NAMES, FINGER_BONES, handPoint } from './soldierRig.js';
 import { smooth01, setN, rigid } from './soldierGeo.js';
 import { CELL } from './soldierMaterials.js';
 import { interpRows, lerp, noise3, chainPoint, armChain } from './soldierBody.js';
 import { handMesh } from './handMesh.js';
-import { headMesh, headShape, skinOf } from './headMesh.js';
+import { headMesh, headShape, headUV, faceUV, skinOf } from './headMesh.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const PI = Math.PI;
@@ -242,82 +242,26 @@ export function headPoint(f, th, y, out) {
   return out.add(HC);
 }
 
-// Skin color painter for the head: lips, brows, hairline, stubble, rosy
-// cheeks, painted shadow in the sockets, nostrils, mouth corners, ears.
-function headPainter(p, f, helmet) {
-  const skin = p.skin.clone();
-  const hair = p.hair;
-  const lips = p.lips;
-  const brows = p.brows;
-  const stub = p.stubble;
-  const dirt = p.dirt || 0;
-  const tmp = new THREE.Color();
-  // Stubble shows as a grey-blue shadow of the skin, darker for dark hair.
-  const stubC = skin.clone().multiplyScalar(0.62).lerp(new THREE.Color(0.18, 0.19, 0.22), 0.35).lerp(hair, 0.25);
+// Skin color painter for the far head: his tone as the near one has it, a
+// little shade under the jaw; how much hair grows there goes into b.gloss. The
+// brows, eyes, lips and stubble are in the face's texture (CELL.face).
+function headPainter(b, p, helmet) {
+  const tan = tanned(p);
   return (x, y, z, col) => {
     const ly = y - HC.y,
-      lz = z - HC.z,
-      ax = Math.abs(x);
-    col.copy(skin);
-    const fr = lz < -0.03;
-    // Skin is not one flat color: faint blotches a few centimeters across.
-    col.multiplyScalar(0.965 + 0.07 * noise3(x * 55 + p.tone * 3, y * 55, z * 55));
-    // Ruddy cheeks, nose and ears (sun and wind).
-    const ck = g2(ax - 0.048, ly + 0.03, 0.022, 0.02) * (fr ? 1 : 0);
-    col.lerp(tmp.copy(lips).multiplyScalar(1.05), 0.16 * ck * p.ruddy);
-    col.lerp(lips, 0.12 * g2(x, ly + 0.035, 0.012, 0.012) * p.ruddy * (lz < -0.1 ? 1 : 0.5));
-    // Stubble: jaw, chin, upper lip, cheeks below the cheekbones.
-    if (stub > 0) {
-      const beard = sstep(-0.035, -0.055, ly) * (lz < 0.03 ? 1 : 0) * (1 - g2(x, ly + 0.067, 0.022, 0.011));
-      const mous = g2(x, ly + 0.052, 0.024, 0.007) * (lz < -0.08 ? 1 : 0);
-      col.lerp(stubC, stub * 0.5 * Math.max(beard * sstep(0.074, 0.06, ax + (lz > 0 ? 0.02 : 0)), mous * 0.35));
-    }
-    // Lips.
-    const lipU = g2(x, ly + 0.0605, 0.021, 0.0042),
-      lipL = g2(x, ly + 0.0745, 0.019, 0.0052);
-    if (lz < -0.075) col.lerp(lips, Math.min(1, 1.6 * Math.max(lipU, lipL)));
-    if (lz < -0.075) col.multiplyScalar(1 - 0.6 * g2(x, ly + 0.0675, 0.021, 0.0012));
-    // Brows: thicker toward the nose.
-    const bx = ax - 0.034 * f.eyeSpace,
-      by = ly - 0.0185 - 0.003 * (1 - Math.min(1, ax / 0.04));
-    if (lz < -0.06) {
-      const bw = Math.exp(-((bx / 0.019) ** 6) - ((by / (0.0042 * (1 - bx * 8))) ** 2));
-      col.lerp(brows, 0.88 * bw);
-    }
-    // Painted occlusion: sockets, lid crease, nostrils, mouth corners.
-    if (fr) {
-      const es = g2(ax - EYE_X * f.eyeSpace, ly - EYE_Y, 0.021, 0.015);
-      col.multiplyScalar(1 - 0.26 * es);
-      const ns = g2(ax - 0.0072, ly + 0.0455, 0.0032, 0.0022) * (lz < -0.095 ? 1 : 0);
-      col.multiplyScalar(1 - 0.34 * ns);
-      // Under the nose the skin is lit from the lip below it (painted: the
-      // light here has no bounce), so its underside is not a black patch.
-      if (lz < -0.085) col.multiplyScalar(1 + 0.32 * g2(x, ly + 0.0475, 0.013, 0.0055) * (1 - ns));
-      // Tired under the eyes.
-      col.multiplyScalar(1 - 0.07 * g2(ax - EYE_X * f.eyeSpace, ly + 0.012, 0.014, 0.005));
-      const mc = g2(ax - 0.024, ly + 0.068, 0.004, 0.004);
-      col.multiplyScalar(1 - 0.3 * mc);
-      // Under the nose and the lower lip.
-      col.multiplyScalar(1 - 0.05 * g2(x, ly + 0.049, 0.01, 0.0025) - 0.15 * g2(x, ly + 0.084, 0.016, 0.004));
-      // Shading that the geometry is too soft to cast: beside the nose, under the
-      // cheekbones, the temples.
-      col.multiplyScalar(1 - 0.08 * g2(ax - 0.017, ly + 0.012, 0.005, 0.016) - 0.07 * f.gaunt * g2(ax - 0.048, ly + 0.058, 0.018, 0.015));
-    }
-    // Under the jaw, toward the neck.
+      lz = z - HC.z;
+    col.copy(tan);
     if (ly < -0.09) col.multiplyScalar(1 - 0.35 * sstep(-0.09, -0.12, ly) * (lz > -0.07 ? 1 : 0.5));
-    // Hair: short back and sides; the hairline over the forehead and temples.
-    const hl = hairMask(x, ly, lz, p);
-    if (hl > 0) col.lerp(hair, hl);
-    // Under a helmet brim the face is shaded (painted lightly, the shadow map does the rest).
-    if (helmet && fr) col.multiplyScalar(1 - 0.12 * sstep(-0.01, 0.04, ly));
-    // Field grime.
-    if (dirt > 0) {
-      // Smudges of dust and sweat, 3-5 cm across.
-      const n = noise3(x * 28 + p.tone, y * 28, z * 28);
-      col.lerp(tmp.setRGB(0.12, 0.1, 0.075), dirt * 0.32 * smooth01(0.45, 0.9, n) * (fr ? 1 : 0.6));
-    }
+    if (helmet && lz < -0.03) col.multiplyScalar(1 - 0.12 * sstep(-0.01, 0.04, ly));
+    b.gloss = hairMask(x, ly, lz, p);
   };
 }
+// (Tanned and weathered like the backs of his hands: a summer outdoors.)
+const tanned = (p) =>
+  p.skin
+    .clone()
+    .multiplyScalar(0.86)
+    .lerp(new THREE.Color(0.3, 0.15, 0.085), (p.tone ?? 0) >= 5 ? 0.03 : 0.12);
 // 0..1 hair coverage on the scalp (ly, lz relative to the head center).
 function hairMask(x, ly, lz, p) {
   const ax = Math.abs(x);
@@ -336,129 +280,22 @@ function hairMask(x, ly, lz, p) {
 
 // The head: surface, eyes and lids, ears, hair. opts: helmet (headgear covers
 // the top: the hair cap stays flat), lod.
-export function buildHead(b, p, { lod = 0, helmet = false, cap = false } = {}) {
+export function buildHead(b, p, { lod = 0, helmet = false, cap = false, earsIn = false } = {}) {
   // Near and at the middle distance: the sculpted head (with its neck).
-  if (lod < 2) return buildSculptedHead(b, p, { lod, helmet, cap });
+  if (lod < 2) return buildSculptedHead(b, p, { lod, helmet, cap, earsIn });
   const f = faceShape(p);
   b.bones(B.head);
-  b.material(CELL.skin);
+  b.material(CELL.face);
   b.paint(p.skin);
   const ths = headAngles(lod);
   const ys = headRows(lod, helmet);
-  const paint = headPainter(p, f, helmet);
-  b.colorFn = paint;
+  const at = new THREE.Vector3();
+  b.colorFn = headPainter(b, p, helmet);
   b.part();
-  b.grid(ths, ys, (th, y, out) => headPoint(f, th, y, out), { center: HC.clone().add(V(0, 0, 0.01)), wrapU: true });
+  b.grid(ths, ys, (th, y, out) => headPoint(f, th, y, out), { center: HC.clone().add(V(0, 0, 0.01)), wrapU: true, uv: (i, j) => faceUV(headPoint(f, ths[i], ys[j], at)) });
   b.colorFn = null;
   // Ears.
   for (const s of [-1, 1]) buildEar(b, s, f, p, lod);
-  if (lod === 2) return;
-  // Hair cap: a thin shell over the hair (thicker on top without headgear).
-  buildHairCap(b, p, f, lod, helmet || cap);
-  if (lod > 0) {
-    // Eyes as dark spots for the middle distance.
-    b.material(CELL.skin);
-    for (const s of [-1, 1]) {
-      b.paint(new THREE.Color(0.05, 0.04, 0.035));
-      b.part();
-      b.ellipsoid([HC.x + s * EYE_X * f.eyeSpace, HC.y + EYE_Y, HC.z + EYE_Z - 0.006], [0.0115, 0.0055, 0.006], { nu: 5, nv: 3 });
-    }
-    return;
-  }
-  for (const s of [-1, 1]) buildEye(b, s, f, p);
-}
-
-// (center, radius: where the sculpted head has its eye; lids: false when the
-// head has lids of its own.)
-function buildEye(b, s, f, p, { center = null, radius = null, lids = true } = {}) {
-  const ec = center || V(HC.x + s * EYE_X * f.eyeSpace, HC.y + EYE_Y, HC.z + EYE_Z);
-  const r = radius || EYE_R * Math.sqrt(f.eyeSize);
-  // Eyeball: sclera, iris, pupil; glossy.
-  const iris = p.eyeColor;
-  // (Well under white: in daylight the lids and lashes shade it, and a bright
-  // white round the iris read as a stare.)
-  const sclera = new THREE.Color().setRGB(0.27, 0.25, 0.235);
-  const pink = new THREE.Color().setRGB(0.45, 0.28, 0.24);
-  // (Wet, but not a mirror: at full gloss the whole eye lit up white with the
-  // sky, and showed as a stare from a few meters.)
-  b.material(CELL.skin, 0.35);
-  b.part();
-  b.colorFn = (x, y, z, col) => {
-    const dz = (z - ec.z) / r; // -1 at the front
-    const dx = (x - ec.x) / r;
-    const ang = Math.sqrt(dx * dx + ((y - ec.y) / r) ** 2);
-    // (Iris about 11 mm across, pupil 3 to 4 mm, a darker ring at the iris edge.
-    // Kept dark: a pale iris ran into the white of the eye at a few meters and
-    // left only the pupil, a wide-eyed stare.)
-    if (dz < 0 && ang < 0.16) col.setRGB(0.01, 0.009, 0.008);
-    else if (dz < 0 && ang < 0.4) col.copy(iris).multiplyScalar(0.95 - 0.5 * (ang - 0.16) * 4.2);
-    else if (dz < 0 && ang < 0.48) col.copy(iris).multiplyScalar(0.28);
-    else col.copy(sclera).lerp(pink, sstep(0.65, 1.0, Math.abs(dx)) * 0.5);
-    // The upper lid shades the top of the eye.
-    col.multiplyScalar(1 - 0.45 * sstep(-0.15, 0.5, (y - ec.y) / r));
-  };
-  // (Built round the line of sight, with rings at the pupil and iris edges, so
-  // the colors, set at the corners of the mesh, come out as sharp circles.)
-  const azs = [];
-  for (let i = 0; i <= 16; i++) azs.push((i / 16) * 2 * PI);
-  const pols = [0, 0.08, 0.15, 0.175, 0.26, 0.35, 0.395, 0.425, 0.49, 0.52, 0.65, 0.85, 1.1, 1.4, 1.8, 2.4, PI];
-  b.grid(azs, pols, (az, pol, out) => out.set(ec.x + Math.sin(pol) * Math.cos(az) * r, ec.y + Math.sin(pol) * Math.sin(az) * r, ec.z - Math.cos(pol) * r), { center: ec, wrapU: true });
-  b.colorFn = null;
-  if (!lids) return b.material(CELL.skin, 0);
-  // Lids: shells just over the eyeball, from the lid margin back into the socket.
-  b.material(CELL.skin, 0);
-  const lr = r + 0.0011;
-  const open = f.lidOpen;
-  const azMax = 1.18;
-  // Lid margins (radians of elevation) across the eye; the outer corner sits a
-  // little higher than the inner one (canthal tilt), a lid fold lowers the upper lid.
-  const marginUp = (az) => {
-    const t = az / azMax; // -1 .. 1, + toward +X
-    return 0.15 * open - 0.27 * t * t - 0.07 * f.lid + 0.035 * t * s;
-  };
-  const marginDn = (az) => {
-    const t = az / azMax;
-    return -0.27 * open + 0.23 * t * t + 0.035 * t * s - 0.07 * f.lid * t * t;
-  };
-  const shell = (e0fn, e1, up) => {
-    const azs = [],
-      es = [];
-    for (let i = 0; i <= 10; i++) azs.push(-azMax + (2 * azMax * i) / 10);
-    for (let j = 0; j <= 3; j++) es.push(j / 3);
-    b.part();
-    // Lit at the margin, shading off into the socket's painted shadow.
-    const lidC = p.skin.clone();
-    b.colorFn = (x, y, z, col) => {
-      const d = Math.hypot(x - ec.x, (y - ec.y) * 1.4) / 0.016;
-      // (Darker than the cheeks: lids paler than the face round them read as
-      // the whites of wide-open eyes from a few meters.)
-      col.copy(lidC).multiplyScalar(up ? 0.66 - 0.12 * Math.min(1, d) : 0.7 - 0.08 * Math.min(1, d));
-      // The lash line: a dark edge along the upper lid's margin (lighter on the lower).
-      const el = Math.asin(Math.max(-1, Math.min(1, (y - ec.y) / lr)));
-      const az = Math.atan2(x - ec.x, -(z - ec.z));
-      const m = up ? marginUp(az) : marginDn(az);
-      const near = Math.exp(-(((el - m) / 0.07) ** 2));
-      col.multiplyScalar(1 - (up ? 0.72 : 0.3) * near);
-    };
-    b.grid(
-      azs,
-      es,
-      (az, t, out) => {
-        const e0 = e0fn(az);
-        const el = lerp(e0, e1, t * t);
-        // Thicker at the margin (the lid edge has a rim).
-        const rr = lr + (t < 0.15 ? 0.0006 * (1 - t / 0.15) : 0) - 0.0012 * t;
-        const ca = Math.cos(el);
-        // Azimuth around the vertical axis: 0 = forward (-Z); + toward +X.
-        out.set(ec.x + Math.sin(az) * ca * rr, ec.y + Math.sin(el) * rr, ec.z - Math.cos(az) * ca * rr);
-        if (!up) out.y -= 0.0003;
-      },
-      { center: ec },
-    );
-    b.colorFn = null;
-  };
-  shell(marginUp, 1.15, true);
-  shell(marginDn, -1.05, false);
 }
 
 function buildEar(b, s, f, p, lod) {
@@ -475,7 +312,7 @@ function buildEar(b, s, f, p, lod) {
     W = 0.017 * sz;
   b.bones(B.head);
   b.material(CELL.skin);
-  b.paint(p.skin.clone().lerp(p.lips, 0.12 * (p.ruddy || 1)));
+  b.paint(tanned(p).lerp(p.lips, 0.12 * (p.ruddy || 1)));
   b.part();
   if (lod === 2) {
     b.ellipsoid([c.x + n.x * 0.004, c.y, c.z + 0.004], [0.006, H, W], {
@@ -532,152 +369,109 @@ function buildEar(b, s, f, p, lod) {
   );
 }
 
-// Hair cap: a shell over the hair region. flat: under headgear (thin).
-function buildHairCap(b, p, f, lod, flat) {
-  // The cap starts at the hairline (forehead, above the ears, the nape) and
-  // runs over the crown; it never crosses the face.
-  const ths = [],
-    vs = [];
-  const nu = lod ? 12 : 24;
-  for (let i = 0; i <= nu; i++) ths.push(-PI + (i / nu) * 2 * PI);
-  const n = lod ? 3 : 6;
-  for (let j = 0; j <= n; j++) vs.push(j / n);
-  const hl = (th) => {
-    const a = Math.abs(th);
-    const front = 0.068 + (p.recede || 0) * 0.02 - 0.012 * smooth01(0.25, 0.7, a);
-    const side = 0.024;
-    const back = -0.058;
-    if (a < 1.0) return lerp(front, side, smooth01(0.7, 1.0, a));
-    if (a < 2.0) return side;
-    return lerp(side, back, smooth01(2.0, 2.5, a));
-  };
-  const top = flat ? 0.0015 : p.hairTop ?? 0.012;
-  b.material(CELL.hair);
-  b.paint(p.hair);
-  b.part();
-  const tmp = new THREE.Vector3();
-  b.colorFn = (x, y, z, col) => {
-    const ly = y - HC.y;
-    col.copy(p.hair).multiplyScalar(0.85 + 0.25 * smooth01(0.0, 0.1, ly));
-  };
-  b.grid(
-    ths,
-    vs,
-    (th, v, o) => {
-      const y0 = hl(th);
-      const y = lerp(y0, 0.1225, Math.pow(v, 0.85));
-      headPoint(f, th, y, o);
-      // Thickness: clipped short at the sides, fuller on top, thin at the edge.
-      const edge = smooth01(0, 0.3, v);
-      const sides = Math.abs(th) > 0.9 && y < 0.05 ? p.sides ?? 0.8 : 1;
-      const thick = lerp(0.0012, top, smooth01(0.03, 0.09, y)) * edge * sides + 0.0004;
-      tmp.copy(o).sub(HC);
-      tmp.y *= 0.6;
-      tmp.normalize();
-      o.addScaledVector(tmp, thick);
-    },
-    { center: HC, wrapU: true },
-  );
-  b.colorFn = null;
-}
-
-// The sculpted head and neck (headMesh.js: MakeHuman's, shaped for this man),
-// painted: his skin tone under the variation of a real skin (lips, lids, ears,
-// the shade of the sockets), his brows, his hair cropped on the scalp and as a
-// thin cap over it, stubble on the jaw, grime. Its eyes are the game's own.
-function buildSculptedHead(b, p, { lod = 0, helmet = false, cap = false } = {}) {
+// The sculpted head and neck (headMesh.js: MakeHuman's, shaped for this man).
+// Painted on the mesh here: his skin tone under the variation of a real skin,
+// blood near the surface (cheeks, nose, ears, lids), the sun, the shade under
+// the brow and jaw. The fine things (pores, brows, lash lines, the line of the
+// lips, stubble, strands of hair, lines of age, dirt) come from the face's own
+// texture and shader (soldierMaterials.js CELL.face), point by point, with the
+// man's coloring in setSoldierWear. Its eyes are the game's own.
+function buildSculptedHead(b, p, { lod = 0, helmet = false, cap = false, earsIn = false } = {}) {
   const M = headMesh(headShape(p), { coarse: lod > 0 });
+  const UV = headUV({ coarse: lod > 0 });
   const rel = M.colors[skinOf(p)];
-  const skin = p.skin.clone();
-  // (Tanned and weathered like the backs of his hands: a summer outdoors.)
-  const tan = skin
-    .clone()
-    .multiplyScalar(0.86)
-    .lerp(new THREE.Color(0.3, 0.15, 0.085), 0.12);
-  const hairC = p.hair,
-    browC = p.brows;
-  const stub = p.stubble || 0;
-  const stubC = skin
-    .clone()
-    .multiplyScalar(0.62)
-    .lerp(new THREE.Color(0.18, 0.19, 0.22), 0.35)
-    .lerp(hairC, 0.25);
-  const dirt = p.dirt || 0;
-  const grime = new THREE.Color(0.12, 0.1, 0.075);
+  const dark = smooth01(3.5, 6, p.asian ? 0 : (p.tone ?? 0));
+  const tan = tanned(p);
+  // Blood under the skin, a burn from the sun, the paler brow a helmet has kept.
+  const blood = tan.clone().multiply(new THREE.Color(1.05, 0.72, 0.65));
+  const burn = tan.clone().multiply(new THREE.Color(1.03, 0.77, 0.66));
+  const lipC = p.lips.clone().multiplyScalar(0.8);
+  const hollow = tan.clone().multiply(new THREE.Color(0.7, 0.6, 0.62));
+  const ruddy = (p.ruddy ?? 1) * (1 - 0.55 * dark);
+  const sunned = (p.burn || 0) * (1 - dark);
+  const tired = p.tired ?? 0.3;
   const col = new THREE.Color();
   const cur = [];
   b.bones((x, y, z, o) => setN(o, cur));
-  b.material(CELL.skin);
+  b.material(CELL.face);
   b.part();
   const base = b.count;
-  const s = 1 / b.texWorld;
   const P = M.positions,
     N = M.normals;
-  const under = new Float32Array(M.count * 3); // each vertex's painted color (the hair cap's edge fades into it)
+  const spot = (u, v, cu, cv, ru, rv) => Math.exp(-(((u - cu) / ru) ** 2) - ((v - cv) / rv) ** 2);
   // How much hair a vertex has: the scalp MakeHuman's short hair covers, above
-  // this man's hairline and thinner at the sides.
+  // this man's hairline and thinner at the sides. (The shader turns it into
+  // strands that thin out one by one.)
   const hairAt = (i) => {
     const ly = P[i * 3 + 1] - HC.y,
       lz = P[i * 3 + 2] - HC.z,
       ax = Math.abs(P[i * 3]);
     if (!M.hair[i]) return 0;
     // (The forehead's hairline, further back at the temples and with age.)
-    const front = lz < -0.02 ? smooth01(0.058 + (p.recede || 0) * 0.016 + 0.014 * smooth01(0.035, 0.065, ax) * (lz < -0.05 ? 1 : 0), 0.07 + (p.recede || 0) * 0.016 + 0.014 * smooth01(0.035, 0.065, ax), ly) : 1;
+    const front = lz < -0.02 ? smooth01(0.058 + (p.recede || 0) * 0.016 + 0.014 * smooth01(0.035, 0.065, ax) * (lz < -0.05 ? 1 : 0), 0.074 + (p.recede || 0) * 0.016 + 0.014 * smooth01(0.035, 0.065, ax), ly) : 1;
     // Cropped at the sides and the nape: fading out toward the ears and neck.
-    const side = lz >= -0.02 || ax > 0.05 ? lerp(0.25, 1, smooth01(-0.01, 0.055, ly)) * (ly < 0.04 ? (p.sides ?? 0.8) : 1) : 1;
+    const side = lz >= -0.02 || ax > 0.05 ? lerp(0.25, 1, smooth01(-0.02, 0.055, ly)) * (ly < 0.04 ? (p.sides ?? 0.8) : 1) : 1;
     return M.hair[i] * front * side;
   };
+  const paint = (i) => {
+    const u = UV[i * 2],
+      v = UV[i * 2 + 1];
+    // His tone under the skin's own variation (kept within bounds: the
+    // inside of the mouth and the rims of the eyes are far off the middle).
+    let r = Math.min(1.6, Math.max(0.4, rel[i * 3])),
+      g = Math.min(1.6, Math.max(0.35, rel[i * 3 + 1])),
+      bl = Math.min(1.6, Math.max(0.35, rel[i * 3 + 2]));
+    // (The scalp of that skin is painted with cropped hair: not under this one's.)
+    const bare = 1 - smooth01(0.02, 0.3, M.hair[i]);
+    // (Nor all of the red it has round the eyes, on the nose and the ears: that is his own, below.)
+    const own = bare * (1 - 0.55 * Math.min(1, spot(u, v, 0.19, 0.665, 0.12, 0.06) + spot(u, v, 0.03, 0.5, 0.08, 0.12) + spot(u, v, 0.71, 0.57, 0.1, 0.2)));
+    const L = 0.35 * r + 0.55 * g + 0.1 * bl;
+    const f = lerp(1.05, Math.min(1.1, L), bare);
+    // (Nor the pale wet inside of the lips.)
+    const seam = smooth01(0.15, 0.12, u) * smooth01(0.018, 0.01, Math.abs(v - 0.303));
+    (r = lerp(r, Math.min(r, 0.85), seam)), (g = lerp(g, Math.min(g, 0.64), seam)), (bl = lerp(bl, Math.min(bl, 0.62), seam));
+    col.setRGB(tan.r * lerp(f, r, own), tan.g * lerp(f, g, own), tan.b * lerp(f, bl, own));
+    // Lips (redder than the skin round them), in his own color.
+    const lip = smooth01(1.1, 1.3, r / Math.max(0.01, g)) * smooth01(0.24, 0.27, v) * smooth01(0.36, 0.34, v) * smooth01(0.15, 0.13, u);
+    if (lip > 0) col.lerp(lipC, 0.75 * lip);
+    // Blood near the surface: cheeks, the end of the nose, ears, round the eyes, the chin.
+    const red = 0.5 * spot(u, v, 0.27, 0.5, 0.13, 0.1) + 0.38 * spot(u, v, 0.02, 0.49, 0.075, 0.09) + 0.45 * spot(u, v, 0.71, 0.57, 0.08, 0.17) + 0.22 * spot(u, v, 0.19, 0.66, 0.11, 0.045) + 0.25 * spot(u, v, 0.02, 0.2, 0.08, 0.05);
+    col.lerp(blood, Math.min(0.85, red * ruddy) * (1 - lip));
+    // Sunburn: the nose, the cheekbones, the tops of the ears, the back of the neck.
+    if (sunned > 0) col.lerp(burn, sunned * Math.min(1, spot(u, v, 0.03, 0.55, 0.08, 0.12) + 0.8 * spot(u, v, 0.28, 0.58, 0.14, 0.08) + 0.7 * spot(u, v, 0.72, 0.68, 0.09, 0.08) + 0.7 * smooth01(0.7, 0.9, u) * smooth01(0.35, 0.2, v) + (helmet ? 0 : 0.5 * spot(u, v, 0, 0.82, 0.3, 0.06))) * (1 - 0.8 * spot(u, v, 0.19, 0.67, 0.12, 0.045)));
+    // Thin skin round the eyes: darker, more so on a tired man.
+    col.lerp(hollow, Math.min(0.8, (0.3 + 0.65 * tired) * spot(u, v, 0.175, 0.628, 0.075, 0.022) + 0.4 * spot(u, v, 0.105, 0.665, 0.03, 0.035)));
+    // Shade the light here has no way to work out: under the brow, beside the
+    // nose, in the corners of the mouth, under the lip, under the jaw.
+    let sh = 1 - 0.3 * spot(u, v, 0.17, 0.703, 0.1, 0.02) - 0.18 * spot(u, v, 0.11, 0.56, 0.028, 0.08) - 0.12 * spot(u, v, 0.0, 0.245, 0.09, 0.015);
+    sh -= 0.32 * smooth01(0.185, 0.13, v) * smooth01(0.62, 0.45, u);
+    sh -= 0.14 * (p.shape?.gaunt ?? 0) * spot(u, v, 0.33, 0.37, 0.11, 0.1);
+    // Under a helmet's brim the face is shaded (lightly: its cast shadow does the rest).
+    if (helmet && u < 0.5) sh *= 1 - 0.1 * smooth01(0.6, 0.78, v);
+    col.multiplyScalar(Math.max(0.4, sh));
+    b.paint(col);
+  };
   for (let i = 0; i < M.count; i++) {
-    const x = P[i * 3],
-      y = P[i * 3 + 1],
+    let x = P[i * 3];
+    const y = P[i * 3 + 1],
       z = P[i * 3 + 2];
-    const nx = N[i * 3],
-      ny = N[i * 3 + 1],
-      nz = N[i * 3 + 2];
+    // (A tank helmet's flaps press the ears flat.)
+    if (earsIn && UV[i * 2] > 0.58 && UV[i * 2] < 0.85 && UV[i * 2 + 1] > 0.38) x = Math.min(0.07, Math.max(-0.07, x));
     const h = M.head[i];
     const chest = (1 - h) * smooth01(1.5, 1.44, y);
     cur.length = 0;
     cur.push(B.head, h, B.neck, 1 - h - chest, B.chest, chest);
-    // His tone under the skin's own variation (kept within bounds: the
-    // inside of the mouth and the rims of the eyes are far off the middle).
-    const r = Math.min(1.6, Math.max(0.4, rel[i * 3])),
-      g = Math.min(1.6, Math.max(0.35, rel[i * 3 + 1])),
-      bl = Math.min(1.6, Math.max(0.35, rel[i * 3 + 2]));
-    col.setRGB(tan.r * r, tan.g * g, tan.b * bl);
-    const ly = y - HC.y,
-      lz = z - HC.z;
-    const front = lz < -0.03;
-    // Stubble: the jaw and chin and under them, not the lips (redder than the skin round them).
-    const lip = smooth01(1.12, 1.3, r / Math.max(0.01, g));
-    if (stub > 0) col.lerp(stubC, stub * 0.5 * smooth01(0.15, 0.7, M.jaw[i]) * (1 - lip) * (front || ly < -0.07 ? 1 : 0.5));
-    // Brows.
-    if (M.brow[i] > 0) col.lerp(browC, 0.8 * M.brow[i] ** 1.25);
-    // Hair on the scalp.
-    const ha = hairAt(i);
-    if (ha > 0) col.lerp(hairC, 0.92 * ha);
-    // Under a helmet's brim the face is shaded (lightly: its cast shadow does the rest).
-    if (helmet && front) col.multiplyScalar(1 - 0.1 * smooth01(-0.01, 0.04, ly));
-    // Field grime: smudges of dust and sweat a few centimetres across.
-    if (dirt > 0) col.lerp(grime, dirt * 0.3 * smooth01(0.45, 0.9, noise3(x * 28 + p.tone, y * 28, z * 28)) * (front ? 1 : 0.6));
-    b.paint(col);
-    under[i * 3] = col.r;
-    under[i * 3 + 1] = col.g;
-    under[i * 3 + 2] = col.b;
-    const ax = Math.abs(nx),
-      ay = Math.abs(ny),
-      az = Math.abs(nz);
-    const u = ax >= ay && ax >= az ? z : x,
-      v = ay > ax && ay >= az ? z : y;
-    b.vertex(x, y, z, nx, ny, nz, u * s, v * s);
+    paint(i);
+    b.gloss = hairAt(i);
+    b.vertex(x, y, z, N[i * 3], N[i * 3 + 1], N[i * 3 + 2], UV[i * 2], UV[i * 2 + 1]);
   }
   for (let t = 0; t < M.index.length; t++) b.idx.push(base + M.index[t]);
   // The hair itself: a thin cap over the scalp, flat under headgear, fuller
-  // on top without, clipped short at the sides.
+  // on top without, clipped short at the sides; drawn like the scalp under it,
+  // so its edge does not show.
   {
     const covered = helmet || cap;
     const top = covered ? 0.0015 : (p.hairTop ?? 0.012);
-    const _hc = new THREE.Color();
-    b.material(CELL.hair);
     b.bones(B.head);
     b.part();
     const slot = new Map();
@@ -687,10 +481,9 @@ function buildSculptedHead(b, p, { lod = 0, helmet = false, cap = false } = {}) 
       const ly = P[i * 3 + 1] - HC.y;
       const ha = hairAt(i);
       const thick = (lerp(0.0008, top, smooth01(0.035, 0.09, ly)) * smooth01(0.45, 1, ha) + 0.0003) * (ha > 0.45 ? 1 : 0);
-      // (Its edge lies on the skin in the skin's color: no saw-toothed hairline.)
-      col.setRGB(under[i * 3], under[i * 3 + 1], under[i * 3 + 2]).lerp(_hc.copy(hairC).multiplyScalar(0.85 + 0.25 * smooth01(0, 0.1, ly)), smooth01(0.2, 0.6, ha));
-      b.paint(col);
-      k = b.vertex(P[i * 3] + N[i * 3] * thick, P[i * 3 + 1] + N[i * 3 + 1] * thick, P[i * 3 + 2] + N[i * 3 + 2] * thick, N[i * 3], N[i * 3 + 1], N[i * 3 + 2], P[i * 3] * s, P[i * 3 + 2] * s);
+      paint(i);
+      b.gloss = ha;
+      k = b.vertex(P[i * 3] + N[i * 3] * thick, P[i * 3 + 1] + N[i * 3 + 1] * thick, P[i * 3 + 2] + N[i * 3 + 2] * thick, N[i * 3], N[i * 3 + 1], N[i * 3 + 2], UV[i * 2], UV[i * 2 + 1]);
       slot.set(i, k);
       return k;
     };
@@ -707,54 +500,60 @@ function buildSculptedHead(b, p, { lod = 0, helmet = false, cap = false } = {}) 
   }
   b.material(CELL.skin);
   b.bones(B.head);
-  const f = faceShape(p);
-  for (const sd of [-1, 1]) {
-    const c = sd < 0 ? M.eyes.L : M.eyes.R;
+  for (const c of [M.eyes.L, M.eyes.R]) {
     if (lod > 0) {
-      // Eyes as dark spots for the middle distance.
-      b.paint(new THREE.Color(0.05, 0.04, 0.035));
+      // The middle distance: a flat lens of an eye in the few-sided socket,
+      // with the same white and iris drawn on it.
+      b.material(CELL.eye);
+      b.paint(p.eyeColor);
       b.part();
-      b.ellipsoid([c.x, c.y, c.z - M.eyes.r * 0.45], [0.0115, 0.0055, 0.006], { nu: 5, nv: 3 });
-    } else buildEye(b, sd, f, p, { center: c.clone(), radius: M.eyes.r, lids: false });
+      const [ex, ey, ez] = [0.0125, 0.0056, 0.0065];
+      const us = [0, 1, 2, 3, 4, 5, 6].map((i) => i / 6),
+        vs = [0, 0.25, 0.5, 0.75, 1];
+      const on = (u, v) => [Math.sin(v * PI) * Math.sin(u * 2 * PI) * ex, Math.cos(v * PI) * ey, -Math.sin(v * PI) * Math.cos(u * 2 * PI) * ez];
+      b.grid(us, vs, (u, v, o) => o.set(...on(u, v)).add(V(c.x, c.y - 0.0005, c.z - M.eyes.r * 0.47)), { center: V(c.x, c.y, c.z), wrapU: true, uv: (i, j) => on(us[i], vs[j]).slice(0, 2).map((q) => q / M.eyes.r) });
+    } else buildEyeball(b, c, M.eyes.r * 0.99, p.eyeColor);
   }
+  b.material(CELL.skin);
 }
 
-// Neck: from inside the collar up into the head, with the larynx.
-export function buildNeck(b, { lod = 0, skin, low = 1.43 } = {}) {
-  if (lod < 2) return; // (the sculpted head has its own)
+// An eyeball: the front half, which is all that shows; its white, iris and
+// pupil are drawn by the shader (soldierMaterials.js CELL.eye), which reads
+// from the uv where on it a point is, in radii from the middle of its front.
+function buildEyeball(b, c, r, iris) {
+  b.material(CELL.eye);
+  b.paint(iris);
+  b.part();
+  const azs = [];
+  for (let i = 0; i <= 16; i++) azs.push((i / 16) * 2 * PI);
+  const at = (az, pol) => [Math.sin(pol) * Math.cos(az), Math.sin(pol) * Math.sin(az)];
+  const pols = [0, 0.2, 0.4, 0.62, 0.86, 1.12, 1.4];
+  b.grid(azs, pols, (az, pol, out) => out.set(c.x + at(az, pol)[0] * r, c.y + at(az, pol)[1] * r, c.z - Math.cos(pol) * r), { center: c, wrapU: true, uv: (i, j) => at(azs[i], pols[j]) });
+}
+
+// The far head's neck, from inside the collar up into the head (the sculpted
+// head has its own).
+export function buildNeck(b, { lod = 0, person } = {}) {
+  if (lod < 2) return;
   b.bones((x, y, z, o) => {
     if (y < 1.5) setN(o, [B.chest, 1 - smooth01(1.44, 1.5, y), B.neck, smooth01(1.44, 1.5, y)]);
     else setN(o, [B.neck, 1 - smooth01(1.55, 1.6, y), B.head, smooth01(1.55, 1.6, y)]);
   });
   b.material(CELL.skin);
-  if (skin) b.paint(skin);
   b.part();
-  const nr = [12, 7, 5][lod];
-  const ys = lod ? [low, 1.5, 1.56, 1.6] : [low, 1.46, 1.49, 1.515, 1.54, 1.56, 1.58, 1.6, 1.615];
   const ths = [];
-  for (let i = 0; i <= nr; i++) ths.push(-PI + (i / nr) * 2 * PI);
-  const sk = skin ? skin.clone() : null;
-  b.colorFn = sk
-    ? (x, y, z, col) => {
-        col.copy(sk).multiplyScalar(0.9 + 0.1 * smooth01(1.45, 1.55, y));
-      }
-    : null;
+  for (let i = 0; i <= 5; i++) ths.push(-PI + (i / 5) * 2 * PI);
+  const sk = tanned(person);
+  b.colorFn = (x, y, z, col) => {
+    col.copy(sk).multiplyScalar(0.9 + 0.1 * smooth01(1.45, 1.55, y));
+  };
   b.grid(
     ths,
-    ys,
+    [1.43, 1.5, 1.56, 1.6],
     (th, y, o) => {
       const t = smooth01(1.43, 1.6, y);
       // (A soldier's neck: about 40 cm round, and wider into the shoulders.)
-      const rx = lerp(0.08, 0.0635, Math.sqrt(t)),
-        rz = lerp(0.071, 0.064, t);
-      const cz = lerp(0.025, 0.014, t);
-      const s = Math.sin(th),
-        c = Math.cos(th);
-      let r = 1;
-      // Larynx (Adam's apple) and the sternocleidomastoid cords.
-      r += 0.09 * Math.exp(-((th / 0.25) ** 2)) * Math.exp(-(((y - 1.535) / 0.018) ** 2)) * (lod ? 0 : 1);
-      r += 0.03 * Math.exp(-(((Math.abs(th) - 0.7) / 0.25) ** 2)) * (lod ? 0 : 1);
-      o.set(s * rx * r, y, cz - c * rz * r);
+      o.set(Math.sin(th) * lerp(0.08, 0.0635, Math.sqrt(t)), y, lerp(0.025, 0.014, t) - Math.cos(th) * lerp(0.071, 0.064, t));
     },
     { center: V(0, 1.52, 0.02), wrapU: true },
   );

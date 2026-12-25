@@ -72,6 +72,7 @@ radius = sum(sum((V[i][k] - cL[k]) ** 2 for k in range(3)) ** 0.5 for i in eyeL)
 
 # --- the shapes that vary a face ----------------------------------------------
 T = 'targets/'
+X = T + 'expression/units/caucasian/'
 both = lambda p: [T + p.replace('*', 'l'), T + p.replace('*', 'r')]
 TARGETS = {
     'asian': None,
@@ -118,6 +119,62 @@ TARGETS = {
     'ears-': both('ears/*-ear-scale-decr.target'),
     'earsOut+': both('ears/*-ear-wing-incr.target'),
     'earsOut-': both('ears/*-ear-wing-decr.target'),
+    # Whole faces: long and boxy, wedge-shaped, broad at the cheekbones, round.
+    'longBox': [T + 'head/head-rectangular.target'],
+    'wedge': [T + 'head/head-invertedtriangular.target'],
+    'diamond': [T + 'head/head-diamond.target'],
+    'round': [T + 'head/head-round.target'],
+    # The set of a face: brows, lids and mouth.
+    'browsDown': [X + 'eyebrows-left-down.target', X + 'eyebrows-right-down.target'],
+    'browsWorry': [X + 'eyebrows-left-inner-up.target', X + 'eyebrows-right-inner-up.target'],
+    'squint': [X + 'eye-left-slit.target', X + 'eye-right-slit.target'],
+    'lipsTight': [X + 'mouth-compression.target'],
+    'mouthDown': [T + 'mouth/mouth-angles-down.target'],
+    'mouthUp': [T + 'mouth/mouth-angles-up.target'],
+    'browLow': [T + 'eyebrows/eyebrows-trans-down.target'],
+    'browHigh': [T + 'eyebrows/eyebrows-trans-up.target'],
+    # Eyes: how open, heavy upper lids, bags under them, the slant.
+    'eyeOpen+': both('eyes/*-eye-height2-incr.target'),
+    'eyeOpen-': both('eyes/*-eye-height2-decr.target'),
+    'lidHeavy': both('eyes/*-eye-eyefold-down.target'),
+    'eyeBags': both('eyes/*-eye-bag-incr.target'),
+    'eyeSlant+': both('eyes/*-eye-corner2-up.target'),
+    'eyeSlant-': both('eyes/*-eye-corner2-down.target'),
+    # Nose: bent out or in along its bridge, straight from the brow, its wings and tip.
+    'noseBend+': [T + 'nose/nose-curve-convex.target'],
+    'noseBend-': [T + 'nose/nose-curve-concave.target'],
+    'noseGreek': [T + 'nose/nose-greek-incr.target'],
+    'noseFlare': [T + 'nose/nose-flaring-incr.target'],
+    'noseTip+': [T + 'nose/nose-point-width-incr.target'],
+    'noseTip-': [T + 'nose/nose-point-width-decr.target'],
+    'noseDeep+': [T + 'nose/nose-scale-depth-incr.target'],
+    'noseDeep-': [T + 'nose/nose-scale-depth-decr.target'],
+    'noseBridge+': [T + 'nose/nose-width1-incr.target'],
+    'noseBridge-': [T + 'nose/nose-width1-decr.target'],
+    # Mouth and chin.
+    'upperLip+': [T + 'mouth/mouth-upperlip-height-incr.target'],
+    'upperLip-': [T + 'mouth/mouth-upperlip-height-decr.target'],
+    'lowerLip+': [T + 'mouth/mouth-lowerlip-height-incr.target'],
+    'lowerLip-': [T + 'mouth/mouth-lowerlip-height-decr.target'],
+    'mouthLow': [T + 'mouth/mouth-trans-down.target'],
+    'mouthHigh': [T + 'mouth/mouth-trans-up.target'],
+    'laughLines': [T + 'mouth/mouth-laugh-lines-in.target'],
+    'chinCleft': [T + 'chin/chin-cleft-incr.target'],
+    'chinPoint': [T + 'chin/chin-triangle.target'],
+    'jawBones+': [T + 'chin/chin-bones-incr.target'],
+    'jawBones-': [T + 'chin/chin-bones-decr.target'],
+    'underbite': [T + 'chin/chin-prognathism-incr.target'],
+    'cheekHollow': both('cheek/*-cheek-inner-decr.target'),
+    # Ears.
+    'earLobe-': both('ears/*-ear-lobe-decr.target'),
+    'earLobe+': both('ears/*-ear-lobe-incr.target'),
+    'earBack': both('ears/*-ear-rot-backward.target'),
+    'earSquare': both('ears/*-ear-shape-square.target'),
+    # The two sides of a face are never the same.
+    'crookedNose': [T + 'asym/asym-nose-1-l.target'],
+    'crookedMouth': [T + 'asym/asym-mouth-1-l.target'],
+    'crookedJaw': [T + 'asym/asym-jaw-1-l.target'],
+    'crookedBrow': [T + 'asym/asym-brown-1-l.target'],
 }
 
 
