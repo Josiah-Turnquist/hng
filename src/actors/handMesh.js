@@ -17,10 +17,15 @@
 //     m.bones[i]: [[name, weight], ...] with name 'fore' | 'hand' |
 //       'thumb1' | 'thumb2' | 'index1' ... 'pinky2' (bone 1 or 2 of a finger)
 //     m.part[i]: 0 the palm, 1..5 thumb..pinky (the finger a vertex is mostly of)
+//     m.arm: the bare forearm besides: { positions, normals, index, shared }, with
+//       the hand's last ring again (shared: which of the hand's, or -1); positions up the arm to the elbow
+//     m.painted: the same hand laid out for its own picture (soldierMaterials.js
+//       CELL.hand): { from: the vertex each is a copy of, uv, index }
 //   (A left hand is the same mirrored in x.)
 import * as THREE from 'three';
 import { HAND_DATA } from './handMeshData.js';
-import { HAND_JOINTS, FINGER_NAMES } from './soldierRig.js';
+import { HAND_JOINTS, FINGER_NAMES, BIND, B } from './soldierRig.js';
+import { facing } from './headMesh.js';
 
 const bytes = (s) => {
   const bin = atob(s);
@@ -29,24 +34,27 @@ const bytes = (s) => {
   return out;
 };
 
-// The direction of the forearm from the wrist, in the hand's space (bind pose).
-const FOREARM_UP = new THREE.Vector3(-0.04, 0.995, 0.094).normalize();
+// The direction and length of the forearm from the wrist, in the hand's space (bind pose).
+const FOREARM_UP = BIND[B.forearmR].clone().sub(BIND[B.handR]);
+const FOREARM = FOREARM_UP.length();
+FOREARM_UP.divideScalar(FOREARM);
 
 let cached = null;
 export function handMesh() {
   if (cached) return cached;
   const D = HAND_DATA;
-  const n = D.vertices;
+  const n = D.vertices,
+    all = n + D.armVertices;
   const raw = new Int16Array(bytes(D.positions).buffer);
   const skin = bytes(D.skin);
   const index = new Uint16Array(bytes(D.index).buffer);
-  const B = Object.fromEntries(D.bones.map(([name, hx, hy, hz, tx, ty, tz]) => [name, { h: new THREE.Vector3(hx, hy, hz), t: new THREE.Vector3(tx, ty, tz) }]));
+  const of = Object.fromEntries(D.bones.map(([name, hx, hy, hz, tx, ty, tz]) => [name, { h: new THREE.Vector3(hx, hy, hz), t: new THREE.Vector3(tx, ty, tz) }]));
   const J = Object.fromEntries(FINGER_NAMES.map((f) => [f, HAND_JOINTS[f].map((p) => new THREE.Vector3(...p))]));
 
   // MakeHuman's hand axes: along the fingers, across the knuckles toward the
   // thumb, out of the back of the hand.
-  const along = B['finger3-1.R'].h.clone().normalize();
-  const across = B['finger2-1.R'].h.clone().sub(B['finger5-1.R'].h).normalize();
+  const along = of['finger3-1.R'].h.clone().normalize();
+  const across = of['finger2-1.R'].h.clone().sub(of['finger5-1.R'].h).normalize();
   const back = new THREE.Vector3().crossVectors(along, across).normalize();
   across.crossVectors(back, along).normalize();
   // ... onto the game's: back +X, fingers -Y, thumb -Z.
@@ -55,9 +63,9 @@ export function handMesh() {
   // One size for the whole hand: by the length of the middle finger's line
   // from the wrist to its tip, and the breadth across the knuckles.
   const len = (pts) => pts.reduce((a, p, i) => (i ? a + p.distanceTo(pts[i - 1]) : 0), 0);
-  const mhMiddle = [new THREE.Vector3(), B['finger3-1.R'].h, B['finger3-2.R'].h, B['finger3-3.R'].h, B['finger3-3.R'].t];
+  const mhMiddle = [new THREE.Vector3(), of['finger3-1.R'].h, of['finger3-2.R'].h, of['finger3-3.R'].h, of['finger3-3.R'].t];
   const sLen = len([new THREE.Vector3(), ...J.middle]) / len(mhMiddle);
-  const sBreadth = J.index[0].distanceTo(J.pinky[0]) / B['finger2-1.R'].h.distanceTo(B['finger5-1.R'].h);
+  const sBreadth = J.index[0].distanceTo(J.pinky[0]) / of['finger2-1.R'].h.distanceTo(of['finger5-1.R'].h);
   const s = (sLen + sBreadth) / 2;
   const toGame = (p, o = new THREE.Vector3()) => o.copy(p).applyQuaternion(q0).multiplyScalar(s);
 
@@ -65,7 +73,7 @@ export function handMesh() {
   // which of the game's bones it moves with.
   const order = D.bones.map((b) => b[0]);
   const fit = order.map((name) => {
-    const b = B[name];
+    const b = of[name];
     let head, tail, bone;
     const m = /^finger(\d)-(\d)\.R$/.exec(name);
     if (m) {
@@ -98,12 +106,25 @@ export function handMesh() {
     return { h: b.h, head, dm, k: lg / lm, q: new THREE.Quaternion().setFromUnitVectors(dm, dg), bone };
   });
 
-  const positions = new Float32Array(n * 3);
+  const positions = new Float32Array(all * 3);
+  const lower = fit[order.indexOf('lowerarm02.R')];
+  const longer = FOREARM / (new THREE.Vector3(...D.elbow).length() * s) - 1;
   const bones = new Array(n);
   const part = new Uint8Array(n);
   const p = new THREE.Vector3(),
     v = new THREE.Vector3(),
     acc = new THREE.Vector3();
+  // (The forearm, made as long as the game's from a little above the wrist up.)
+  const place = (i, at) => {
+    const up = at.dot(FOREARM_UP);
+    if (up > 0) at.addScaledVector(FOREARM_UP, up * longer * smooth(0, 0.08, up));
+    at.toArray(positions, i * 3);
+  };
+  for (let i = n; i < all; i++) {
+    toGame(v.set(raw[i * 3], raw[i * 3 + 1], raw[i * 3 + 2]).divideScalar(D.steps).sub(lower.h), v);
+    v.addScaledVector(lower.dm, (lower.k - 1) * v.dot(lower.dm));
+    place(i, v.applyQuaternion(lower.q).add(lower.head));
+  }
   for (let i = 0; i < n; i++) {
     p.set(raw[i * 3], raw[i * 3 + 1], raw[i * 3 + 2]).divideScalar(D.steps);
     acc.set(0, 0, 0);
@@ -123,7 +144,7 @@ export function handMesh() {
       w[f.bone] = (w[f.bone] || 0) + wk;
     }
     acc.divideScalar(total);
-    positions.set([acc.x, acc.y, acc.z], i * 3);
+    place(i, acc);
     bones[i] = Object.entries(w)
       .map(([name, x]) => [name, x / total])
       .sort((a, b) => b[1] - a[1]);
@@ -133,27 +154,83 @@ export function handMesh() {
     part[i] = fw[best] / total > 0.5 ? best + 1 : 0;
   }
 
-  // Normals from the triangles (by area), smooth over the whole hand.
-  const normals = new Float32Array(n * 3);
-  const a = new THREE.Vector3(),
-    b = new THREE.Vector3(),
-    c = new THREE.Vector3();
-  for (let t = 0; t < index.length; t += 3) {
-    a.fromArray(positions, index[t] * 3);
-    b.fromArray(positions, index[t + 1] * 3).sub(a);
-    c.fromArray(positions, index[t + 2] * 3).sub(a);
-    b.cross(c);
-    for (let k = 0; k < 3; k++) {
-      const i = index[t + k] * 3;
-      normals[i] += b.x;
-      normals[i + 1] += b.y;
-      normals[i + 2] += b.z;
-    }
-  }
-  for (let i = 0; i < n; i++) {
-    a.fromArray(normals, i * 3).normalize();
-    normals.set([a.x, a.y, a.z], i * 3);
-  }
-  cached = { count: n, positions, normals, index, bones, part, scale: s };
+  // (The hand and the forearm face as one: no seam where they meet.)
+  const normals = facing(positions, index, all);
+  const hand = index.slice(0, D.triangles * 3),
+    fore = index.slice(D.triangles * 3);
+  cached = { count: n, positions: positions.slice(0, n * 3), normals: normals.slice(0, n * 3), index: hand, bones, part, scale: s };
+  // The forearm: its own vertices, and the hand's that its triangles use.
+  const slot = new Map();
+  const at = [];
+  for (const i of fore) if (!slot.has(i)) slot.set(i, at.push(i) - 1);
+  const pick = (src) => Float32Array.from({ length: at.length * 3 }, (_, k) => src[at[(k / 3) | 0] * 3 + (k % 3)]);
+  cached.arm = { positions: pick(positions), normals: pick(normals), index: Uint16Array.from(fore, (i) => slot.get(i)), shared: at.map((i) => (i < n ? i : -1)), long: FOREARM, up: FOREARM_UP };
+  cached.painted = layOut(cached, J);
   return cached;
 }
+
+const smooth = (a, b, x) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+// Where each vertex lies in the hand's picture (soldierMaterials.js soldierHand
+// has the layout): the palm and back wrapped round into one piece, each finger
+// a strip. A vertex on the edge of two pieces, or where a piece closes on
+// itself, is there twice.
+function layOut(m, J) {
+  const P = m.positions;
+  const q = new THREE.Vector3(),
+    d = new THREE.Vector3();
+  // Round the hand: 0 the little finger's edge, 0.25 the palm, 0.5 the thumb's edge, 0.75 the back.
+  const palm = (i) => {
+    const y = P[i * 3 + 1];
+    const k = smooth(0.0, -0.05, y);
+    const a = Math.atan2((P[i * 3] + 0.004 * k) / (0.019 - 0.005 * k), -(P[i * 3 + 2] - 0.006 * k) / (0.027 + 0.013 * k));
+    return [0.5 + a / (2 * Math.PI), Math.min(1, Math.max(0, (-y / 0.0925 + 0.5) / 1.5))];
+  };
+  // Round a finger from the middle of its pad (0.5: the nail), and along it.
+  const finger = (f, i) => {
+    const K = J[FINGER_NAMES[f]];
+    const marks = [0.19, 0.52, 0.76, 0.94];
+    q.fromArray(P, i * 3);
+    let b = 0;
+    for (let k = 1; k < 3; k++) if (d.copy(K[k + 1]).sub(K[k]).normalize().dot(_w.copy(q).sub(K[k])) > 0) b = k;
+    d.copy(K[b + 1]).sub(K[b]);
+    const L = d.length();
+    d.divideScalar(L);
+    const t = q.sub(K[b]).dot(d) / L;
+    q.addScaledVector(d, -t * L);
+    // (The nail faces out of the back of the finger; the thumb's forward and out.)
+    _n.set(f ? 1 : 0.5, 0, f ? 0 : -0.85);
+    _n.addScaledVector(d, -_n.dot(d)).normalize();
+    _w.crossVectors(d, _n);
+    return [0.5 + Math.atan2(q.dot(_w), q.dot(_n)) / (2 * Math.PI), Math.min(1, Math.max(0, marks[b] + (marks[b + 1] - marks[b]) * t))];
+  };
+  const from = [],
+    uv = [],
+    index = [];
+  const slot = new Map();
+  for (let t = 0; t < m.index.length; t += 3) {
+    const c = [m.index[t], m.index[t + 1], m.index[t + 2]];
+    const parts = c.map((i) => m.part[i]);
+    const part = parts[1] === parts[2] ? parts[1] : parts[0];
+    const w = c.map((i) => (part ? finger(part - 1, i) : palm(i)));
+    const wraps = Math.max(w[0][0], w[1][0], w[2][0]) - Math.min(w[0][0], w[1][0], w[2][0]) > 0.5;
+    for (let k = 0; k < 3; k++) {
+      let u = w[k][0];
+      const over = wraps && u < 0.5;
+      if (over) u = 1;
+      const key = c[k] * 16 + part * 2 + (over ? 1 : 0);
+      let s = slot.get(key);
+      if (s === undefined) {
+        slot.set(key, (s = from.push(c[k]) - 1));
+        uv.push(part ? 0.5 + 0.1 * (part - 1 + 0.01 + 0.98 * u) : 0.01 + 0.48 * u, 0.005 + 0.99 * w[k][1]);
+      }
+      index.push(s);
+    }
+  }
+  return { from: Uint16Array.from(from), uv: Float32Array.from(uv), index: Uint16Array.from(index) };
+}
+const _n = new THREE.Vector3(),
+  _w = new THREE.Vector3();

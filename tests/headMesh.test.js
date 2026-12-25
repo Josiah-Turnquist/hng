@@ -4,7 +4,7 @@
 // and one size of skull so that every helmet and cap fits every man.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { headMesh, headShape, skinOf, skullRadius, SKULL_TOP } from '../src/actors/headMesh.js';
+import { headMesh, headShape, skullRadius, SKULL_TOP } from '../src/actors/headMesh.js';
 import { HEAD_CENTER as HC } from '../src/actors/soldierRig.js';
 
 const SHAPES = [{}, { 'fat+': 0.5 }, { square: 0.6 }, { 'jaw+': 0.7, 'nose+': 0.7 }, { asian: 0.85, eyeFold: 0.5 }, { african: 1 }];
@@ -23,6 +23,8 @@ test("the sculpted head sits on the game's skeleton", () => {
       for (let k = 0; k < 3; k++) {
         const v = m.positions[i * 3 + k];
         assert.ok(Number.isFinite(v));
+        // (Across, only the head: under the collar the neck spreads over the shoulders.)
+        if (k === 0 && m.positions[i * 3 + 1] < HC.y - 0.1) continue;
         lo[k] = Math.min(lo[k], v);
         hi[k] = Math.max(hi[k], v);
       }
@@ -65,19 +67,19 @@ test('the head for the middle distance is the same head with fewer vertices', ()
     c = headMesh({}, { coarse: true });
   assert.ok(c.count < 600 && c.index.length / 3 < 1000, `${c.count} vertices, ${c.index.length / 3} triangles`);
   for (const i of c.index) assert.ok(i < c.count);
-  for (const arr of [c.head, c.jaw, c.brow, c.hair]) assert.equal(arr.length, c.count);
-  for (const col of c.colors) assert.equal(col.length, c.count * 3);
+  for (const arr of [c.head, c.ear, c.lip, c.sky]) assert.equal(arr.length, c.count);
+  for (let i = 0; i < c.count; i++) assert.ok(Math.abs(Math.hypot(c.normals[i * 3], c.normals[i * 3 + 1], c.normals[i * 3 + 2]) - 1) < 1e-3);
   assert.equal(c.eyes.r, m.eyes.r);
 });
 
-test("a man's looks choose his head and skin", () => {
+test("a man's looks choose his head", () => {
   assert.ok(headShape({ asian: true }).asian > 0.5);
   assert.ok(headShape({ tone: 6 }).african > 0.5);
   assert.ok(headShape({ shape: { jaw: 1.08 } })['jaw+'] > 0);
-  assert.deepEqual([skinOf({}), skinOf({ asian: true }), skinOf({ tone: 6 })], [0, 1, 2]);
   // Every shape named is one the data has (a wrong name would be passed over in silence).
   const all = headShape({
     asian: true,
+    age: 0,
     shape: { jaw: 1.2, chin: 1.2, length: 1.2, nose: 1.3, noseW: 1.3, noseHook: 1, noseBridge: 0.3, cheek: 1.4, gaunt: 1, lips: 1.3, width: 1.2, eyeSize: 1.2, eyeSpace: 1.1, brow: 1.4, earSize: 1.2, earOut: 1.8 },
   });
   const plain = headMesh({}).positions;

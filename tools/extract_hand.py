@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
-"""Cuts the right hand out of the MakeHuman base mesh and writes it, with its
-bones and skin weights, to src/actors/handMeshData.js.
+"""Cuts the right hand and forearm out of the MakeHuman base mesh and writes
+them, with their bones and skin weights, to src/actors/handMeshData.js.
 
 The MakeHuman base mesh, its targets, skeleton and weights are released under
 CC0 1.0 (https://github.com/makehumancommunity/makehuman, LICENSE.md part C).
 Nothing of MakeHuman's program is used, only that data.
 
     git clone --depth 1 https://github.com/makehumancommunity/makehuman
+    pip install numpy
     python3 tools/extract_hand.py makehuman/makehuman/data
 
-The hand is that of a young man of average build (the base mesh with the
-caucasian-male-young and universal-male-young targets). It is written as it
-stands in MakeHuman (metres, relative to the wrist joint); fitting it to the
-game's hand joints is done in the game (src/actors/handMesh.js), so the game's
-hand can change without running this again.
+They are those of a young man of average build, a little more muscular, every
+point put on the smooth surface MakeHuman's four-sided faces round off to, and
+the big faces of the forearm divided in four. The hand (with a few centimetres
+of forearm, inside a cuff) comes first, then what a rolled-up sleeve shows
+besides. Written as it stands in MakeHuman (metres, relative to the wrist
+joint); fitting it to the game's hand joints is done in the game
+(src/actors/handMesh.js), so the game's hand can change without running this
+again.
 """
 import base64
 import json
@@ -21,116 +25,103 @@ import os
 import struct
 import sys
 
-data = sys.argv[1] if len(sys.argv) > 1 else 'makehuman/makehuman/data'
-out = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(__file__), '..', 'src', 'actors', 'handMeshData.js')
+import numpy as np
 
-TARGETS = [
-    ('targets/macrodetails/caucasian-male-young.target', 1.0),
-    ('targets/macrodetails/universal-male-young-averagemuscle-averageweight.target', 1.0),
-]
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from mh import Base, cut, divide  # noqa: E402
+
+data = sys.argv[1] if len(sys.argv) > 1 else 'makehuman/makehuman/data'
+out = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src', 'actors', 'handMeshData.js')
+
 FINGERS = ['finger%d-%d.R' % (f, k) for f in range(1, 6) for k in range(1, 4)]
 BONES = ['wrist.R', 'lowerarm02.R', 'metacarpal1.R', 'metacarpal2.R', 'metacarpal3.R', 'metacarpal4.R'] + FINGERS
 HAND = set(BONES) - {'lowerarm02.R'}
-STUB = 0.045  # metres of forearm kept above the wrist (inside the cuff)
+STUB = 0.045  # metres of forearm that come with the hand (inside the cuff)
+MUSCLE = 0.3
 
-# --- the mesh ---------------------------------------------------------------
-V, F = [], []
-group = ''
-for line in open(os.path.join(data, '3dobjs/base.obj')):
-    if line.startswith('v '):
-        V.append([float(x) for x in line.split()[1:4]])
-    elif line.startswith('g '):
-        group = line.split()[1]
-    elif line.startswith('f ') and group == 'body':
-        F.append([int(p.split('/')[0]) - 1 for p in line.split()[1:]])
-for path, w in TARGETS:
-    for line in open(os.path.join(data, path)):
-        p = line.split()
-        if len(p) == 4 and not line.startswith('#'):
-            i = int(p[0])
-            for k in range(3):
-                V[i][k] += w * float(p[k + 1])
-V = [[c * 0.1 for c in v] for v in V]  # decimetres to metres
-
-# --- bones and weights ------------------------------------------------------
-sk = json.load(open(os.path.join(data, 'rigs/default.mhskel')))
-wt = json.load(open(os.path.join(data, 'rigs/default_weights.mhw')))['weights']
-
-
-def joint(name):
-    idx = sk['joints'][name]
-    return [sum(V[i][k] for i in idx) / len(idx) for k in range(3)]
-
-
-heads = {b: joint(sk['bones'][b]['head']) for b in BONES}
-tails = {b: joint(sk['bones'][b]['tail']) for b in BONES}
+b = Base(data)
+M = 'targets/macrodetails/'
+average = b.target(M + 'universal-male-young-averagemuscle-averageweight.target')
+b.apply(average)
+b.apply(b.target(M + 'caucasian-male-young.target'))
+b.apply(b.target(M + 'universal-male-young-maxmuscle-averageweight.target'), MUSCLE)
+b.apply(average, -MUSCLE)
+V = np.array(b.V)
+heads = {n: np.array(b.bone(n)[0]) for n in BONES + ['lowerarm01.R']}
+tails = {n: np.array(b.bone(n)[1]) for n in BONES}
 wrist = heads['wrist.R']
-per = {}  # vertex -> {bone: weight}
-for bone, pairs in wt.items():
-    for i, w in pairs:
-        per.setdefault(i, {})[bone] = per.get(i, {}).get(bone, 0) + w
+elbow = heads['lowerarm01.R']
+long = np.linalg.norm(elbow - wrist)
+
 
 # Everything not of the hand counts as forearm.
 def classes(i):
     o = {}
-    for bone, w in per.get(i, {}).items():
-        b = bone if bone in HAND else 'lowerarm02.R'
-        o[b] = o.get(b, 0) + w
+    for bone, w in b.weights.get(i, {}).items():
+        n = bone if bone in HAND else 'lowerarm02.R'
+        o[n] = o.get(n, 0) + w
     return o
 
 
-def hand_weight(i):
-    return sum(w for b, w in classes(i).items() if b in HAND)
+hand_weight = lambda i: sum(w for n, w in classes(i).items() if n in HAND)
+up = (elbow - wrist) / long
+above = lambda i: float((V[i] - wrist) @ up)  # metres above the wrist joint, along the forearm
+near = lambda i: np.linalg.norm(V[i] - wrist - up * min(long, max(0, above(i)))) < 0.09 or np.linalg.norm(V[i] - wrist) < 0.25
 
-
-# Faces of the hand, and up the forearm as far as the stub goes.
-fa = [tails['lowerarm02.R'][k] - heads['lowerarm02.R'][k] for k in range(3)]
-fl = sum(c * c for c in fa) ** 0.5
-fa = [c / fl for c in fa]
-
-
-def above(i):  # metres above the wrist joint, along the forearm
-    return -sum((V[i][k] - wrist[k]) * fa[k] for k in range(3))
-
-
-def near(i):
-    return sum((V[i][k] - wrist[k]) ** 2 for k in range(3)) ** 0.5 < 0.3
-
-
-faces = [f for f in F if all(near(i) for i in f) and all(hand_weight(i) > 0.02 or above(i) < STUB for i in f) and all(above(i) < STUB + 0.02 for i in f)]
+F = [[c[0] for c in f] for f in b.F]
+faces = [f for f in F if all(near(i) for i in f) and all(above(i) < long + 0.01 for i in f)]
+of_hand = [all(hand_weight(i) > 0.02 or above(i) < STUB for i in f) and all(above(i) < STUB + 0.02 for i in f) for f in faces]
 used = sorted({i for f in faces for i in f})
-remap = {i: n for n, i in enumerate(used)}
-tris = []
-for f in faces:
-    q = [remap[i] for i in f]
-    if len(q) == 3:
-        tris.append(q)
+local = {i: n for n, i in enumerate(used)}
+quads = np.array([[local[i] for i in f] for f in faces])
+
+# --- onto the smooth surface ---------------------------------------------------
+W = np.array([[classes(i).get(n, 0) for n in BONES] for i in used])
+X1, Q1, edge_pt, face_pt = divide(np.concatenate([V[used] - wrist, W], axis=1), quads)
+X = divide(X1, Q1)[0][: len(X1)]
+S = X[:, :3]
+# (The forearm's faces are far bigger than the hand's: one that would stand 1 mm or more off it as a flat is divided.)
+stands_off = lambda f: max(np.linalg.norm(S[face_pt[f]] - S[quads[f]].mean(axis=0)), max(np.linalg.norm(S[edge_pt[f][k]] - (S[quads[f][k]] + S[quads[f][(k + 1) % 4]]) / 2) for k in range(4)))
+big = {f for f in range(len(quads)) if not of_hand[f] and stands_off(f) > 0.001}
+split = {edge_pt[f][k] for f in big for k in range(4)}
+tris = [[], []]
+for f in range(len(quads)):
+    q, e, m = quads[f], edge_pt[f], face_pt[f]
+    t = tris[0 if of_hand[f] else 1]
+    if f in big:
+        for k in range(4):
+            t += cut([q[k], e[k], m, e[k - 1]], S)
     else:
-        d = lambda a, b: sum((V[used[q[a]]][k] - V[used[q[b]]][k]) ** 2 for k in range(3))
-        tris += [[q[0], q[1], q[2]], [q[0], q[2], q[3]]] if d(0, 2) <= d(1, 3) else [[q[0], q[1], q[3]], [q[1], q[2], q[3]]]
+        t += cut([v for k in range(4) for v in ([q[k], e[k]] if e[k] in split else [q[k]])], S)
+first = sorted({i for t in tris[0] for i in t})
+then = sorted({i for t in tris[1] for i in t} - set(first))
+slot = {i: n for n, i in enumerate(first + then)}
+index = [slot[i] for t in tris[0] + tris[1] for i in t]
+X = X[first + then]
 
 # --- written out --------------------------------------------------------------
 Q = 20000  # steps a metre (0.05 mm)
-pos = b''.join(struct.pack('<3h', *[round((V[i][k] - wrist[k]) * Q) for k in range(3)]) for i in used)
-idx = b''.join(struct.pack('<3H', *t) for t in tris)
+pos = np.round(X[:, :3] * Q).astype('<i2').tobytes()
 skin = b''
-for i in used:
-    c = sorted(classes(i).items(), key=lambda x: -x[1])[:4]
-    total = sum(w for _, w in c) or 1
-    c = [(BONES.index(b), round(255 * w / total)) for b, w in c] + [(0, 0)] * 4
-    skin += struct.pack('<8B', *[x for pair in c[:4] for x in pair])
-bones = [[b] + [round(heads[b][k] - wrist[k], 5) for k in range(3)] + [round(tails[b][k] - wrist[k], 5) for k in range(3)] for b in BONES]
-b64 = lambda b: base64.b64encode(b).decode()
+for w in X[: len(first), 3:]:
+    c = sorted(enumerate(w), key=lambda x: -x[1])[:4]
+    total = sum(x for _, x in c) or 1
+    skin += struct.pack('<8B', *[x for n, v in c for x in ((n, round(255 * v / total)) if v > 0 else (0, 0))])
+rel = lambda p: [round(float(c), 5) for c in p - wrist]
+b64 = lambda x: base64.b64encode(x).decode()
 with open(out, 'w') as f:
-    f.write('// A right hand, cut from the MakeHuman base mesh (CC0 1.0: github.com/makehumancommunity/makehuman)\n')
+    f.write('// A right hand and forearm, cut from the MakeHuman base mesh (CC0 1.0: github.com/makehumancommunity/makehuman)\n')
     f.write('// by tools/extract_hand.py. Not written by hand: run the tool to change it.\n')
     f.write('// As it stands in MakeHuman (the wrist joint at 0): fitted to the game\'s hand in handMesh.js.\n')
     f.write('export const HAND_DATA = {\n')
     f.write('  steps: %d, // positions: this many steps a metre, int16 x, y, z\n' % Q)
-    f.write('  vertices: %d,\n  triangles: %d,\n' % (len(used), len(tris)))
-    f.write('  // [bone, head x, y, z, tail x, y, z] in metres\n  bones: %s,\n' % json.dumps(bones))
+    f.write('  vertices: %d,\n  triangles: %d,\n' % (len(first), len(tris[0])))
+    f.write('  // Of the bare forearm besides, after the hand\'s in the lists (its triangles use the hand\'s last ring too).\n')
+    f.write('  armVertices: %d,\n  armTriangles: %d,\n' % (len(then), len(tris[1])))
+    f.write('  elbow: %s,\n' % json.dumps(rel(elbow)))
+    f.write('  // [bone, head x, y, z, tail x, y, z] in metres\n  bones: %s,\n' % json.dumps([[n] + rel(heads[n]) + rel(tails[n]) for n in BONES]))
     f.write("  positions: '%s',\n" % b64(pos))
-    f.write("  // a vertex's four [bone, weight / 255]\n  skin: '%s',\n" % b64(skin))
-    f.write("  // uint16 corners of the triangles\n  index: '%s',\n" % b64(idx))
+    f.write("  // a vertex of the hand's four [bone, weight / 255]\n  skin: '%s',\n" % b64(skin))
+    f.write("  // uint16 corners of the triangles\n  index: '%s',\n" % b64(np.array(index, '<u2').tobytes()))
     f.write('};\n')
-print('hand: %d vertices, %d triangles -> %s (%d KB)' % (len(used), len(tris), out, os.path.getsize(out) // 1024))
+print('hand: %d vertices, %d triangles; forearm %d, %d more, %.0f mm -> %s (%d KB)' % (len(first), len(tris[0]), len(then), len(tris[1]), long * 1000, out, os.path.getsize(out) // 1024))

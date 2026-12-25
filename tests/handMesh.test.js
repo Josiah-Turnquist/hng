@@ -51,3 +51,26 @@ test('the sculpted hand is fitted to the game\'s hand', () => {
   }
   assert.ok(n > 10 && back / n > 0.5, `back of the hand faces out (${(back / n).toFixed(2)} over ${n})`);
 });
+
+test('the bare forearm goes on from the hand without a seam, up to the elbow', () => {
+  const m = handMesh();
+  const A = m.arm;
+  let ring = 0,
+    top = 0;
+  A.shared.forEach((h, i) => {
+    for (let k = 0; k < 3; k++) {
+      assert.ok(Number.isFinite(A.positions[i * 3 + k]));
+      if (h < 0) continue;
+      assert.equal(A.positions[i * 3 + k], m.positions[h * 3 + k]);
+      assert.equal(A.normals[i * 3 + k], m.normals[h * 3 + k]);
+    }
+    if (h >= 0) ring++;
+    top = Math.max(top, A.positions[i * 3 + 1]);
+  });
+  assert.ok(ring > 10, `${ring} vertices shared with the hand`);
+  assert.ok(top > A.long - 0.02, `reaches ${top.toFixed(3)} m up`);
+  // Every vertex of the hand's painted copy lies in its picture, on the palm's
+  // side or in a finger's strip.
+  for (const v of m.painted.uv) assert.ok(v >= 0 && v <= 1);
+  assert.equal(m.painted.index.length, m.index.length);
+});

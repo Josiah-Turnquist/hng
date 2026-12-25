@@ -7,6 +7,8 @@ LICENSE.md part C). Nothing of MakeHuman's program is used.
 import json
 import os
 
+import numpy as np
+
 
 class Base:
     """The base mesh in metres: V vertices, F faces of the body as lists of
@@ -71,13 +73,60 @@ class Base:
         return out
 
 
-def triangles(quads, V):
-    """Quads split along their shorter diagonal."""
-    out = []
-    for q in quads:
-        if len(q) == 3:
-            out.append(list(q))
+def divide(X, Qd):
+    """Catmull-Clark: each face in four. Old points first, then one an edge, then one a face."""
+    n, m = len(X), len(Qd)
+    fp = X[Qd].mean(axis=1)
+    e = np.stack([Qd, np.roll(Qd, -1, axis=1)], axis=2).reshape(-1, 2)
+    fe = np.repeat(np.arange(m), 4)
+    key, inv, cnt = np.unique(np.sort(e, axis=1), axis=0, return_inverse=True, return_counts=True)
+    inv = inv.reshape(-1)
+    mid = X[key].mean(axis=1)
+    fsum = np.zeros((len(key), X.shape[1]))
+    np.add.at(fsum, inv, fp[fe])
+    inner = cnt == 2
+    ep = mid.copy()
+    ep[inner] = (2 * mid[inner] + fsum[inner]) / 4
+    val = np.zeros(n)
+    F = np.zeros_like(X)
+    np.add.at(F, Qd.reshape(-1), np.repeat(fp, 4, axis=0))
+    np.add.at(val, Qd.reshape(-1), 1)
+    ev = np.zeros(n)
+    R = np.zeros_like(X)
+    for k in (0, 1):
+        np.add.at(R, key[:, k], mid)
+        np.add.at(ev, key[:, k], 1)
+    v, ev = val[:, None], ev[:, None]
+    vp = (F / v + 2 * R / ev + (v - 3) * X) / v
+    rim = np.zeros(n, bool)
+    rim[key[cnt == 1].reshape(-1)] = True
+    B = np.zeros_like(X)
+    bn = np.zeros(n)
+    for k in (0, 1):
+        np.add.at(B, key[cnt == 1][:, k], mid[cnt == 1])
+        np.add.at(bn, key[cnt == 1][:, k], 1)
+    vp[rim] = B[rim] / bn[rim][:, None] / 2 + X[rim] / 2
+    ei = inv.reshape(m, 4) + n
+    fi = np.arange(m) + n + len(key)
+    out = np.stack([np.stack([Qd[:, k], ei[:, k], fi, ei[:, k - 1]], axis=1) for k in range(4)], axis=1).reshape(-1, 4)
+    return np.concatenate([vp, ep, fp]), out, ei, fi
+
+
+def cut(poly, S):
+    """A polygon (numbers of points of S) into triangles, by the shortest cuts."""
+    n = len(poly)
+    D = lambda i, j: ((S[poly[i]] - S[poly[j]]) ** 2).sum() if (j - i) % n not in (1, n - 1) else 0.0
+    best = {}
+    for span in range(1, n):
+        for i in range(n - span):
+            j = i + span
+            best[i, j] = (0.0, -1) if span == 1 else min((best[i, k][0] + best[k, j][0] + D(i, k) + D(k, j), k) for k in range(i + 1, j))
+    tris, todo = [], [(0, n - 1)]
+    while todo:
+        i, j = todo.pop()
+        k = best[i, j][1]
+        if k < 0:
             continue
-        d = lambda a, b: sum((V[q[a]][k] - V[q[b]][k]) ** 2 for k in range(3))
-        out += [[q[0], q[1], q[2]], [q[0], q[2], q[3]]] if d(0, 2) <= d(1, 3) else [[q[0], q[1], q[3]], [q[1], q[2], q[3]]]
-    return out
+        tris.append([poly[i], poly[k], poly[j]])
+        todo += [(i, k), (k, j)]
+    return tris

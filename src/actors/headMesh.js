@@ -9,17 +9,16 @@
 // collar and kept inside the collar's ring.
 //
 // Every man's head is his own: MakeHuman's targets (one feature each: nose,
-// chin, cheeks, lips, eyes, ears, fat; and the heads of its asian and african
-// men) are added in the amounts headShape works out from the person's
+// chin, cheeks, lips, eyes, ears, fat; how young he is; and the heads of its
+// asian and african men) are added in the amounts headShape works out from the person's
 // parameters (soldierKit.js personParams), and p.face, which names targets
 // itself.
 //
 //   const shape = headShape(params)          // { name: amount } of the targets
 //   const m = headMesh(shape, { coarse })    // coarse: the middle distance's few hundred vertices
 //     m.count; m.positions, m.normals (Float32Array, model space, bind pose); m.index
-//     m.head[i]: 0 the neck .. 1 the head; m.jaw, m.brow, m.hair: 0..1
-//     m.colors[skin]: Float32Array r, g, b for each vertex, 1 = that skin's middle tone
-//       (skin 0 caucasian, 1 asian, 2 african: MakeHuman's skins)
+//     m.head[i]: 0 the neck .. 1 the head; m.ear, m.lip, m.sky (how much of
+//       the sky it sees): 0..1, the same on every man
 //     m.eyes: { L: Vector3, R: Vector3, r }   // the eyeballs' centres and radius
 //   headUV({ coarse }), faceUV(point): where a vertex, or a point, lies in the face's
 //     texture (CELL.face): the same for every man, so lips and brows line up
@@ -39,57 +38,179 @@ const smooth = (a, b, x) => {
   return t * t * (3 - 2 * t);
 };
 const lerp = (a, b, t) => a + (b - a) * t;
+const bump = (x, w) => Math.exp(-((x / w) ** 2));
 
 // The game's head against MakeHuman's (a 1.75 m man's): a little larger.
 export const HEAD_SCALE = 1.05;
 // Where the point between the eyeballs' centres goes (model space).
 const EYES_AT = new THREE.Vector3(HEAD_CENTER.x, HEAD_CENTER.y + 0.001, HEAD_CENTER.z - 0.071);
 // The neck goes down into the collar to here, from the jaw's level.
-const NECK_LOW = 1.43;
+const NECK_LOW = 1.405;
 const NECK_FROM = 1.545;
 
+// The two sides of a face are never the same: moves (metres, x and y) worked
+// out here from where a point is, for the plain head has the same two halves.
+// x: how far from the middle; h: above the eyes; f: 0 the back of the head .. 1 the face.
+const LOPSIDED = {
+  crookedNose: (x, h, f) => [0.003 * f * bump(x, 0.02) * bump(h + 0.034, 0.02), 0],
+  crookedMouth: (x, h, f) => [0.0015 * f * bump(x, 0.035) * bump(h + 0.07, 0.014), 0.055 * x * f * bump(x, 0.035) * bump(h + 0.07, 0.016)],
+  crookedJaw: (x, h, f) => [0.0055 * f * smooth(-0.045, -0.11, h), 0],
+  crookedBrow: (x, h, f) => [0, 0.0035 * f * smooth(0.002, 0.02, x) * bump(h - 0.018, 0.012)],
+};
+
+// The plain head on the game's skeleton, and how far each face shape at its
+// full amount moves each vertex there: worked out once, so that a man's own
+// head is only a sum.
 let D = null;
 function data() {
   if (D) return D;
   const H = HEAD_DATA;
+  const half = H.vertices,
+    mid = H.middle,
+    n = half * 2 - mid;
+  const other = half - mid; // from a vertex of the one side to its mirror image
+  const mirrored = (src, w = 1) => {
+    const o = new Float32Array(n * w);
+    o.set(src);
+    for (let i = mid; i < half; i++) for (let k = 0; k < w; k++) o[(i + other) * w + k] = src[i * w + k];
+    return o;
+  };
+  const share = (s) => mirrored(Float32Array.from(bytes(s), (x) => x / 255));
+  const triangles = (s, count, middle) => {
+    const t = new Uint16Array(bytes(s).buffer);
+    const o = new Uint16Array(t.length * 2);
+    const m = (i) => (i < middle ? i : i + count - middle);
+    o.set(t);
+    for (let i = 0; i < t.length; i += 3) {
+      o[t.length + i] = m(t[i]);
+      o[t.length + i + 1] = m(t[i + 2]);
+      o[t.length + i + 2] = m(t[i + 1]);
+    }
+    return o;
+  };
+  const head = share(H.head);
+  // Turned to face -Z, sized, the point between the eyes on the game's.
+  const s = HEAD_SCALE;
   const raw = new Int16Array(bytes(H.positions).buffer);
-  const base = new Float32Array(raw.length);
-  for (let i = 0; i < raw.length; i++) base[i] = raw[i] / H.steps;
+  const base = mirrored(Float32Array.from(raw, (x) => (x / H.steps) * s), 3);
+  for (let i = 0; i < n; i++) {
+    base[i * 3] = EYES_AT.x + (i < half ? -1 : 1) * base[i * 3];
+    base[i * 3 + 1] += EYES_AT.y;
+    base[i * 3 + 2] = EYES_AT.z - base[i * 3 + 2];
+  }
+  // How much of a face shape each vertex takes. None above the brow: every man
+  // has the plain head's skull, his helmet and cap are made to that one size
+  // (his face, jaw and ears are his own). Little on the neck, which has to stay
+  // inside the collar.
+  const own = new Float32Array(n);
+  for (let i = 0; i < n; i++) own[i] = (1 - smooth(0.045, 0.075, base[i * 3 + 1] - HEAD_CENTER.y)) * lerp(0.1, 1, head[i]);
+  fitNeck(base, head, n);
+
   const blob = bytes(H.targetData);
   const targets = {};
   let at = 0;
-  for (const [name, scale, count, eyeL, eyeR] of H.targets) {
-    const idx = new Uint16Array(blob.buffer.slice(at, at + count * 2));
-    const d = new Int8Array(blob.buffer.slice(at + count * 2, at + count * 5));
-    targets[name] = { idx, d, scale, eyeL, eyeR };
-    at += count * 5;
+  for (const [name, scale, count, listed, spread] of H.targets) {
+    const idx = new Uint16Array(count * 2);
+    const d = new Float32Array(count * 6);
+    const moves = new Int8Array(blob.buffer, at + listed, count * 3);
+    let i = 0,
+      m = 0;
+    const put = (v, x, y, z) => {
+      idx[m] = v;
+      d[m * 3] = x;
+      d[m * 3 + 1] = y;
+      d[m++ * 3 + 2] = z;
+    };
+    for (let j = at, k = 0; k < count; k++) {
+      for (; blob[j] === 255; j++) i += 255;
+      i += blob[j++];
+      const g = scale * s * own[i];
+      const x = -moves[k * 3] * g,
+        y = moves[k * 3 + 1] * g,
+        z = -moves[k * 3 + 2] * g;
+      put(i, x, y, z);
+      if (i >= mid) put(i + other, -x, y, z);
+    }
+    at += listed + count * 3;
+    targets[name] = { idx: idx.subarray(0, m), d: d.subarray(0, m * 3), spread: spread * s };
   }
-  const u8 = (s) => {
-    const b = bytes(s);
-    const f = new Float32Array(b.length);
-    for (let i = 0; i < b.length; i++) f[i] = b[i] / 255;
-    return f;
-  };
-  const col = bytes(H.colors);
-  const colors = [0, 1, 2].map((s) => {
-    const f = new Float32Array(H.vertices * 3);
-    for (let i = 0; i < H.vertices; i++) for (let k = 0; k < 3; k++) f[i * 3 + k] = col[i * 9 + s * 3 + k] / 128;
-    return f;
-  });
+  for (const [name, move] of Object.entries(LOPSIDED)) {
+    const idx = [],
+      d = [];
+    for (let i = 0; i < n; i++) {
+      const x = base[i * 3] - EYES_AT.x,
+        h = base[i * 3 + 1] - EYES_AT.y;
+      const [dx, dy] = move(x, h, own[i] * smooth(0.02, -0.03, base[i * 3 + 2] - HEAD_CENTER.z));
+      if (Math.abs(dx) + Math.abs(dy) > 1e-5) idx.push(i), d.push(dx, dy, 0);
+    }
+    targets[name] = { idx: Uint16Array.from(idx), d: Float32Array.from(d), spread: 0 };
+  }
+  // The ears: what the shape that makes them stand out moves.
+  const ear = new Float32Array(n);
+  {
+    const { idx, d } = targets['earsOut+'];
+    let most = 0;
+    for (let j = 0; j < idx.length; j++) most = Math.max(most, (ear[idx[j]] = Math.hypot(d[j * 3], d[j * 3 + 1], d[j * 3 + 2])));
+    for (let i = 0; i < n; i++) ear[i] /= most;
+  }
+  const few = new Uint16Array(bytes(H.coarse).buffer);
+  const fewMid = few.findIndex((i) => i >= mid);
   D = {
-    n: H.vertices,
+    n,
     base,
     targets,
-    index: new Uint16Array(bytes(H.index).buffer),
-    coarse: new Uint16Array(bytes(H.coarse).buffer),
-    coarseIndex: new Uint16Array(bytes(H.coarseIndex).buffer),
-    head: u8(H.head),
-    jaw: u8(H.jaw),
-    brow: u8(H.brow),
-    hair: u8(H.hair),
-    colors,
+    index: triangles(H.index, half, mid),
+    coarse: Uint16Array.from([...few, ...few.slice(fewMid).map((i) => i + other)]),
+    coarseIndex: triangles(H.coarseIndex, few.length, fewMid),
+    head,
+    ear,
+    lip: share(H.lip),
+    sky: share(H.sky),
   };
   return D;
+}
+
+// The neck: drawn down into the collar and kept inside its ring.
+function fitNeck(pos, head, n) {
+  let low = Infinity,
+    zLow = 0,
+    nLow = 0;
+  for (let i = 0; i < n; i++) low = Math.min(low, pos[i * 3 + 1]);
+  for (let i = 0; i < n; i++)
+    if (pos[i * 3 + 1] < low + 0.02) {
+      zLow += pos[i * 3 + 2];
+      nLow++;
+    }
+  zLow /= nLow;
+  const stretch = (NECK_FROM - NECK_LOW) / (NECK_FROM - low);
+  for (let i = 0; i < n; i++) {
+    let x = pos[i * 3],
+      y = pos[i * 3 + 1],
+      z = pos[i * 3 + 2];
+    if (y >= NECK_FROM || head[i] >= 1) continue;
+    // (Only what is of the neck: the jaw and chin stay as they are.)
+    y = lerp(NECK_FROM - (NECK_FROM - y) * stretch, y, head[i]);
+    const f = smooth(NECK_FROM, 1.5, y) * (1 - head[i]);
+    const t = smooth(1.43, 1.6, y);
+    // (Below the collar it spreads out over the shoulders and the chest, so no
+    // gap shows between a neck and a collar that stands off it.)
+    const wide = smooth(1.482, 1.42, y);
+    const rx = lerp(0.076, 0.0595, Math.sqrt(t)) + 0.034 * Math.max(wide, smooth(1.527, 1.47, y)),
+      rz = lerp(0.07, 0.0625, t) + (z < 0.02 ? 0.03 : 0.014) * wide,
+      cz = lerp(0.025, 0.014, t);
+    z += f * smooth(1.53, 1.46, y) * (cz - zLow);
+    // (Most to the front of each shoulder, where the lapels of an open collar stand away.)
+    const lapel = z < cz ? (0.03 * smooth(1.5, 1.45, y) * 2 * Math.abs(x) * (cz - z)) / (x * x + (z - cz) ** 2 + 1e-9) : 0;
+    const r = Math.hypot(x / (rx + lapel), (z - cz) / (rz + lapel));
+    if (r > 0.97 || y < 1.527) {
+      const k = lerp(1, 0.97 / r, r > 0.97 ? f : f * smooth(1.527, 1.47, y));
+      x *= k;
+      z = cz + (z - cz) * k;
+    }
+    pos[i * 3] = x;
+    pos[i * 3 + 1] = y;
+    pos[i * 3 + 2] = z;
+  }
 }
 
 // The amounts of MakeHuman's targets for a person (soldierKit.js personParams:
@@ -108,13 +229,17 @@ export function headShape(p = {}) {
   pair('chinWidth', s.jaw, 1, 0.07, 0.6);
   pair('chinOut', s.chin, 1.01, 0.06, 0.6);
   pair('chinHeight', s.length, 1, 0.05, 0.5);
-  pair('nose', s.nose, 1, 0.15, 0.7);
-  pair('noseWidth', s.noseW, 1, 0.12, 0.7);
-  pair('noseHump', s.noseHook ?? 0, 0, 1, 0.8);
+  pair('nose', s.nose, 1.07, 0.15, 0.6);
+  pair('noseWidth', s.noseW, 1.05, 0.15, 0.7);
+  pair('noseHump', s.noseHook ?? 0, 0.1, 1, 0.6);
   pair('nosePoint', s.noseBridge, 0.9, 0.3, -0.3);
   pair('noseLength', s.length, 1, 0.05, 0.4);
   pair('cheekBones', s.cheek, 1, 0.25, 0.7);
-  pair('cheeks', 0.4 - (s.gaunt ?? 0), 0, 0.5, 0.7);
+  pair('cheeks', 0.28 - (s.gaunt ?? 0), 0, 0.5, 0.7);
+  // (A little of the boy left in the youngest, no more: at a quarter and over
+  // they were children in helmets.)
+  const young = 0.1 - 0.3 * (p.age ?? 0.3);
+  if (young > 0.005) w.young = young;
   pair('fat', 0.25 - (s.gaunt ?? 0), 0, 0.8, 0.5);
   pair('lips', s.lips, 0.97, 0.22, 0.6);
   pair('mouthWidth', s.width, 1, 0.06, 0.4);
@@ -135,9 +260,6 @@ export function headShape(p = {}) {
   for (const [name, v] of Object.entries(p.face || {})) if (v > 0.01) w[name] = Math.min(1, (w[name] || 0) + v);
   return w;
 }
-
-// Which of MakeHuman's skins a person's color variation comes from.
-export const skinOf = (p = {}) => (p.asian ? 1 : (p.tone ?? 0) >= 5 ? 2 : 0);
 
 // Where each vertex lies in the face's own texture (soldierMaterials.js
 // soldierFace): the same place on every man, whatever his face's shape. u: from
@@ -167,151 +289,105 @@ export function headUV({ coarse = false } = {}) {
   return coarse ? uvs.few : uvs.all;
 }
 
-const cache = new Map();
-export function headMesh(shape = {}, { coarse = false } = {}) {
-  const key = JSON.stringify(shape) + (coarse ? 'c' : '');
-  const hit = cache.get(key);
+// The directions a mesh faces at its vertices, from its triangles.
+export function facing(pos, index, n) {
+  const N = new Float32Array(n * 3);
+  for (let t = 0; t < index.length; t += 3) {
+    const a = index[t] * 3,
+      b = index[t + 1] * 3,
+      c = index[t + 2] * 3;
+    const ux = pos[b] - pos[a],
+      uy = pos[b + 1] - pos[a + 1],
+      uz = pos[b + 2] - pos[a + 2],
+      vx = pos[c] - pos[a],
+      vy = pos[c + 1] - pos[a + 1],
+      vz = pos[c + 2] - pos[a + 2];
+    const x = uy * vz - uz * vy,
+      y = uz * vx - ux * vz,
+      z = ux * vy - uy * vx;
+    N[a] += x;
+    N[a + 1] += y;
+    N[a + 2] += z;
+    N[b] += x;
+    N[b + 1] += y;
+    N[b + 2] += z;
+    N[c] += x;
+    N[c + 1] += y;
+    N[c + 2] += z;
+  }
+  for (let i = 0; i < n * 3; i += 3) {
+    const l = Math.sqrt(N[i] * N[i] + N[i + 1] * N[i + 1] + N[i + 2] * N[i + 2]) || 1;
+    N[i] /= l;
+    N[i + 1] /= l;
+    N[i + 2] /= l;
+  }
+  return N;
+}
+
+// The vertices of the middle distance's head out of a list of all of them.
+const pick = (src, w) => {
+  const c = data().coarse;
+  const o = new Float32Array(c.length * w);
+  for (let i = 0; i < c.length; i++) for (let k = 0; k < w; k++) o[i * w + k] = src[c[i] * w + k];
+  return o;
+};
+let fewOf = null; // (what is the same on every man, for the middle distance)
+
+// A man's own head: { positions, normals, eyes } in full, kept while his other
+// levels of detail are made.
+const own = new Map();
+function ownHead(shape) {
+  const key = JSON.stringify(shape);
+  const hit = own.get(key);
   if (hit) return hit;
   const d = data();
-  // The man's own head, in MakeHuman's space.
-  const P = d.base.slice();
-  const eL = new THREE.Vector3(...HEAD_DATA.eyes[0]),
-    eR = new THREE.Vector3(...HEAD_DATA.eyes[1]);
-  for (const [name, w] of Object.entries(shape)) {
-    const t = d.targets[name];
+  const pos = d.base.slice();
+  let apart = HEAD_DATA.eye[0] * HEAD_SCALE;
+  for (const name in shape) {
+    const t = d.targets[name],
+      w = shape[name];
     if (!t || !w) continue;
-    const k = w * t.scale;
-    for (let j = 0; j < t.idx.length; j++) {
-      const i = t.idx[j] * 3;
-      P[i] += t.d[j * 3] * k;
-      P[i + 1] += t.d[j * 3 + 1] * k;
-      P[i + 2] += t.d[j * 3 + 2] * k;
+    const { idx, d: m } = t;
+    for (let j = 0, k = 0; j < idx.length; j++, k += 3) {
+      const i = idx[j] * 3;
+      pos[i] += m[k] * w;
+      pos[i + 1] += m[k + 1] * w;
+      pos[i + 2] += m[k + 2] * w;
     }
-    eL.add(new THREE.Vector3(...t.eyeL).multiplyScalar(w));
-    eR.add(new THREE.Vector3(...t.eyeR).multiplyScalar(w));
-  }
-  // Onto the game's skeleton: turned to face -Z, sized, and the point between
-  // his own eyes on the game's. (His own: MakeHuman's asian and african men
-  // are of other heights, and their targets carry the whole head down or up.)
-  const s = HEAD_SCALE;
-  const mx = (eL.x + eR.x) / 2,
-    my = (eL.y + eR.y) / 2,
-    mz = (eL.z + eR.z) / 2;
-  const place = (x, y, z, o) => o.set(EYES_AT.x - (x - mx) * s, EYES_AT.y + (y - my) * s, EYES_AT.z - (z - mz) * s);
-  const n = d.n;
-  const pos = new Float32Array(n * 3);
-  const v = new THREE.Vector3();
-  let low = Infinity,
-    zLow = 0,
-    nLow = 0;
-  for (let i = 0; i < n; i++) {
-    place(P[i * 3], P[i * 3 + 1], P[i * 3 + 2], v);
-    pos.set([v.x, v.y, v.z], i * 3);
-    if (v.y < low) low = v.y;
-  }
-  // Above the brow every man has the plain head's skull: his helmet and cap
-  // are made to that one size. (His face, jaw and ears are his own.)
-  if (Object.keys(shape).length) {
-    const plain = headMesh({}).positions;
-    for (let i = 0; i < n; i++) {
-      const k = smooth(0.045, 0.075, plain[i * 3 + 1] - HEAD_CENTER.y);
-      if (k > 0) for (let c = 0; c < 3; c++) pos[i * 3 + c] = lerp(pos[i * 3 + c], plain[i * 3 + c], k);
-    }
-  }
-  for (let i = 0; i < n; i++) {
-    if (pos[i * 3 + 1] < low + 0.02) {
-      zLow += pos[i * 3 + 2];
-      nLow++;
-    }
-  }
-  zLow /= nLow;
-  // The neck: drawn down to the collar, and kept inside the collar's ring
-  // (the ring the old neck was built to: about 40 cm round at the top, wider
-  // into the shoulders).
-  const stretch = (NECK_FROM - NECK_LOW) / (NECK_FROM - low);
-  for (let i = 0; i < n; i++) {
-    let x = pos[i * 3],
-      y = pos[i * 3 + 1],
-      z = pos[i * 3 + 2];
-    if (y >= NECK_FROM || d.head[i] >= 1) continue;
-    // (Only what is of the neck: the jaw and chin stay as they are.)
-    y = lerp(NECK_FROM - (NECK_FROM - y) * stretch, y, d.head[i]);
-    const f = smooth(NECK_FROM, 1.5, y) * (1 - d.head[i]);
-    const t = smooth(1.43, 1.6, y);
-    const rx = lerp(0.08, 0.0635, Math.sqrt(t)),
-      rz = lerp(0.071, 0.064, t),
-      cz = lerp(0.025, 0.014, t);
-    z += f * smooth(1.53, 1.46, y) * (cz - zLow);
-    const r = Math.hypot(x / rx, (z - cz) / rz);
-    if (r > 0.97) {
-      const k = lerp(1, 0.97 / r, f);
-      x *= k;
-      z = cz + (z - cz) * k;
-    }
-    pos.set([x, y, z], i * 3);
-  }
-  const index = d.index;
-  const normals = new Float32Array(n * 3);
-  const a = new THREE.Vector3(),
-    b = new THREE.Vector3(),
-    c = new THREE.Vector3();
-  for (let t = 0; t < index.length; t += 3) {
-    a.fromArray(pos, index[t] * 3);
-    b.fromArray(pos, index[t + 1] * 3).sub(a);
-    c.fromArray(pos, index[t + 2] * 3).sub(a);
-    // (Turned round by a mirror in x and z: a turn, so the winding holds.)
-    b.cross(c);
-    for (let k = 0; k < 3; k++) {
-      const i = index[t + k] * 3;
-      normals[i] += b.x;
-      normals[i + 1] += b.y;
-      normals[i + 2] += b.z;
-    }
-  }
-  for (let i = 0; i < n; i++) {
-    a.fromArray(normals, i * 3).normalize();
-    normals.set([a.x, a.y, a.z], i * 3);
+    apart += t.spread * w;
   }
   const eyes = {
-    L: place(eL.x, eL.y, eL.z, new THREE.Vector3()),
-    R: place(eR.x, eR.y, eR.z, new THREE.Vector3()),
-    r: HEAD_DATA.eyes[2] * s,
+    L: new THREE.Vector3(EYES_AT.x - apart, EYES_AT.y, EYES_AT.z),
+    R: new THREE.Vector3(EYES_AT.x + apart, EYES_AT.y, EYES_AT.z),
+    r: HEAD_DATA.eye[1] * HEAD_SCALE,
   };
-  let out = {
-    count: n,
-    positions: pos,
-    normals,
-    index,
-    head: d.head,
-    jaw: d.jaw,
-    brow: d.brow,
-    hair: d.hair,
-    colors: d.colors,
-    eyes,
-  };
-  if (coarse) {
-    // Some of the same vertices, with their own triangles.
-    const pick = (src, w) => {
-      const o = new Float32Array(d.coarse.length * w);
-      for (let i = 0; i < d.coarse.length; i++) for (let k = 0; k < w; k++) o[i * w + k] = src[d.coarse[i] * w + k];
-      return o;
-    };
-    out = {
-      count: d.coarse.length,
-      positions: pick(pos, 3),
-      normals: pick(normals, 3),
-      index: d.coarseIndex,
-      head: pick(d.head, 1),
-      jaw: pick(d.jaw, 1),
-      brow: pick(d.brow, 1),
-      hair: pick(d.hair, 1),
-      colors: d.colors.map((c3) => pick(c3, 3)),
-      eyes,
-    };
-  }
-  if (cache.size > 64) cache.delete(cache.keys().next().value);
-  cache.set(key, out);
+  const out = { positions: pos, normals: facing(pos, d.index, d.n), eyes };
+  // (The plain head, asked for first, is the one everything is measured by.)
+  if (own.size > 8) own.delete([...own.keys()].find((k) => k !== '{}'));
+  own.set(key, out);
   return out;
+}
+export function headMesh(shape = {}, { coarse = false } = {}) {
+  const d = data();
+  const { positions, normals, eyes } = ownHead(shape);
+  if (!coarse) return { count: d.n, positions, normals, index: d.index, head: d.head, ear: d.ear, lip: d.lip, sky: d.sky, eyes };
+  // Some of the same vertices, with their own triangles.
+  fewOf ??= { count: d.coarse.length, index: d.coarseIndex, head: pick(d.head, 1), ear: pick(d.ear, 1), lip: pick(d.lip, 1), sky: pick(d.sky, 1) };
+  // (They face half as the fine head does there, half as their own triangles:
+  // a point in a fold would otherwise shade the whole of the big ones round it.)
+  const pos = pick(positions, 3);
+  const nor = pick(normals, 3),
+    own = facing(pos, d.coarseIndex, d.coarse.length);
+  for (let i = 0; i < nor.length; i += 3) {
+    const x = nor[i] + own[i],
+      y = nor[i + 1] + own[i + 1],
+      z = nor[i + 2] + own[i + 2];
+    const l = Math.hypot(x, y, z) || 1;
+    nor[i] = x / l;
+    nor[i + 1] = y / l;
+    nor[i + 2] = z / l;
+  }
+  return { ...fewOf, positions: pos, normals: nor, eyes };
 }
 
 // How far the plain head's skull reaches from its upright axis (through
@@ -358,11 +434,12 @@ function measure(m, raw, rows) {
       const k = ((Math.round((Math.atan2(ex, -dz) / (2 * Math.PI)) * TH) % TH) + TH) % TH;
       raw[j][k] = Math.max(raw[j][k], Math.hypot(ex, dz));
     };
-    const S = 5;
     for (let t = 0; t < m.index.length; t += 3) {
       const a = m.index[t] * 3,
         b = m.index[t + 1] * 3,
         c = m.index[t + 2] * 3;
+      const long = (i, j) => Math.hypot(P[i] - P[j], P[i + 1] - P[j + 1], P[i + 2] - P[j + 2]);
+      const S = Math.max(1, Math.ceil(Math.max(long(a, b), long(b, c), long(c, a)) / 0.002));
       for (let u = 0; u <= S; u++)
         for (let v = 0; u + v <= S; v++) {
           const wa = u / S,

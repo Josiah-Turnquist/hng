@@ -303,7 +303,11 @@ const GLSL = {
       rough = 0.58 + 0.14 * fine + 0.1 * pore;
       metal = 0.0;
       height = -pore * 0.00007 + fine * 0.00005;
-      alpha = 1.0;
+      // Alpha: the hairs of a forearm, lying down along it (FRAG_MAP).
+      float hx = uv.x + 0.012 * sin(uv.y * 6.2832) + 0.006 * sin(uv.y * 18.85 + 1.0);
+      float h1 = vnoise(vec2(hx * 260.0, uv.y * 12.0), vec2(260.0, 12.0), 415.0);
+      float h2 = vnoise(vec2((uv.x - 0.015 * sin(uv.y * 6.2832 + 2.0)) * 230.0, uv.y * 10.0), vec2(230.0, 10.0), 416.0);
+      alpha = max(smoothstep(0.55, 0.9, h1), smoothstep(0.55, 0.92, h2));
     }`,
   soldierFace: /* glsl */ `
     // Half a head in a fixed layout (the other half is its mirror): u from the
@@ -372,8 +376,8 @@ const GLSL = {
       float inL = smoothstep(0.155, 0.135, u);
       float lipH = 0.042 * sqrt(max(0.0, 1.0 - pow(u / 0.145, 2.0)));
       float lip = inL * smoothstep(1.0, 0.8, abs(v - ly) / max(lipH, 0.001));
-      t *= 1.0 - 0.72 * inL * fcL(v - ly, v > ly ? 0.0045 : 0.0085);
-      t *= 1.0 - 0.45 * fcG(uv, vec2(0.147, 0.3), vec2(0.01, 0.009));
+      t *= 1.0 - 0.45 * inL * fcL(v - ly, v > ly ? 0.0045 : 0.0075);
+      t *= 1.0 - 0.3 * fcG(uv, vec2(0.147, 0.3), vec2(0.01, 0.009));
       float lc = vnoise(vec2(mm.x * 1.1, mm.y * 0.1), vec2(4096.0), 811.0);
       t *= 1.0 - lip * 0.1 * smoothstep(0.5, 0.9, lc);
       h -= lip * 0.2 * smoothstep(0.4, 0.95, lc);
@@ -408,7 +412,7 @@ const GLSL = {
       float nk = smoothstep(0.17, 0.14, v + 0.1 * smoothstep(0.25, 0.6, u) * step(v, 0.4) - 0.14 * smoothstep(0.3, 0.65, u)) * smoothstep(0.05, 0.08, v);
       float cd = u - mix(0.1, 0.66, smoothstep(0.05, 0.31, v));
       float cord = nk * fcL(cd, 0.045);
-      float pit = nk * fcL(cd + 0.085, 0.04);
+      float pit = nk * fcL(cd + 0.085, 0.04) * smoothstep(0.02, 0.1, u); // (not down the middle of the throat)
       float apple = fcG(uv, vec2(0.0, 0.118), vec2(0.035, 0.02));
       t *= 1.0 + 0.05 * cord - 0.13 * pit + 0.05 * apple;
       h += 2.6 * cord - 1.2 * pit + 3.0 * apple;
@@ -438,6 +442,8 @@ const GLSL = {
       float c2 = fcHairs(sway, mm.y, 2.6, 18.0, 843.0);
       float scalp = clamp(0.62 * c1 + 0.38 * c2, 0.0, 1.0);
       // (Between the brow's part of the picture and the scalp's a bare strip, or one would run into the other.)
+      // (At the back of the head a texel is several millimetres wide: no strands.)
+      scalp = mix(scalp, 0.52, smoothstep(0.93, 0.99, u));
       float hair = mix(scalp * max(smoothstep(0.445, 0.46, u), smoothstep(0.8, 0.812, v)), brow, inBrow);
       h += (1.0 - inBrow) * scalp * 0.3;
       // Stubble: the beard's ground from the sideburns down the jaw to the
@@ -527,8 +533,8 @@ const GLSL = {
   soldierHand: /* glsl */ `
     // The skin of a bare hand in a fixed layout (buildHand sets the UVs): the
     // palm and the back of the hand in u 0.01-0.49, round the hand from the
-    // little-finger edge (0.13 palm, 0.25 thumb edge, 0.37 back) and v from the
-    // wrist (0) to the knuckles (1); the five fingers in strips of 0.1 from
+    // little-finger edge (0.13 palm, 0.25 thumb edge, 0.37 back) and v from
+    // 4.5 cm above the wrist (0; 0.33 the wrist) to the knuckles (1); the five fingers in strips of 0.1 from
     // u 0.5 (thumb first), round the finger (0 pad, 0.5 nail side) and v from
     // the root (0) through the knuckle (0.19) and the joints (0.52, 0.76) to
     // the tip (0.94) and its rounded end. Creases of the palm and the joints, wrinkles over the knuckles,
@@ -542,8 +548,10 @@ const GLSL = {
       rough = 0.56;
       if (uv.x < 0.5) {
         float U = clamp((uv.x - 0.01) / 0.48, 0.0, 1.0);
-        float V = clamp((uv.y - 0.005) / 0.99, 0.0, 1.0);
-        vec2 mm = vec2(U * 200.0, V * 102.0);
+        // (0 the wrist, 1 the knuckles; the last third is the start of the forearm.)
+        float V = 1.5 * clamp((uv.y - 0.005) / 0.99, 0.0, 1.0) - 0.5;
+        vec2 mm = vec2(U * 200.0, V * 92.5) + 100.0;
+        rough = mix(0.67, 0.56, smoothstep(-0.4, 0.1, V)); // (as the forearm's skin where it meets it)
         float fine = vnoise(mm * 1.1, vec2(4096.0), 601.0);
         float mott = vnoise(mm * 0.12, vec2(4096.0), 602.0);
         tint *= (0.96 + 0.08 * fine) * (0.94 + 0.12 * mott);
@@ -627,7 +635,7 @@ const GLSL = {
         tint *= mix(vec3(1.0), vec3(1.03, 0.97, 0.95), pad * smoothstep(0.8, 0.93, V));
       }
       float cr = clamp(crease, 0.0, 1.0);
-      tint *= 1.0 - 0.5 * cr;
+      tint *= 1.0 - 0.36 * cr;
       albedo = vec3(0.5) * tint;
       height = h - cr * 0.0012;
       metal = 0.0;
@@ -1169,7 +1177,8 @@ const FRAG_MAP = /* glsl */ `
   float sEyeAA = length( fwidth( vSUv ) );
   bool sEye = sc == ${CELL.eye};
   bool sFace = sc == ${CELL.face};
-  sGloss = sFace ? 0.0 : vSGloss;
+  // (On a face and a bare arm it is how much hair grows there.)
+  sGloss = sFace || sc == ${CELL.skin} ? 0.0 : vSGloss;
   sOwnColor = sFace || sEye;
   if ( sEye ) sc = ${CELL.skin};
   if ( sc >= ${CAMO_BASE} ) {
@@ -1208,7 +1217,8 @@ ${FRAG_FACE}
   } else if ( sEye ) {
 ${FRAG_EYE}
   } else {
-    diffuseColor *= sTexel;
+    diffuseColor.rgb *= sTexel.rgb;
+    if ( sc == ${CELL.skin} ) diffuseColor.rgb *= 1.0 - vec3( 0.2, 0.25, 0.28 ) * sTexel.a * vSGloss;
     diffuseColor.rgb *= sDirtOn;
   }
   if ( sBag ) {
@@ -1246,10 +1256,8 @@ ${FRAG_EYE}
   diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 0.86, 0.79, 0.74 ), sSkin );
   // Folds and creases: a coarser layer on the garment cloths (wool, cotton,
   // herringbone, camouflage; less on canvas and knit).
-  // (On skin the same layer, much finer, makes the creases over knuckles and
-  // wrists, where the joints bend.)
   vec4 wr = uSCells[ ${CELL.wrinkle} ];
-  vec2 wt = vSUv * wr.w * ( sc == 10 ? 7.0 : 1.0 );
+  vec2 wt = vSUv * wr.w;
   vec2 wsz = vec2( wr.z, wr.z * ${(COLS / ROWS).toFixed(6)} );
   vec2 wspan = wsz * ( 1.0 - 2.0 * pad );
   sWrUv = wr.xy + wsz * pad + fract( wt ) * wspan;
@@ -1260,9 +1268,9 @@ ${FRAG_EYE}
   sWDx = wx;
   sWDy = wy;
   float wk = sc <= 2 ? 1.0 : ( sc == 3 || sBag ) ? 0.6 : sc == 5 ? 0.3 : ( sc >= 12 && sc <= 14 ) ? 1.0 : 0.0;
-  // (Faint on skin: the hands and faces have their shapes in the mesh; strong,
-  // it read as scars across the wrists and knuckles.)
-  sCrease = sEye ? 0.0 : sc == 10 ? 0.16 * smoothstep( 0.4, 1.0, vSCrease ) : wk * vSCrease;
+  // (None on skin: hands, arms and faces have their shapes in the mesh and their
+  // creases in their own pictures.)
+  sCrease = wk * vSCrease;
   if ( sCrease > 0.001 ) {
     sCav = mix( 1.0, textureGrad( map, sWrUv, sWDx, sWDy ).r * 2.0, min( 1.0, sCrease ) );
     diffuseColor.rgb *= sCav;

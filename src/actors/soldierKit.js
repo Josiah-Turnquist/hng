@@ -918,11 +918,12 @@ export function personParams(faction, rng) {
   // (Less orange than the swatches: under warm light and the filmic tone
   // curve they came out like a tan in a bottle.)
   skin.offsetHSL(0, dark ? -0.16 : -0.1, -0.015);
-  const hair = new THREE.Color(HAIR[hairI]).multiplyScalar(0.85 + 0.3 * r());
+  const hair = new THREE.Color(HAIR[hairI]).multiplyScalar(0.85 + 0.3 * r()).offsetHSL(0, hairI > 3 ? -0.12 : -0.04, 0);
   const eyeI = dark || asian || tone === 4 ? (rng() < 0.3 ? 0 : 3) : pickWeighted(rng, hairI === 4 || hairI === 6 ? [1, 3, 1.2, 0.2, 1.6, 0.8, 2.5] : [3, 2, 1.2, 1.2, 1.2, 1.2, 1]);
-  // How old he is (0: eighteen .. 1: thirty-five and looking it), and how worn out.
-  const age = r() ** 1.3;
-  const tired = 0.15 + 0.85 * r();
+  // How old he is (0: eighteen .. 1: thirty-five and looking it; most were in
+  // their early twenties), and how worn out.
+  const age = r() ** 2.4;
+  const tired = 0.1 + 0.7 * r();
   const look = {
     tone,
     asian,
@@ -963,7 +964,7 @@ export function personParams(faction, rng) {
       earSize: 0.92 + r() * 0.16,
       earOut: 0.6 + r() * 0.9,
       skull: 0.96 + r() * 0.07,
-      gaunt: 0.15 + r() * 0.85,
+      gaunt: r() * (0.3 + 0.7 * age),
     },
   };
   look.face = faceOf(r, look);
@@ -989,34 +990,38 @@ function faceOf(r, { age, tired, asian }) {
   else if (kind < 0.4) add('wedge', much);
   else if (kind < 0.52) add('diamond', much * 0.6);
   else if (kind < 0.64) add('round', much * 0.55);
-  add('fat-', 0.1 + 0.4 * r());
+  add('fat-', (0.05 + 0.35 * r()) * age);
   either('jawBones', 0.35);
-  add('chinPoint', r() < 0.3 ? 0.4 * r() : 0);
+  add('chinPoint', r() < 0.3 ? 0.25 * r() : 0);
   add('chinCleft', r() < 0.25 ? 0.5 + 0.5 * r() : 0);
-  add('cheekHollow', 0.6 * r() * r());
+  add('cheekHollow', (0.1 + 0.6 * age) * r() * r());
   add('underbite', r() < 0.15 ? 0.35 * r() : 0);
   // The set of it.
   const set = r();
   const how = 0.5 + 0.5 * r();
-  if (set < 0.3) {
-    // Grim: the mouth shut hard, the brows down.
-    add('browsDown', 0.28 * how);
-    add('lipsTight', 0.25 * how);
-    add('mouthDown', 0.3 * how);
-  } else if (set < 0.5) {
-    // Hard: eyes narrowed against the light.
-    add('browsDown', 0.36 * how);
+  if (set < 0.14) {
+    // Grim: the mouth shut hard, the brows down. (More so on an older man.)
+    add('browsDown', (0.16 + 0.14 * age) * how);
+    add('lipsTight', 0.2 * how);
+    add('mouthDown', 0.2 * how);
+  } else if (set < 0.26) {
+    // Eyes narrowed against the light.
+    add('browsDown', 0.14 * how);
     add('squint', 0.25 * how);
-  } else if (set < 0.72) {
+  } else if (set < 0.52) {
     // Worn out: heavy lids, brows drawn up in the middle.
-    add('browsWorry', 0.45 * how);
+    add('browsWorry', 0.4 * how);
     add('lidHeavy', 0.35 * how);
-    add('mouthDown', 0.25 * how);
-  } else if (set < 0.82) {
+    add('mouthDown', 0.12 * how);
+  } else if (set < 0.64) {
     // Half amused.
-    add('mouthUp', 0.45 * how);
-    add('squint', 0.25 * how);
-  } else add('browsDown', 0.08 * how);
+    add('mouthUp', 0.4 * how);
+    add('squint', 0.12 * how);
+  } else {
+    // Calm, or a little anxious.
+    add('browsWorry', 0.28 * (how - 0.5));
+    add('mouthUp', 0.12 * how);
+  }
   either('brow', 0.4, 'High', 'Low');
   // Eyes.
   either('eyeOpen', asian ? 0.15 : 0.35);
@@ -1026,13 +1031,13 @@ function faceOf(r, { age, tired, asian }) {
   add('eyeBags', 0.25 * r() + 0.4 * tired * age);
   // Nose.
   if (!asian) either('noseBend', 0.45);
-  add('noseGreek', r() < 0.2 ? 0.5 * r() : 0);
-  add('noseFlare', 0.4 * r());
+  add('noseGreek', r() < 0.2 ? 0.35 * r() : 0);
+  add('noseFlare', 0.2 * r());
   either('noseTip', 0.45);
   // (Not far: with a long nose besides, it ends in a spike.)
   either('noseDeep', 0.12);
-  add('noseDeep-', asian ? 0 : 0.12);
-  either('noseBridge', 0.7);
+  add('noseDeep-', asian ? 0 : 0.25);
+  either('noseBridge', 0.5);
   // Mouth.
   either('upperLip', asian ? 0.1 : 0.3);
   either('lowerLip', asian ? 0.1 : 0.25);
@@ -1042,8 +1047,8 @@ function faceOf(r, { age, tired, asian }) {
   add('earSquare', 0.5 * r());
   add('earBack', 0.3 * r());
   // Years: the face settles and the lines from nose to mouth deepen.
-  add('age+', 0.1 + 0.75 * age);
-  add('laughLines', 0.55 * age);
+  add('age+', 0.8 * Math.max(0, age - 0.15));
+  add('laughLines', 0.6 * Math.max(0, age - 0.1));
   // No face is the same on both sides.
   add('crookedNose', 0.5 * r() * r());
   add('crookedMouth', 0.5 * r() * r());
@@ -1058,16 +1063,10 @@ export function buildPerson(params, lod = 0, info = {}) {
   const skin = new SkinBuilder(1);
   skin.lowPoly = lod === 2;
   skin.lod = lod;
-  const helmet = info.headgear === 'helmet' || info.headgear === 'tank';
-  buildHead(skin, params, { lod, helmet, cap: info.headgear === 'cap', earsIn: info.headgear === 'tank' });
-  buildNeck(skin, { lod, person: params });
-  // The head and neck are shaded by the body, the collar and the headgear
-  // (the hands are on the gun, so not by where they hang in the bind pose).
-  skin.bakeSphereAO(info.spheres || bodySpheres(info.headgear), lod === 2 ? 0.35 : 0.75, 0, skin.count, { inside: 'edge' });
-  for (const s of [-1, 1]) buildHand(skin, s, { lod, skin: params.skin, glove: info.gloves, dirt: params.dirt });
-  if (info.rolled) for (const s of [-1, 1]) buildForearm(skin, s, { lod, skin: params.skin, from: info.rolled - 0.03 });
-  // Creases where fingers, lids and ears touch.
-  if (lod === 0) skin.bakeContact(0.012, 0.45);
+  buildHead(skin, params, { lod, info });
+  buildNeck(skin, { lod, person: params, info });
+  for (const s of [-1, 1]) buildHand(skin, s, { lod, person: params, glove: info.gloves });
+  if (info.rolled) for (const s of [-1, 1]) buildForearm(skin, s, { lod, person: params, from: info.rolled - 0.03 });
   return skin;
 }
 
