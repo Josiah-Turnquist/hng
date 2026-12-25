@@ -75,6 +75,32 @@ function faceShape(p) {
   };
 }
 
+// The nose, by height (over the length of the face): how far it stands out, and half its width.
+const NOSE_OUT = [
+  // (The underside is a short step, not a long shelf: lit from above, a
+  // long one was a dark patch over the lip, like a small moustache.)
+  [-0.056, 0.003],
+  [-0.05, 0.0075],
+  [-0.045, 0.0145],
+  [-0.04, 0.0195],
+  [-0.034, 0.021],
+  [-0.026, 0.0188],
+  [-0.016, 0.0152],
+  [-0.006, 0.011],
+  [0.004, 0.0065],
+  [0.012, 0.0035],
+  [0.02, 0.0012],
+  [0.028, 0.0],
+];
+const NOSE_HALF = [
+  [-0.05, 0.0105],
+  [-0.042, 0.0158],
+  [-0.034, 0.0148],
+  [-0.02, 0.0115],
+  [0.0, 0.0095],
+  [0.02, 0.0095],
+];
+
 // Feature offsets toward the front (meters, + = forward) at face point (x, y).
 function faceRelief(f, x, y) {
   const ax = Math.abs(x);
@@ -83,36 +109,14 @@ function faceRelief(f, x, y) {
   {
     const ny = y / f.length;
     const prof = interpRows(
-      [
-        // (The underside is a short step, not a long shelf: lit from above, a
-        // long one was a dark patch over the lip, like a small moustache.)
-        [-0.056, 0.003],
-        [-0.05, 0.0075],
-        [-0.045, 0.0145],
-        [-0.04, 0.0195],
-        [-0.034, 0.021],
-        [-0.026, 0.0188],
-        [-0.016, 0.0152],
-        [-0.006, 0.011],
-        [0.004, 0.0065],
-        [0.012, 0.0035],
-        [0.02, 0.0012],
-        [0.028, 0.0],
-      ],
+      NOSE_OUT,
       Math.max(-0.056, Math.min(0.028, ny)),
     )[1];
     const hook = f.noseHook * 0.003 * Math.exp(-(((ny + 0.016) / 0.012) ** 2));
     const bridge = lerp(0.55, 1, f.noseBridge) * (ny > -0.03 ? 1 : 1) ;
     const depth = (prof * (ny > -0.026 ? bridge : 1) + hook) * f.nose;
     const hw = interpRows(
-      [
-        [-0.05, 0.0105],
-        [-0.042, 0.0158],
-        [-0.034, 0.0148],
-        [-0.02, 0.0115],
-        [0.0, 0.0095],
-        [0.02, 0.0095],
-      ],
+      NOSE_HALF,
       Math.max(-0.05, Math.min(0.02, ny)),
     )[1] * f.noseW;
     const r = ax / hw;
@@ -239,10 +243,10 @@ export function buildHead(b, p, { lod = 0, info = {} } = {}) {
   b.paint(p.skin);
   const ths = HEAD_ANGLES,
     ys = HEAD_HEIGHTS;
-  const at = new THREE.Vector3();
+  const uvs = [];
   b.colorFn = headPainter(b, p, helmet);
   b.part();
-  b.grid(ths, ys, (th, y, out) => headPoint(f, th, y, out), { center: HC.clone().add(V(0, 0, 0.01)), wrapU: true, uv: (i, j) => faceUV(headPoint(f, ths[i], ys[j], at)) });
+  b.grid(ths, ys, (th, y, out) => uvs.push(faceUV(headPoint(f, th, y, out))), { center: HC.clone().add(V(0, 0, 0.01)), wrapU: true, uv: (i, j) => uvs[j * ths.length + i] });
   b.colorFn = null;
   // Ears.
   for (const s of [-1, 1]) buildEar(b, s, f, p);
@@ -269,21 +273,45 @@ function shadeByBody(b, info, strength, from = 0) {
 // kept as lists (o: pos, nor, uv, si, sw, mat, idx), and only colors are worked
 // out for each. col: r, g, b a vertex.
 function put(b, o, col, pos = o.pos, nor = o.nor, mat = o.mat) {
-  const base = b.count;
-  const cat = (a, l) => {
-    for (let i = 0; i < l.length; i++) a.push(l[i]);
-  };
-  cat(b.pos, pos);
-  cat(b.nor, nor);
-  cat(b.uv, o.uv);
-  cat(b.col, col);
-  cat(b.si, o.si);
-  cat(b.sw, o.sw);
-  cat(b.mat, mat);
+  const base = b.count,
+    n = pos.length / 3,
+    idx = o.idx;
+  const from = { pos, nor, uv: o.uv, col, si: o.si, sw: o.sw, mat };
   b.part();
-  for (let i = 0; i < pos.length; i += 3) b.prim.push(b.primId);
-  for (let i = 0; i < o.idx.length; i++) b.idx.push(base + o.idx[i]);
+  if (b.fast) {
+    while (b.prim.length < base + n || b.idx.length < b.ni + idx.length) b._longer();
+    for (const k in from) b[k].set(from[k], base * (from[k].length / n));
+    b.prim.fill(b.primId, base, base + n);
+    const to = b.idx;
+    for (let i = 0, q = b.ni; i < idx.length; i++) to[q++] = base + idx[i];
+    b.n = base + n;
+    b.ni += idx.length;
+    return;
+  }
+  for (const k in from) for (let i = 0, a = b[k], l = from[k]; i < l.length; i++) a.push(l[i]);
+  for (let i = 0; i < n; i++) b.prim.push(b.primId);
+  for (let i = 0; i < idx.length; i++) b.idx.push(base + idx[i]);
 }
+// The lists of a small builder, as put() takes them.
+const listsOf = (w) => ({ pos: new Float32Array(w.pos), nor: new Float32Array(w.nor), uv: new Float32Array(w.uv), si: new Uint8Array(w.si), sw: new Float32Array(w.sw), idx: new Uint16Array(w.idx), n: w.count });
+// Lists of numbers that are only needed until put() has copied them, used again
+// for the next man: `n` long, their numbers whatever was left in them.
+const spare = {};
+function scratch(name, n) {
+  if (!(spare[name]?.length >= n)) spare[name] = new Float32Array(n);
+  return spare[name].subarray(0, n);
+}
+
+// Men whose heads and hands are made of the same parts have the same texture
+// places, bones and triangles in them, whoever they are (soldierStore.js keeps
+// them once): the name of the set, or null if this man's are his own (far off
+// they are cut to his face, and without headgear his hair is).
+export function personKind(lod, info) {
+  const { headgear, gloves, rolled } = info;
+  if (lod > 1 || !(headgear === 'helmet' || headgear === 'tank' || headgear === 'cap')) return null;
+  return `${lod}|${headgear === 'cap' ? 'cap' : 'helmet'}|${gloves ? 'gloves' : ''}|${rolled ? armFrom(rolled - 0.03) : ''}`;
+}
+const armFrom = (from) => from.toFixed(3);
 
 // What is the same on every man's head at a level of detail: where it lies in
 // its picture, the bones it moves with, and how much each vertex takes of the
@@ -396,19 +424,31 @@ function headLook(lod) {
 }
 
 // How the kit shades the head, for each outfit once (on the plain head: the
-// same for every man in it to within a shade nobody could tell).
-const KIT_SHADE = new WeakMap();
+// same for every man in it to within a shade nobody could tell). What the body
+// and headgear hide of the sky is kept for all outfits, what the clothes hide
+// for all with those clothes: only the gear is new each time.
+const KIT_SHADE = new WeakMap(); // the outfit's info, and each set of clothes' spheres -> [by level of detail]
+const BODY_SHADE = {};
 function kitShade(info, lod) {
-  let kept = KIT_SHADE.get(info);
-  if (!kept) KIT_SHADE.set(info, (kept = []));
-  if (kept[lod]) return kept[lod];
   const M = headMesh({}, { coarse: lod > 0 });
+  const n = M.count;
   const w = new SkinBuilder(1);
   w.pos = M.positions;
   w.nor = M.normals;
-  w.col = new Float32Array(M.count * 3).fill(1);
-  shadeByBody(w, info, 0.75);
-  return (kept[lod] = Float32Array.from({ length: M.count }, (_, i) => w.col[i * 3]));
+  const light = (spheres) => w.sphereLight(new Float32Array(n).fill(1), spheres, 0, n, 'edge');
+  const once = (of, make) => {
+    let kept = KIT_SHADE.get(of);
+    if (!kept) KIT_SHADE.set(of, (kept = []));
+    return (kept[lod] ??= make());
+  };
+  return once(info, () => {
+    const [body, clothes, gear] = info.sphereSets || [info.spheres || bodySpheres(info.headgear), [], []];
+    const vis = light(gear);
+    const a = info.sphereSets ? (BODY_SHADE[`${info.headgear}|${lod}`] ??= light(body)) : light(body),
+      c = once(clothes, () => light(clothes));
+    for (let i = 0; i < n; i++) vis[i] = 1 - 0.75 * (1 - vis[i] * a[i] * c[i]);
+    return vis;
+  });
 }
 
 // The sculpted head and neck (headMesh.js: MakeHuman's, shaped for this man).
@@ -441,8 +481,8 @@ function buildSculptedHead(b, p, { lod = 0, info = {} } = {}) {
   const gaunt = p.shape?.gaunt ?? 0;
   const T = [tan.r, tan.g, tan.b],
     LIP = [lipC.r, lipC.g, lipC.b];
-  const col = new Float32Array(n * 3),
-    mat = new Float32Array(n * 2);
+  const col = scratch('col', n * 3),
+    mat = scratch('mat', n * 2);
   const pos = earsIn ? P.slice() : P;
   const recede = (p.recede || 0) * 0.016,
     sides = p.sides ?? 0.8;
@@ -500,38 +540,44 @@ function buildSculptedHead(b, p, { lod = 0, info = {} } = {}) {
     put(b, { uv: pick(L.uv, 2), si: pick(L.si, 4), sw: pick(L.sw, 4), idx }, pick(col, 3), out, pick(N, 3), pick(mat, 2));
   }
   const from = b.count;
-  b.material(CELL.skin);
-  b.bones(B.head);
   for (const c of [M.eyes.L, M.eyes.R]) {
-    if (lod > 0) {
-      // The middle distance: a flat lens of an eye in the few-sided socket,
-      // with the same white and iris drawn on it.
-      b.material(CELL.eye);
-      b.paint(p.eyeColor);
-      b.part();
-      const [ex, ey, ez] = [0.0155, 0.0088, 0.0066];
-      const us = [0, 1, 2, 3, 4, 5, 6].map((i) => i / 6),
-        vs = [0, 0.25, 0.5, 0.75, 1];
-      const on = (u, v) => [Math.sin(v * PI) * Math.sin(u * 2 * PI) * ex, Math.cos(v * PI) * ey, -Math.sin(v * PI) * Math.cos(u * 2 * PI) * ez];
-      b.grid(us, vs, (u, v, o) => o.set(...on(u, v)).add(V(c.x, c.y - 0.0005, c.z - M.eyes.r * 0.47)), { center: V(c.x, c.y, c.z), wrapU: true, uv: (i, j) => on(us[i], vs[j]).slice(0, 2).map((q) => q / M.eyes.r) });
-    } else buildEyeball(b, c, M.eyes.r * 0.99, p.eyeColor);
+    const eye = kept(`eye|${lod}`, () => (lod > 0 ? flatEye(M.eyes.r) : eyeball(M.eyes.r * 0.99)));
+    const at = scratch('eye', eye.n * 3);
+    for (let i = 0; i < eye.n * 3; i += 3) {
+      at[i] = c.x + eye.pos[i];
+      at[i + 1] = c.y + eye.pos[i + 1];
+      at[i + 2] = c.z + eye.pos[i + 2];
+    }
+    put(b, eye, oneColor(eye.n, p.eyeColor), at);
   }
   shadeByBody(b, info, 0.75, from);
-  b.material(CELL.skin);
 }
 
+// The eyes, about their own middle: the same on every man, but for their color.
+// The middle distance: a flat lens of an eye in the few-sided socket, with the
+// same white and iris drawn on it.
+function flatEye(r) {
+  const b = new SkinBuilder(1);
+  b.bones(B.head);
+  const [ex, ey, ez] = [0.0155, 0.0088, 0.0066];
+  const us = [0, 1, 2, 3, 4, 5, 6].map((i) => i / 6),
+    vs = [0, 0.25, 0.5, 0.75, 1];
+  const on = (u, v) => [Math.sin(v * PI) * Math.sin(u * 2 * PI) * ex, Math.cos(v * PI) * ey, -Math.sin(v * PI) * Math.cos(u * 2 * PI) * ez];
+  b.grid(us, vs, (u, v, o) => o.set(...on(u, v)).add(V(0, -0.0005, -r * 0.47)), { center: V(0, 0, 0), wrapU: true, uv: (i, j) => on(us[i], vs[j]).slice(0, 2).map((q) => q / r) });
+  return { ...listsOf(b), mat: oneCell(b.count, CELL.eye) };
+}
 // An eyeball: the front half, which is all that shows; its white, iris and
 // pupil are drawn by the shader (soldierMaterials.js CELL.eye), which reads
 // from the uv where on it a point is, in radii from the middle of its front.
-function buildEyeball(b, c, r, iris) {
-  b.material(CELL.eye);
-  b.paint(iris);
-  b.part();
+function eyeball(r) {
+  const b = new SkinBuilder(1);
+  b.bones(B.head);
   const azs = [];
   for (let i = 0; i <= 16; i++) azs.push((i / 16) * 2 * PI);
   const at = (az, pol) => [Math.sin(pol) * Math.cos(az), Math.sin(pol) * Math.sin(az)];
   const pols = [0, 0.2, 0.4, 0.62, 0.86, 1.12, 1.4];
-  b.grid(azs, pols, (az, pol, out) => out.set(c.x + at(az, pol)[0] * r, c.y + at(az, pol)[1] * r, c.z - Math.cos(pol) * r), { center: c, wrapU: true, uv: (i, j) => at(azs[i], pols[j]) });
+  b.grid(azs, pols, (az, pol, out) => out.set(at(az, pol)[0] * r, at(az, pol)[1] * r, -Math.cos(pol) * r), { center: V(0, 0, 0), wrapU: true, uv: (i, j) => at(azs[i], pols[j]) });
+  return { ...listsOf(b), mat: oneCell(b.count, CELL.eye) };
 }
 
 // The far head's neck, from inside the collar up into the head (the sculpted
@@ -701,7 +747,7 @@ function sculptedHand(side, gloved) {
   // (A left hand is the right one mirrored: its triangles wind the other way.)
   const idx = index.slice();
   if (side < 0) for (let t = 0; t < idx.length; t += 3) (idx[t + 1] = index[t + 2]), (idx[t + 2] = index[t + 1]);
-  return { pos: w.pos, nor: w.nor, uv: w.uv, si: w.si, sw: w.sw, idx, back, palm, red, grain, grime, n };
+  return { ...listsOf(w), idx, back, palm, red, grain, grime };
 }
 
 // Their colors on a man: o has how much each vertex takes of each.
@@ -711,7 +757,7 @@ function paintSkin(o, p) {
     I = inside.toArray(),
     A = palm.toArray();
   const dirt = p.dirt || 0;
-  const col = new Float32Array(o.n * 3);
+  const col = scratch('col', o.n * 3);
   for (let i = 0; i < o.n; i++)
     for (let k = 0; k < 3; k++) {
       let c = I[k] + (T[k] - I[k]) * o.back[i];
@@ -723,7 +769,7 @@ function paintSkin(o, p) {
   return col;
 }
 const oneColor = (n, c) => {
-  const col = new Float32Array(n * 3);
+  const col = scratch('col', n * 3);
   for (let i = 0; i < n; i++) (col[i * 3] = c.r), (col[i * 3 + 1] = c.g), (col[i * 3 + 2] = c.b);
   return col;
 };
@@ -750,7 +796,7 @@ function plainHand(side, lod) {
     w.bones(fingerWeights(side, 'thumb'));
     w.cylinder(H(-0.012, -0.03, -0.026).toArray(), H(-0.026, -0.1, -0.046).toArray(), 0.011, 0.009, { seg: 5 });
   }
-  return { pos: w.pos, nor: w.nor, uv: w.uv, si: w.si, sw: w.sw, idx: w.idx, n: w.count };
+  return listsOf(w);
 }
 
 export function buildHand(b, side, { lod = 0, person, glove = null } = {}) {
@@ -760,7 +806,8 @@ export function buildHand(b, side, { lod = 0, person, glove = null } = {}) {
     col = oneColor(o.n, _glove.set(glove.color));
     if (o.grain) for (let i = 0; i < o.n; i++) for (let k = 0; k < 3; k++) col[i * 3 + k] *= o.grain[i];
   } else col = lod ? oneColor(o.n, handTones(person).tan) : paintSkin(o, person);
-  put(b, o, col, o.pos, o.nor, oneCell(o.n, glove ? glove.cell : lod ? CELL.skin : CELL.hand));
+  const cell = glove ? glove.cell : lod ? CELL.skin : CELL.hand;
+  put(b, o, col, o.pos, o.nor, kept(`cell|${o.n}|${cell}`, () => oneCell(o.n, cell)));
 }
 const _glove = new THREE.Color();
 
@@ -879,9 +926,9 @@ function plainArm(side, from) {
     rows.push({ c: chainPoint(P, s, new THREE.Vector3()), rx: lerp(0.04, 0.019, Math.max(0, Math.min(1, t)) ** 0.85) + 0.004 * Math.exp(-(((t - 0.2) / 0.25) ** 2)), rz: lerp(0.041, 0.0265, Math.max(0, Math.min(1, t))) + 0.005 * Math.exp(-(((t - 0.2) / 0.25) ** 2)) });
   }
   w.tube(rows, { seg: 6, capStart: 0, capEnd: 0 });
-  return { pos: w.pos, nor: w.nor, uv: w.uv, si: w.si, sw: w.sw, idx: w.idx, n: w.count, mat: oneCell(w.count, CELL.skin) };
+  return { ...listsOf(w), mat: oneCell(w.count, CELL.skin) };
 }
 export function buildForearm(b, side, { lod = 0, person, from = 0.24 } = {}) {
-  const o = kept(`arm|${side}|${lod}|${from.toFixed(3)}`, () => (lod ? plainArm(side, from) : sculptedArm(side, from)));
+  const o = kept(`arm|${side}|${lod}|${armFrom(from)}`, () => (lod ? plainArm(side, from) : sculptedArm(side, from)));
   put(b, o, lod ? oneColor(o.n, handTones(person).tan) : paintSkin(o, person));
 }

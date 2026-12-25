@@ -7,6 +7,7 @@
 // own size), so every part tiles its fabric or leather at the real scale.
 import * as THREE from 'three';
 import { B, BIND } from './soldierRig.js';
+import { StoredMesh, unpack } from './soldierStore.js';
 
 const _v = new THREE.Vector3(),
   _w = new THREE.Vector3(),
@@ -866,8 +867,9 @@ export class SkinBuilder {
   // (All but their colors.)
   take({ n, ni, idx, split, pos, nor, uv, si, sw, mat, prim }) {
     while (this.prim.length < n || this.idx.length < ni) this._longer();
-    const from = { pos, nor, uv, si, sw, mat, prim, idx };
+    const from = { pos, uv, si, prim, idx };
     for (const k in from) this[k].set(from[k]);
+    unpack({ nor, sw, mat }, n, this);
     // (Their triangles as they were before any were split for the shadows.)
     for (let q = 0; q < split.length; q += 4) for (let k = 0; k < 3; k++) this.idx[split[q] + k] = split[q + 1 + k];
     this.n = n;
@@ -2053,9 +2055,9 @@ export class SkinBuilder {
   }
 
   // Done adding: the lists as packed numbers cut to their length, a quarter of
-  // the memory of plain arrays, for a builder that is kept. (The same number
-  // types toGeometry makes of them, so nothing built from it changes.) Nothing
-  // more can be added to it after this.
+  // the memory of plain arrays, still in the numbers they are built in (what is
+  // kept and drawn is smaller again: store). Nothing more can be added to it
+  // after this.
   pack() {
     if (this.packed) return this;
     const n = this.count,
@@ -2077,35 +2079,24 @@ export class SkinBuilder {
     return this;
   }
 
-  // One builder of packed lists out of two finished ones, a after b.
-  static join(a, b) {
-    const o = Object.create(SkinBuilder.prototype);
-    o.fast = o.packed = true;
-    const n = (o.n = a.count + b.count);
-    for (const k in LISTS) {
-      if (k === 'prim') continue;
-      const [w, T] = LISTS[k];
-      o[k] = new T(n * w);
-      o[k].set(a[k]);
-      o[k].set(b[k], a.count * w);
-    }
-    const na = a.triangles * 3,
-      nb = b.triangles * 3;
-    o.ni = na + nb;
-    o.idx = new (n > 65535 ? Uint32Array : Uint16Array)(o.ni);
-    o.idx.set(a.idx);
-    for (let i = 0; i < nb; i++) o.idx[na + i] = b.idx[i] + a.count;
-    return o;
+  // The finished points as they are kept and drawn (soldierStore.js), in under
+  // three quarters of the memory of pack's. Nothing more can be added or changed after this.
+  store() {
+    return (this.stored ??= new StoredMesh(this.pack()));
   }
-
-  // (A packed builder's lists become the geometry's own: nothing is copied.)
+  // Stored, and the working lists let go. (The shared clothes keep functions
+  // that hold on to the builder they were made with: soldierKit.js clothes.)
+  keep() {
+    const s = this.store();
+    for (const k in LISTS) this[k] = null;
+    this.idx = null;
+    return s;
+  }
+  // Two finished builders (or what they stored) as one mesh, a's points first.
+  static join(a, b) {
+    return StoredMesh.join(a.store?.() ?? a, b.store?.() ?? b);
+  }
   toGeometry() {
-    const g = new THREE.BufferGeometry();
-    const list = (k) => (this.packed ? this[k] : new LISTS[k][1](this.fast ? this[k].subarray(0, this.n * LISTS[k][0]) : this[k]));
-    for (const [name, k] of [['position', 'pos'], ['normal', 'nor'], ['uv', 'uv'], ['color', 'col'], ['skinIndex', 'si'], ['skinWeight', 'sw'], ['soldierMat', 'mat']]) g.setAttribute(name, new THREE.BufferAttribute(list(k), LISTS[k][0]));
-    const Index = this.count > 65535 ? Uint32Array : Uint16Array;
-    g.setIndex(new THREE.BufferAttribute(this.packed ? this.idx : new Index(this.fast ? this.idx.subarray(0, this.ni) : this.idx), 1));
-    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.2);
-    return g;
+    return this.store().toGeometry();
   }
 }

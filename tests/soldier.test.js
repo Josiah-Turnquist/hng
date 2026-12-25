@@ -214,8 +214,8 @@ test('every army and class builds at every level of detail within its triangle b
           for (const mesh of m.meshes[lod]) {
             const pos = mesh.geometry.attributes.position.array;
             for (let i = 0; i < pos.length; i += 97) assert.ok(Number.isFinite(pos[i]), `${f} ${cls} lod ${lod}: bad vertex`);
-            const sw = mesh.geometry.attributes.skinWeight.array;
-            for (let i = 0; i < sw.length; i += 4 * 13) near(sw[i] + sw[i + 1] + sw[i + 2] + sw[i + 3], 1, 1e-3, `${f} ${cls} skin weights`);
+            const sw = mesh.geometry.attributes.skinWeight;
+            for (let i = 0; i < sw.count; i += 13) near(sw.getX(i) + sw.getY(i) + sw.getZ(i) + sw.getW(i), 1, 1e-3, `${f} ${cls} skin weights`);
           }
         }
       }

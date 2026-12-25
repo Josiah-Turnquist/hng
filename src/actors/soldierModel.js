@@ -19,11 +19,11 @@
 // Levels of detail (triangles, about): 0 = 30-46k (fine enough for cloth folds), 1 = 3.5-5.6k, 2 = 0.9-1.3k.
 import * as THREE from 'three';
 import { B, BONE_NAMES, PARENT, BIND, OFFSET, EYE_R } from './soldierRig.js';
-import { buildOutfit, buildPerson, personParams, variantCount, mulberry, carryKey, clearClothes } from './soldierKit.js';
+import { buildOutfit, storePerson, personParams, variantCount, mulberry, carryKey, clearClothes } from './soldierKit.js';
 import './soldierKitUS.js';
 import './soldierKitGE.js';
 import './soldierKitSU.js';
-import { SkinBuilder } from './soldierGeo.js';
+import { StoredMesh, SoldierGeometry, colorAttribute } from './soldierStore.js';
 import { soldierMaterial, setSoldierWear, CELL } from './soldierMaterials.js';
 import { camoCell } from './soldierCamo.js';
 import { SoldierAnimator, clamp } from './soldierAnim.js';
@@ -37,17 +37,18 @@ export const LODS = 3;
 
 // Outfits are shared by every soldier with the same army, class, variant,
 // weapon role and level of detail: the finished geometry for LOD 0, the
-// builder for merging with each soldier's own person at LOD 1 and 2.
-// (Only what is used again is kept. The LOD 0 builder, the biggest by far, was
-// kept too and never read: with the others' lists as plain arrays that was
-// 280 MB held for a battle of 48 men, over a third of all the page's memory.)
+// points for merging with each soldier's own person at LOD 1 and 2.
+// (Only what is used again is kept, and that in small numbers: soldierStore.js.
+// The builders themselves, kept once, were 280 MB for a battle of 48 men, over a
+// third of all the page's memory.)
 const OUTFIT_CACHE = new Map();
 function outfitFor(faction, cls, variant, role, lod, camo = null, carry = null) {
   const key = `${faction}|${cls}|${variant}|${role}|${lod}|${camo || ''}|${carryKey(carry)}`;
   let g = OUTFIT_CACHE.get(key);
   if (!g) {
     const { b, info } = buildOutfit(faction, cls, variant, lod, role, { camo, carry });
-    g = lod === 0 ? { b: null, info, geo: b.toGeometry() } : { b, info, geo: null };
+    const s = b.keep();
+    g = lod === 0 ? { s: null, info, geo: s.toGeometry() } : { s, info, geo: null };
     OUTFIT_CACHE.set(key, g);
   }
   return g;
@@ -57,16 +58,19 @@ function outfitFor(faction, cls, variant, role, lod, camo = null, carry = null) 
 // more or less faded (est.; dye lots, washing and sun varied a lot). Applied to
 // a copy of the outfit's colors, the rest of the geometry stays shared.
 const TINT_SKIP = new Set([CELL.skin, CELL.face, CELL.eye, CELL.metal, CELL.hand]);
-function tintColors(src, mat, count, seed, out = new Float32Array(src.length)) {
+// (src, out: the colors as they are kept, four whole numbers a point; mat: the
+// materials likewise.)
+function tintColors(src, mat, count, seed, out = new Uint16Array(src.length)) {
   // Per material cell, how much of its color and how much of its grey it gets.
   const k = [];
   let last = -1,
     full = 1,
     grey = 0;
-  for (let i = 0, j = 0; i < count; i++, j += 3) {
-    const c = mat[i * 2];
-    if (c !== last) {
-      last = c;
+  for (let i = 0, j = 0; i < count; i++, j += 4) {
+    const m = mat[i * 2];
+    if (m !== last) {
+      last = m;
+      const c = THREE.DataUtils.fromHalfFloat(m);
       if (!k[c]) {
         const h = (n) => {
           const x = Math.sin(seed * 12.9898 + c * 78.233 + n * 37.719) * 43758.5453;
@@ -81,21 +85,22 @@ function tintColors(src, mat, count, seed, out = new Float32Array(src.length)) {
       g = src[j + 1],
       b = src[j + 2];
     const L = (r * 0.3 + g * 0.59 + b * 0.11) * grey;
-    out[j] = (r * (1 - grey) + L) * full;
-    out[j + 1] = (g * (1 - grey) + L) * full;
-    out[j + 2] = (b * (1 - grey) + L) * full;
+    out[j] = Math.min(65535, (r * (1 - grey) + L) * full + 0.5);
+    out[j + 1] = Math.min(65535, (g * (1 - grey) + L) * full + 0.5);
+    out[j + 2] = Math.min(65535, (b * (1 - grey) + L) * full + 0.5);
   }
-  if (out !== src) for (let i = count * 3; i < src.length; i++) out[i] = src[i];
   return out;
 }
 // The shared outfit geometry with this soldier's own colors (the other
 // attributes are the same objects, so they upload once).
 function tintedGeometry(geo, seed) {
-  const g = new THREE.BufferGeometry();
+  const g = new SoldierGeometry();
   for (const [name, attr] of Object.entries(geo.attributes)) g.setAttribute(name, attr);
   g.setIndex(geo.index);
   const col = geo.attributes.color;
-  g.setAttribute('color', new THREE.BufferAttribute(tintColors(col.array, geo.attributes.soldierMat.array, col.count, seed), 3));
+  g.setAttribute('color', colorAttribute(tintColors(col.array, geo.attributes.soldierMat.array, col.count, seed)));
+  // Freed with him are only his own colors: the rest belongs to the shared outfit.
+  g.shared = [...Object.keys(geo.attributes).filter((name) => name !== 'color'), 'index'];
   g.boundingSphere = geo.boundingSphere;
   return g;
 }
@@ -200,14 +205,14 @@ export class SoldierModel {
       this.outfitInfo = og.info;
       if (lod === 0) {
         // (The man himself is built once: a change of what he carries keeps him.)
-        const pg = (this._person0 ??= buildPerson(this.person, 0, og.info).toGeometry());
+        const pg = (this._person0 ??= storePerson(this.person, 0, og.info).toGeometry());
         const outfit = tintedGeometry(og.geo, this.seed);
         this._tinted = outfit;
         this.meshes[0].push(this._mesh(outfit, this.material), this._mesh(pg, this.material));
       } else {
-        const b = SkinBuilder.join(og.b, buildPerson(this.person, lod, og.info));
-        tintColors(b.col, b.mat, og.b.count, this.seed, b.col);
-        const geo = b.toGeometry();
+        const s = StoredMesh.join(og.s, storePerson(this.person, lod, og.info));
+        tintColors(s.col, s.mat, og.s.n, this.seed, s.col);
+        const geo = s.toGeometry();
         this._geos.push(geo);
         this.meshes[lod].push(this._mesh(geo, this.material));
       }
@@ -434,18 +439,12 @@ export class SoldierModel {
     return this.mp.point(h, _v.copy(BIND[h]).add(_v2.set(side * -0.03, -0.08, 0)), out).applyMatrix4(this.root.matrixWorld);
   }
 
-  // His own geometry freed (the shared outfit's stays).
+  // His own geometry freed (what he shares with other men stays: soldierStore.js SoldierGeometry).
   _free() {
     for (const g of this._geos) g.dispose();
     this._geos.length = 0;
-    if (this._tinted) {
-      // Free only this soldier's colors: the rest belongs to the shared outfit.
-      const g = this._tinted;
-      for (const n of Object.keys(g.attributes)) if (n !== 'color') g.deleteAttribute(n);
-      g.setIndex(null);
-      g.dispose();
-      this._tinted = null;
-    }
+    this._tinted?.dispose();
+    this._tinted = null;
   }
   dispose() {
     this._free();

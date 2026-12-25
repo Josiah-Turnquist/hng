@@ -88,10 +88,10 @@ test('a soldier model takes a print by its id, at every level of detail', () => 
   m.prepareLods();
   assert.equal(m.camo, 'oakAutumn');
   for (let lod = 0; lod < 3; lod++) {
-    const mats = m.meshes[lod].map((mesh) => mesh.geometry.attributes.soldierMat.array);
+    const mats = m.meshes[lod].map((mesh) => mesh.geometry.attributes.soldierMat);
     assert.ok(
       mats.some((a) => {
-        for (let i = 0; i < a.length; i += 2) if (a[i] === camoCell('oakAutumn')) return true;
+        for (let i = 0; i < a.count; i++) if (a.getX(i) === camoCell('oakAutumn')) return true;
         return false;
       }),
       `lod ${lod}`,

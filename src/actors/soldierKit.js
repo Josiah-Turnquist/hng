@@ -10,12 +10,13 @@
 // Variants are seeded: each (army, class, variant) always builds the same kit.
 import * as THREE from 'three';
 import { B, BIND, HEAD_CENTER } from './soldierRig.js';
+import { settle } from './soldierStore.js';
 import { SkinBuilder, torsoWeights, armWeights, legWeights, rigid, smooth01, weightsAt } from './soldierGeo.js';
 import { CELL, CAMO_GREY } from './soldierMaterials.js';
 import { camoCell, CAMO_BASE } from './soldierCamo.js';
 import { buildTorsoGarment, buildSeat, buildSleeve, sleevePoint, buildElbowPatch, buildTrouserLeg, buildKneePatch, buildThighPocket, legDrape, trouserRows, bodySpheres, garmentPoint, garmentOffset, garmentFolds, torsoPoint, torsoNormal, torsoTheta, chainPoint, armChain, legChain, interpRows, frontness, backness, hash1, noise3, lerp, TORSO_ROWS } from './soldierBody.js';
 import { buildBoot, buildLegging, buildGaiter, buildPuttee } from './soldierFeet.js';
-import { buildHead, buildNeck, buildHand, buildForearm } from './soldierHead.js';
+import { buildHead, buildNeck, buildHand, buildForearm, personKind } from './soldierHead.js';
 import { Frame, torsoFrame, torsoBand, torsoStrap, overShoulder, drawnIn, layOver, overAt, rigidAt, pouch, buckle, button, wireBuckle, starDecal } from './soldierGear.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -113,6 +114,7 @@ export class Outfit {
     const kept = CLOTHES.get(this.key);
     if (!kept) {
       const value = fn();
+      settle(b, b.count);
       const state = {};
       for (const k of CLOTHES_STATE) state[k] = this[k];
       // (What is put on over them is noted on the garment: these are the notes so far.)
@@ -895,7 +897,8 @@ export class Outfit {
     const body = bodySpheres(this.info.headgear);
     const top = b.partSpheres(undefined, undefined, nu);
     if (u && !known) u.spheres = b.partSpheres(undefined, undefined, 0, nu);
-    this.info.spheres = [...body, ...(u ? u.spheres : []), ...top];
+    this.info.sphereSets = [body, u ? u.spheres : [], top]; // (soldierHead.js kitShade)
+    this.info.spheres = this.info.sphereSets.flat();
     if (!this.bakes) return { b: b.pack(), info: this.info };
     // How much of the sky each point sees. (Not too deep: the finer shadows are
     // painted on top of it.)
@@ -922,8 +925,10 @@ export class Outfit {
     if (u && !known) {
       // Kept for the next man of his kind. (Their points are the first of this
       // outfit's own lists, so all but the colors costs no memory.)
-      u.idx = b.idx.subarray(0, u.ni);
-      for (const [k, w] of [['pos', 3], ['nor', 3], ['uv', 2], ['si', 4], ['sw', 4], ['mat', 2], ['prim', 1]]) u[k] = b[k].subarray(0, nu * w);
+      const s = b.store();
+      u.idx = s.idx.subarray(0, u.ni);
+      u.prim = b.prim.subarray(0, nu);
+      for (const [k, w] of [['pos', 3], ['nor', 4], ['uv', 2], ['si', 4], ['sw', 4], ['mat', 2]]) u[k] = s[k].subarray(0, nu * w);
       CLOTHES.set(this.key, u);
     }
     return { b, info: this.info };
@@ -1171,8 +1176,11 @@ function faceOf(r, { age, tired, asian }) {
 
 // The person: head, neck, hands (and forearms for rolled sleeves). info: the
 // outfit's info (headgear, rolled sleeves, gloves).
-export function buildPerson(params, lod = 0, info = {}) {
-  const skin = new SkinBuilder(1);
+// (Built in the outfit's own long lists, so pack() or store() it before
+// anything else is built: storePerson does.)
+function personOf(params, lod, info) {
+  const skin = new SkinBuilder(1, true);
+  skin.same = personKind(lod, info);
   skin.lowPoly = lod === 2;
   skin.lod = lod;
   buildHead(skin, params, { lod, info });
@@ -1181,6 +1189,9 @@ export function buildPerson(params, lod = 0, info = {}) {
   if (info.rolled) for (const s of [-1, 1]) buildForearm(skin, s, { lod, person: params, from: info.rolled - 0.03 });
   return skin;
 }
+export const buildPerson = (params, lod = 0, info = {}) => personOf(params, lod, info).pack();
+// The same as it is kept and drawn (soldierStore.js), and nothing besides.
+export const storePerson = (params, lod = 0, info = {}) => personOf(params, lod, info).store();
 
 // Helpers shared by the army modules.
 // What a soldier carries that shows on him, from his loadout (weapon

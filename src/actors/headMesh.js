@@ -422,6 +422,7 @@ function measure(m, raw, rows) {
     // (Points all over each triangle, not only its corners: the scalp's
     // triangles are bigger than the cells.)
     const P = m.positions;
+    const low = HEAD_CENTER.y + Y0 - DY; // (the face and neck, under the lowest row)
     const put = (x, y, z) => {
       const dx = x - HEAD_CENTER.x,
         dy = y - HEAD_CENTER.y,
@@ -432,12 +433,13 @@ function measure(m, raw, rows) {
       // (Not the ears: they count as the side of the head they stand on.)
       const ex = dy < 0.03 ? Math.max(-0.07, Math.min(0.07, dx)) : dx;
       const k = ((Math.round((Math.atan2(ex, -dz) / (2 * Math.PI)) * TH) % TH) + TH) % TH;
-      raw[j][k] = Math.max(raw[j][k], Math.hypot(ex, dz));
+      raw[j][k] = Math.max(raw[j][k], Math.sqrt(ex * ex + dz * dz));
     };
     for (let t = 0; t < m.index.length; t += 3) {
       const a = m.index[t] * 3,
         b = m.index[t + 1] * 3,
         c = m.index[t + 2] * 3;
+      if (Math.max(P[a + 1], P[b + 1], P[c + 1]) < low) continue;
       const long = (i, j) => Math.hypot(P[i] - P[j], P[i + 1] - P[j + 1], P[i + 2] - P[j + 2]);
       const S = Math.max(1, Math.ceil(Math.max(long(a, b), long(b, c), long(c, a)) / 0.002));
       for (let u = 0; u <= S; u++)
