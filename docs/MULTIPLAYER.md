@@ -704,7 +704,14 @@ the players run by bots' brains): with 30 players each is sent about 51 KB a
 second deflated before, 45 KB with only what changed, 42 KB with only whom he
 knows; in such a battle most enemies are near, firing or in a vehicle, and a
 third of what is sent is the vehicles. The checks add about 1 to 1.5
-thousandths of a second to a step of about 4.5. In two seeded battles, an
+thousandths of a second to a step of about 4.5. Two more cuts followed: the
+capture points go in a player's snapshot only when they are not as he was
+last sent them (they were a tenth of it), and parked bicycles and
+motorcycles now come to rest, so they are no longer sent again and again
+(`tests/parkedBikes.test.js`). With those, one player of ten is sent about
+33 KB a second deflated, against 46 KB with everything sent to everyone in
+the same battle. What is left is mostly the vehicles being driven and the
+soldiers who are moving. In two seeded battles, an
 enemy plainly in view was left out of a snapshot at 0.2 to 0.5 percent of
 the moments, never for longer than a fifth of a second (the time between two
 checks). Tests: `tests/sendKnown.test.js`.
