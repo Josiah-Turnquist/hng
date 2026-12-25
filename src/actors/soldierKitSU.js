@@ -13,13 +13,15 @@ import * as THREE from 'three';
 import { registerOutfits, CELL, CAMO_GREY, PI, B, legChain, chainPoint, pouch, button, starDecal, rigidAt, torsoWeights, buckle, torsoTheta } from './soldierKit.js';
 import { buildHelmet, buildSideCap, buildTankHelmet, canteenSU, shovelSU, mosinPouch, magPouch, holster, veshmeshok, skatka, knife, binocularCase, torsoFrame, backFrame, slungBag, messTin } from './soldierGear.js';
 
+// (No gloss at all, which the material takes for kirza: see soldierMaterials.js.)
+const KIRZA = -1;
 export const SU = {
   tunic: 0x857b56, // khaki cotton
   tunicFaded: 0xa0966e,
   tunicWool: 0x6e6648,
   trousers: 0x6a6146,
   trousersFaded: 0x7e7556,
-  boots: 0x27221d, // kirza
+  boots: 0x2b2824, // kirza
   sole: 0x15110e,
   shoe: 0x3b2c20,
   wrap: 0x6c6448, // obmotki
@@ -162,7 +164,7 @@ function infantry(o) {
     // Oval knee reinforcement patches, sewn on at the factory.
     if (o.chance(0.6)) o.kneePatches({ color: trc.clone().multiplyScalar(0.92), cell: CELL.cotton, s0: 0.345, s1: 0.505, half: 0.95, oval: true });
     gymnastyorka(o, { color: tc, pockets: o.chance(0.25) });
-    if (kirza) o.tallBoots({ color: SU.boots, sole: SU.sole, high: 0.388, gloss: 0.15, folds: 1.3, iron: 1, loops: 0x7a7258 });
+    if (kirza) o.tallBoots({ color: SU.boots, sole: SU.sole, high: 0.388, gloss: KIRZA, folds: 1.3, iron: 1, loops: 0x7a7258 });
     else {
       o.puttees({ color: o.shade(SU.wrap, 0.06) });
       o.shoes({ color: SU.shoe, sole: SU.sole, laceTo: 4, iron: 1 });
@@ -186,7 +188,7 @@ function infantry(o) {
   if (o.chance(0.6)) slungBag(b, o.g, { theta: 2.12, y: 1.05, w: 0.19, h: 0.24, d: 0.06, color: o.shade(0x7c7556, 0.06), strap: 0x6c6448, lod, r: 0.025 });
   if (o.carry?.knife) beltKnife(o);
   if (o.carry?.binoculars) binocularCase(b, o.onFrame(0, 1.27, -1, 0.002), { color: 0x3a2a1c, lod, g: o.g });
-  if (sack && o.chance(0.6) && lod < 2) messTin(b, pack.sub(0.02, -0.2, 0.116), { messTin: 0x4a5238, leather: SU.leather }, lod);
+  if (sack && o.chance(0.6) && lod < 2) messTin(b, pack.sub(0.02, -0.2, 0.116).hold(0.06), { messTin: 0x4a5238, leather: SU.leather }, lod);
   o.weather(o.dirt);
 }
 
@@ -209,7 +211,7 @@ function recon(o) {
       b.part();
       f.ell(b, 0, 0.01, 0.02, 0.1, 0.05, 0.04, { nu: lod ? 6 : 12, nv: lod ? 4 : 7 });
     }
-    o.tallBoots({ color: SU.boots, sole: SU.sole, high: 0.388, gloss: 0.15, folds: 1.3, iron: 1, loops: 0x7a7258 });
+    o.tallBoots({ color: SU.boots, sole: SU.sole, high: 0.388, gloss: KIRZA, folds: 1.3, iron: 1, loops: 0x7a7258 });
   });
   belt(o, { canvas: o.chance(0.5) });
   // The scouts' knife on the belt.
@@ -232,7 +234,7 @@ function paratrooper(o) {
     o.collar('fold', c, { cell: CELL.cotton });
     o.sleeves({ color: c, cell: CELL.cotton, cuff: 'band', bulk: 0.007 });
     for (const s of [-1, 1]) o.pocket(s * 0.088, 1.4, 0.11, 0.13, { color: c, flapH: 0.04, button: 0x3a3a30 });
-    o.tallBoots({ color: SU.boots, sole: SU.sole, high: 0.388, gloss: 0.15, folds: 1.15, iron: 1, loops: 0x7a7258 });
+    o.tallBoots({ color: SU.boots, sole: SU.sole, high: 0.388, gloss: KIRZA, folds: 1.15, iron: 1, loops: 0x7a7258 });
   });
   belt(o, { role: o.role === 'rifle' ? 'rifle' : 'smg' });
   if (o.carries('knife', true)) beltKnife(o);
@@ -259,7 +261,7 @@ function tanker(o) {
     o.collar('fold', c, { cell: CELL.duck });
     o.sleeves({ color: c, cell: CELL.duck, cuff: 'band', bulk: 0.007 });
     o.pocket(-0.085, 1.395, 0.12, 0.13, { color: c, flapH: 0.042, button: 0x3a3a38 });
-    o.tallBoots({ color: SU.boots, sole: SU.sole, high: 0.388, gloss: 0.15, folds: 1.15, iron: 1, loops: 0x7a7258 });
+    o.tallBoots({ color: SU.boots, sole: SU.sole, high: 0.388, gloss: KIRZA, folds: 1.15, iron: 1, loops: 0x7a7258 });
     o.belt(1.08, 0.045, { color: SU.leather, cell: CELL.leather });
     o.beltBuckle(1.08, 0.045, { w: 0.055, h: 0.05, color: SU.buckleSteel, frame: true });
   });

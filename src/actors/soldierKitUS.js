@@ -1,5 +1,5 @@
 // US Army, Normandy, summer 1944.
-//   Infantry: M1 helmet (net, band, scrim; chin straps up, loose or buckled),
+//   Infantry: M1 helmet (net, band, scrim; chin straps hooked up behind or buckled),
 //     M1941 field jacket over the OD wool shirt (or the M1943 jacket, or the
 //     wool shirt alone with the sleeves rolled), OD wool trousers, M1938 canvas
 //     leggings over russet rough-out service shoes, M1923 cartridge belt (BAR
@@ -62,7 +62,6 @@ function grenadeOn(o, x, y) {
 // chest and over the shoulders, crossed at the back; a slide on each front
 // strap and a snap hook into the belt's eyelets.
 function suspenders(o, y) {
-  if (o.lod === 2) return;
   const b = o.b;
   for (const s of [-1, 1]) {
     o.strap(
@@ -191,12 +190,12 @@ function infantry(o, { recon = false } = {}) {
     const rolled = jacket === 'shirt' && o.chance(0.6);
     o.dirt = 0.3 + 0.5 * o.r();
     const trouserC = o.shade(US.trousers, 0.06);
-    o.trousers({ color: trouserC, style: 'straight', end: 0.552, blouse: 0.004, seatTop: jacket === 'shirt' ? 1.075 : 1.06, waistband: jacket === 'shirt' });
+    o.trousers({ color: trouserC, style: 'straight', end: 0.552, blouse: 0.002, bulk: 0.0005, seatTop: jacket === 'shirt' ? 1.075 : 1.06, waistband: jacket === 'shirt' });
     const shirtC = o.shade(US.shirt, 0.05);
     if (jacket === 'M41') {
       const c = o.shade(US.jacketM41, 0.05, o.r() * 0.25);
       o.torso({ hem: 0.785, belt: beltY - 0.03, cinch: 0.007, blouse: 0.008, flare: 0.012, grow: 0.01, placket: true, placketTop: 1.38 }, { color: c, cell: CELL.cotton });
-      o.collar('open', c, { cell: CELL.cotton, open: 1.385, lapel: 0.052, tip: [0.066, 1.435], shirt: shirtC });
+      o.collar('open', c, { cell: CELL.cotton, open: 1.385, lapel: 0.046, tip: [0.055, 1.456], shirt: shirtC });
       o.sleeves({ color: c, cell: CELL.cotton, cuff: 'band', bulk: 0.004 });
       // Slanted hand-warmer pocket flaps and the button flap over the zipper.
       b.material(CELL.cotton);
@@ -206,7 +205,7 @@ function infantry(o, { recon = false } = {}) {
     } else if (jacket === 'M43') {
       const c = o.shade(US.jacketM43, 0.06, o.r() * 0.2);
       o.torso({ hem: 0.74, belt: beltY - 0.03, cinch: 0.008, blouse: 0.01, flare: 0.016, grow: 0.011, placket: true, folds: 1.2 }, { color: c, cell: CELL.cotton });
-      o.collar('open', c, { cell: CELL.cotton, open: 1.4, lapel: 0.05, tip: [0.066, 1.44], shirt: shirtC });
+      o.collar('open', c, { cell: CELL.cotton, open: 1.4, lapel: 0.046, tip: [0.055, 1.456], shirt: shirtC });
       o.sleeves({ color: c, cell: CELL.cotton, cuff: 'band', bulk: 0.005 });
       b.material(CELL.cotton);
       for (const s of [-1, 1]) {
@@ -258,7 +257,7 @@ function infantry(o, { recon = false } = {}) {
     const f = (packFrame = backFrame(o.g, 1.44, 0.26, 0.36, 0.004));
     // The rolled M1928 pack with the entrenching tool carrier on its flap.
     backpack(b, f, { w: 0.27, h: 0.36, d: 0.12, color: o.shade(US.web, 0.05), lod, round: 0.035, straps: [-0.07, 0.07], strapColor: US.web, seed: o.variant });
-    if (lod < 2 && tool) shovelUS(b, f.sub(0, -0.17, 0.125), US, lod);
+    if (lod < 2 && tool) shovelUS(b, f.sub(0, -0.17, 0.125).hold(0.05), US, lod);
   }
   // A cloth bandolier for Garand men; a fragmentation grenade on a suspender.
   if (role === 'rifle' && o.chance(0.3)) bandolier(b, o.g, US, { lod, kind: 'US', color: o.shade(0x8a8060, 0.05) });
@@ -280,7 +279,7 @@ function infantry(o, { recon = false } = {}) {
     // The blanket (or raincoat) rolled in a horseshoe over the pack: three packs in five.
     const rolled = packFrame && (v + 1) % 3 !== 0;
     const rollC = rolled ? o.shade(0x5c563a, 0.06) : null;
-    if (rolled && lod < 2) packRoll(b, packFrame, { w: 0.27, h: 0.36, d: 0.12, r: 0.045, color: rollC, cell: CELL.wool, tie: US.web, lod });
+    if (rolled && lod < 2) packRoll(b, packFrame, { w: 0.27, h: 0.36, r: 0.045, color: rollC, cell: CELL.wool, tie: US.web, lod });
     // The gas mask in its bag at the left hip (carried ashore in Normandy,
     // and dropped by many soon after). With the pack only: without it the
     // shovel hangs there.
@@ -391,7 +390,7 @@ function tanker(o) {
       for (const s of [-1, 1]) o.pocket(s * 0.085, 1.4, 0.12, 0.14, { color: c, flapH: 0.042, button: 0x3a3a30 });
       o.buttons([[0, 1.12], [0, 1.22], [0, 1.32], [0, 1.42]], { color: 0x3a3a30, r: 0.007 });
     } else {
-      o.trousers({ color: o.shade(US.trousers, 0.06), style: 'straight', end: leggings ? 0.552 : 0.82, blouse: leggings ? 0.004 : 0, seatTop: 1.06, waistband: true });
+      o.trousers({ color: o.shade(US.trousers, 0.06), style: 'straight', end: leggings ? 0.552 : 0.82, blouse: leggings ? 0.002 : 0, bulk: 0.001, seatTop: 1.06, waistband: true });
       const c = o.shade(US.tankJacket, 0.05, o.r() * 0.2);
       // Winter combat jacket: zipped, knit collar, cuffs and waistband.
       o.torso({ hem: 0.93, belt: 1.0, cinch: 0.0, blouse: 0.012, flare: 0, grow: 0.014, placket: true, folds: 1, loose: true }, { color: c, cell: CELL.cotton });
@@ -400,7 +399,7 @@ function tanker(o) {
       if (lod < 2) {
         o.b.part();
         // Knit waistband.
-        o.belt(0.99, 0.065, { color: US.knit, cell: CELL.knit, thick: 0.012 });
+        o.belt(0.99, 0.065, { color: US.knit, cell: CELL.knit, thick: 0.007 });
       }
       o.collar('knit', US.knit, { cell: CELL.knit });
       o.sleeves({ color: c, cell: CELL.cotton, cuff: 'knit', bulk: 0.008, cuffColor: US.knit });
@@ -424,11 +423,11 @@ function tanker(o) {
   if (o.chance(0.5) && lod < 2 && pistol) {
     o.strap(
       [
-        { t: -PI * 0.86, y: 1.27 },
+        { t: -PI, y: 1.262 },
         { x: 0.0, y: 1.335, side: -1 },
         ...overShoulder(1, 0.1, 0.092),
         { x: 0.0, y: 1.335, side: 1 },
-        { t: PI * 0.86, y: 1.27 },
+        { t: PI, y: 1.262 },
       ],
       0.025,
       0.0035,

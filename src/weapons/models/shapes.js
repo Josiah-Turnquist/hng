@@ -557,14 +557,15 @@ export function pin(b, { at, axis = 'x', r = 0.0015, len = 0.02, mat = 'steel', 
 
 // A strap hanging between two points (rifle sling): sags by `sag` (m) below the
 // straight line, flat section width x thick, the flat side facing `face` (a vector
-// roughly perpendicular to the strap).
-export function strap(b, { a, b: e, sag = 0.08, width = 0.03, thick = 0.003, mat = 'leather', face = [1, 0, 0], twist = 0 }) {
+// roughly perpendicular to the strap). hang: how much of the sag there is t of the
+// way along (0..1).
+export function strap(b, { a, b: e, sag = 0.08, width = 0.03, thick = 0.003, mat = 'leather', face = [1, 0, 0], twist = 0, hang = (t) => 4 * t * (1 - t) }) {
   const lod = b.lod;
   const S = lod === 0 ? 40 : lod === 1 ? 14 : 4;
   const pts = [];
   for (let i = 0; i <= S; i++) {
     const t = i / S;
-    const sg = 4 * t * (1 - t) * sag;
+    const sg = hang(t) * sag;
     pts.push([a[0] + (e[0] - a[0]) * t, a[1] + (e[1] - a[1]) * t - sg, a[2] + (e[2] - a[2]) * t]);
   }
   const rings = [],
@@ -756,11 +757,15 @@ export function serrations(z0, z1, n) {
 export function sling(b, { from, to, sag = 0.06, width = 0.03, thick = 0.003, mat = 'leather', face = [1, 0, 0], hardware = 'steel', keeper = true }) {
   const cur = b.current;
   b.part('sling');
+  // Worn supple and drawn up fairly short: it runs nearly straight from the front
+  // swivel and hangs lowest toward the butt, where the slack slips to.
+  sag *= 0.75;
+  const hang = (t) => 4 * t ** 1.55 * (1 - t ** 1.55);
   if (b.detail(1)) {
-    strap(b, { a: from, b: to, sag, width, thick, mat, face });
+    strap(b, { a: from, b: to, sag, width, thick, mat, face, hang });
     if (b.detail(0) && keeper) {
       // A keeper (leather loop) a third of the way along, a buckle near the front.
-      const at = (t) => [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t - 4 * t * (1 - t) * sag, from[2] + (to[2] - from[2]) * t];
+      const at = (t) => [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t - hang(t) * sag, from[2] + (to[2] - from[2]) * t];
       const p1 = at(0.36),
         p0 = at(0.33);
       strap(b, { a: p0, b: p1, sag: 0, width: width + 0.002, thick: thick + 0.003, mat, face });

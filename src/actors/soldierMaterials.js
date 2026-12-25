@@ -1045,6 +1045,8 @@ const WEATHER = /* glsl */ `
   float bag = ( sc == ${CELL.pack} || sc == ${CELL.sack} ) ? 1.0 : 0.0;
   float canvas = ( sc == 3 || sc == 4 || sc == 15 || bag > 0.5 ) ? 1.0 : 0.0;
   float leath = ( sc == 6 || sc == 7 ) ? 1.0 : 0.0;
+  // Kirza, the rubbered canvas of Soviet boots (a gloss below nothing marks it).
+  float kirza = leath > 0.5 && vSGloss < -0.01 ? 1.0 : 0.0;
   float paint = sc == 8 ? 1.0 : 0.0;
   float worn = garment + canvas + leath + paint;
   // His own body keeps some of the sky off him, whatever the graphics level: the
@@ -1127,11 +1129,19 @@ const WEATHER = /* glsl */ `
     lc = mix( lc, lc * 1.9 + vec3( 0.014, 0.009, 0.005 ), edge * 0.65 );
     lc *= 1.0 - 0.45 * fcr;
     lc = mix( lc, lc * 1.35 + vec3( 0.006, 0.004, 0.002 ), crest * 0.5 );
+    // (Kirza is one even color, pressed all over with small pebbles, and takes no polish.)
+    if ( kirza > 0.5 ) {
+      float peb = 0.5;
+      float pk = sPx * 460.0;
+      if ( pk < 1.25 ) peb = mix( smoothstep( 0.25, 0.7, sNoise3( P * 460.0 ) ), 0.5, smoothstep( 0.45, 1.25, pk ) );
+      lc = mix( c, lc, 0.35 ) * ( 0.78 + 0.44 * peb );
+    }
     c = mix( c, lc, leath );
     // (Waxed and rubbed hide: a soft, broad highlight along a boot's shaft.)
     float lr = mix( 0.6, 0.43, oil );
     lr = mix( lr, 0.34, toe );
     lr = mix( lr, 0.9, min( 1.0, edge * 0.6 + fcr * 0.5 ) );
+    lr = mix( lr, 0.86, kirza );
     rT = mix( rT, clamp( lr + ( roughnessFactor - 0.65 ) * 0.5, 0.0, 1.0 ), leath );
     // ---- paint ----
     // A helmet's dull paint, handled and rained on: a slight sheen on the crown,
@@ -1237,7 +1247,7 @@ const FRAG_MAP = /* glsl */ `
   sEye = sc == ${CELL.eye};
   bool sFace = sc == ${CELL.face};
   // (On a face and a bare arm it is how much hair grows there.)
-  sGloss = sFace || sc == ${CELL.skin} ? 0.0 : vSGloss;
+  sGloss = sFace || sc == ${CELL.skin} ? 0.0 : max( vSGloss, 0.0 );
   sOwnColor = sFace || sEye;
   if ( sEye ) sc = ${CELL.skin};
   if ( sc >= ${CAMO_BASE} ) {

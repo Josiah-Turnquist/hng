@@ -11,7 +11,7 @@
 // out to the arms (the top of the sleeve runs on from the shoulder line).
 import * as THREE from 'three';
 import { B, BIND, HEAD_CENTER } from './soldierRig.js';
-import { torsoWeights, legWeights, armWeights, setN, smooth01 } from './soldierGeo.js';
+import { torsoWeights, legWeights, armWeights, smooth01 } from './soldierGeo.js';
 import { CELL } from './soldierMaterials.js';
 import { sleeveDrape, trouserDrape } from './soldierDrape.js';
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -217,6 +217,18 @@ export function garmentOffset(g, theta, y) {
 export function garmentFolds(g, theta, y) {
   const k = g.folds ?? 1;
   if (!k) return 0;
+  // (An angle always within the one turn the cloth is made over, or a strap
+  // would follow other folds than the cloth under it has.)
+  if (theta < -1.5 * PI) theta += 2 * PI;
+  else if (theta > 0.5 * PI) theta -= 2 * PI;
+  const d = foldsAt(g, theta, y);
+  // Where the turn closes, down the middle of the back, the folds of the one
+  // side run over into those of the other: no step, no crack.
+  const w = (theta + 1.5 * PI) / SEAM;
+  return (w < 1 ? lerp(foldsAt(g, theta + 2 * PI, y), d, smooth01(0, 1, w)) : d) * k;
+}
+const SEAM = 0.35;
+function foldsAt(g, theta, y) {
   const seed = g.seed ?? 1;
   const fr = frontness(theta),
     bk = backness(theta);
@@ -227,11 +239,13 @@ export function garmentFolds(g, theta, y) {
     // (About ten around the body: the grid has three vertices per fold.)
     const ph = noise1(theta * 2 + seed, seed) * 3;
     const n = 9 + Math.floor(hash1(seed) * 3);
-    const up = bump(y, b + 0.06, 0.08),
+    // (Above it they are long and low, dying away up the chest: short deep ones
+    // there read as patches of dirt.)
+    const up = smooth01(b - 0.01, b + 0.035, y) * smooth01(b + 0.2, b + 0.03, y),
       dn = bump(y, b - 0.06, 0.07);
     // (Uneven: some folds stand out, others are barely there.)
     const uneven = 0.55 + 0.9 * noise1(theta * 1.7 + seed * 5, seed + 3);
-    d += (up * 0.012 + dn * 0.0095) * uneven * foldWave(theta * n + ph + (y - b) * 5);
+    d += (up * 0.0048 + dn * 0.0085) * uneven * foldWave(theta * n + ph + (y - b) * 5);
   }
   // Diagonal folds from the armpits toward the chest and shoulder blades.
   for (const s of [-1, 1]) {
@@ -256,7 +270,7 @@ export function garmentFolds(g, theta, y) {
     const n = 8;
     d += smooth01((g.belt ?? 1.04) - 0.05, g.hem + 0.05, y) * 0.011 * (0.6 + 0.8 * noise1(theta * 1.3 + seed * 3, seed + 4)) * foldWave(theta * n + noise1(theta * 2, seed + 2) * 3);
   }
-  return d * k;
+  return d;
 }
 
 // The torso garment surface (outer side). Returns the point.
@@ -465,16 +479,6 @@ function seatPoint(rows, drape, theta, y, out, grow) {
   r += grow;
   return out.set(dx * r, y, cz + dz * r);
 }
-// The seat moves with the thighs as the legs do, and its middle with the hips.
-function seatWeights(x, y, z, o) {
-  if (y > 1.03) return torsoWeights(x, y, z, o);
-  // (Behind, above where the legs come in, less: as a tunic's skirt over it
-  // does, or the seat would come through that when he lies down.)
-  const th = smooth01(1.005, 0.845, y) * smooth01(0.0, 0.05, Math.abs(x)) * (1 - 0.5 * smooth01(0.86, 0.92, y) * smooth01(0.0, 0.05, z));
-  const sp = smooth01(0.93, 1.1, y) * 0.5 * smooth01(0.95, 1.03, y);
-  setN(o, [B.hips, (1 - th) * (1 - sp), B.spine, (1 - th) * sp, x < 0 ? B.thighL : B.thighR, th]);
-}
-
 export function buildSeat(b, { top = 1.06, lod = 0, waistband = false, bulk = 0.004, style = 'straight', drape = null, fly = true } = {}) {
   const rows = trouserRows(bulk, style);
   const ys = (lod === 0 ? SEAT_Y : lod === 1 ? [0.8, 0.83, 0.88, 0.94, 1.0] : [0.8, 0.86, 0.95]).filter((y) => y < top - 0.01);
@@ -486,7 +490,8 @@ export function buildSeat(b, { top = 1.06, lod = 0, waistband = false, bulk = 0.
   for (let i = 0; i <= n; i++) us.push(PI / 2 + (i / n) * 2 * PI);
   if (lod === 0) us.push(PI / 2 + 0.03, PI / 2 + 2 * PI - 0.03, 1.5 * PI + 0.05, 1.5 * PI + 0.12);
   us.sort((p, q) => p - q);
-  b.bones(lod < 2 ? seatWeights : torsoWeights);
+  // (It moves as a tunic's skirt over it does.)
+  b.bones(torsoWeights);
   b.part();
   const base = b.count;
   b.grid(
@@ -606,15 +611,15 @@ const sleeveRows = (k, wide) => [
   // (The head of the sleeve: narrow where it leaves the shoulder line and set
   // in toward the neck, so it runs on from the shoulder's slope instead of
   // standing up beside it; full over the shoulder muscle, then down to the elbow.)
-  [-0.036, 0.022 + k * 0.4, 0.032 + k * 0.5, 0, -0.022],
-  [-0.021, 0.039 + k * 0.6, 0.045 + k * 0.7, 0, -0.012],
-  [-0.002, 0.0505 + k * 0.9, 0.0545 + k, 0, -0.004],
-  [0.055, 0.058 + k + wide * 0.4, 0.06 + k + wide * 0.4],
+  [-0.036, 0.02 + k * 0.3, 0.03 + k * 0.4, 0, -0.026],
+  [-0.021, 0.0355 + k * 0.4, 0.0425 + k * 0.5, 0, -0.017],
+  [-0.002, 0.047 + k * 0.6, 0.0515 + k * 0.7, 0, -0.009],
+  [0.055, 0.0535 + k * 0.8 + wide * 0.3, 0.0565 + k * 0.8 + wide * 0.3, 0, -0.002],
   // (Full over the upper arm, drawn in above the elbow, full again over the
   // forearm's muscle and down to a cuff a hand can just pass: an arm in a
   // sleeve, not a pipe. A wool sleeve: ~38 cm round the upper arm, 27 at the cuff.)
-  [0.13, 0.055 + k + wide * 0.6, 0.058 + k + wide * 0.6],
-  [0.22, 0.05 + k + wide, 0.053 + k + wide],
+  [0.13, 0.0515 + k + wide * 0.6, 0.055 + k + wide * 0.6],
+  [0.22, 0.048 + k + wide, 0.0515 + k + wide],
   [0.285, 0.0455 + k + wide, 0.047 + k + wide],
   [0.335, 0.0475 + k + wide, 0.0485 + k + wide],
   [0.4, 0.0455 + k + wide * 0.8, 0.0445 + k + wide * 0.8],
@@ -748,9 +753,9 @@ export function trouserRows(k = 0.004, style = 'straight') {
     [-0.02, 0.093 + k, 0.097 + k, 0],
     // (Breeches: the fullness starts below the tunic's skirt, which a full
     // upper thigh swinging forward would push through.)
-    [0.06, 0.095 + k + br * 0.006 + jp * 0.008, 0.1 + k + br * 0.008 + jp * 0.008, 0.002],
-    [0.16, 0.088 + k + br * 0.018 + jp * 0.012, 0.093 + k + br * 0.02 + jp * 0.012, 0.004],
-    [0.26, 0.079 + k + br * 0.014 + jp * 0.012, 0.084 + k + br * 0.015 + jp * 0.012, 0.004],
+    [0.06, 0.095 + k + br * 0.004 + jp * 0.008, 0.1 + k + br * 0.005 + jp * 0.008, 0.002],
+    [0.16, 0.088 + k + br * 0.011 + jp * 0.012, 0.093 + k + br * 0.012 + jp * 0.012, 0.004],
+    [0.26, 0.079 + k + br * 0.008 + jp * 0.012, 0.084 + k + br * 0.009 + jp * 0.012, 0.004],
     // (Drawn in to the knee and out again over the calf, which stands behind
     // the shin: a leg in a trouser leg, not a column.)
     [0.34, 0.068 + k + jp * 0.01, 0.074 + k + jp * 0.01, 0.0],
@@ -801,7 +806,7 @@ export function buildTrouserLeg(b, side, { lod = 0, bulk = 0.004, end = 0.84, st
     }
   } else if (blouse) {
     // The roll of cloth: out over the edge, round under it and back in.
-    const over = blouse + 0.0085;
+    const over = blouse + 0.005;
     for (const [d, k, q] of [
       [[-0.034, 0.45, 1], [-0.022, 0.8, 1], [-0.01, 1, 1], [0.002, 0.95, 1], [0.009, 0.6, 1], [0.0125, 0, 0.98], [0.0135, 0, 0.8]],
       [[-0.015, 1, 1], [0.008, 0.6, 1], [0.012, 0, 0.8]],

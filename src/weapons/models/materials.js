@@ -151,12 +151,13 @@ const GLSL = {
       alpha = fbm01(uv, vec2(6.0), 4, 442.0);
     }`,
   gunLeather: /* glsl */ `
-    // Sling leather: pebbled grain, creases, darker where handled.
+    // Sling leather: pebbled grain, creases, darker where handled. (The creases run
+    // across the strap, as it bends: along it they look like the grain of wood.)
     void surface(vec2 uv, out vec3 albedo, out float rough, out float height, out float metal, out float alpha) {
       float grain = fbm01(uv, vec2(120.0), 3, 451.0);
       float pores = vnoise(uv * 340.0, vec2(340.0), 452.0);
       float big = fbm01(uv, vec2(4.0), 4, 453.0);
-      float crease = smoothstep(0.75, 1.0, ridged(uv * vec2(1.0, 4.0), vec2(5.0, 20.0), 3, 454.0));
+      float crease = smoothstep(0.75, 1.0, ridged(uv * vec2(4.0, 1.0), vec2(20.0, 5.0), 3, 454.0));
       vec3 c = uPaintA * (0.85 + 0.25 * big) * (0.92 + 0.12 * grain);
       c *= 1.0 - crease * 0.25;
       albedo = c;
@@ -210,7 +211,7 @@ const PRESETS = {
   gunRibbed: { mat: 'gunGrooved', world: 0.05, a: lin(0.09, 0.08, 0.075), b: raw(-26, 0.38, 0) }, // TT-33 vertical ribs
   gunGroovedWalnut: { mat: 'gunGrooved', world: 0.05, a: lin(0.36, 0.21, 0.12), b: raw(-12, 0.5, 0) }, // C96 grip: grooves around it, 4 mm apart
   // Slings.
-  gunLeather: { mat: 'gunLeather', world: 0.2, a: lin(0.36, 0.22, 0.12) },
+  gunLeather: { mat: 'gunLeather', world: 0.2, a: lin(0.3, 0.215, 0.13) },
   gunLeatherBlack: { mat: 'gunLeather', world: 0.2, a: lin(0.11, 0.095, 0.085) },
   gunWebbing: { mat: 'gunWebbing', world: 0.1, a: lin(0.46, 0.42, 0.29) },
   gunCanvas: { mat: 'gunWebbing', world: 0.1, a: lin(0.38, 0.36, 0.24) },

@@ -195,8 +195,8 @@ function band(b, side, loops, dir) {
   return base;
 }
 
-function buildSole(b, side, { lod, sole, edge, nails, iron, rubber }) {
-  const n = [15, 8, 5][lod];
+function buildSole(b, side, { lod, sole, upper, edge, nails, iron, rubber }) {
+  const n = [15, 8, 8][lod];
   const low = nails || iron ? 0.0022 : 0;
   b.material(CELL.leather, 0);
   b.paint(sole);
@@ -216,7 +216,13 @@ function buildSole(b, side, { lod, sole, edge, nails, iron, rubber }) {
       b.paint(sole);
       band(b, side, [at(0, wy), at(0.0015, (z) => underY(z, low))], 'out');
     }
-  } else band(b, side, [at(0.011, (z) => wy(z) + 0.012 * smooth01(-0.02, 0.05, z) + 0.006), at(0.004, (z) => underY(z, low))], 'out');
+  } else {
+    // (Far off, heel and sole in one, dark as the shoe, its underside level.)
+    b.paint(new THREE.Color(sole).lerp(new THREE.Color(upper), 0.5));
+    band(b, side, [at(0.009, (z) => wy(z) + 0.006), at(0.003, (z) => 0.007 * smooth01(-0.13, -0.21, z))], 'out');
+    band(b, side, [at(0.003, (z) => 0.007 * smooth01(-0.13, -0.21, z)), outline(n).map(([x, z], i, P) => [(x + P[P.length - 1 - i][0]) / 2, 0.007 * smooth01(-0.13, -0.21, z), z])], 'down');
+    return;
+  }
   // The underside, closed along its middle.
   band(b, side, [at(lod === 2 ? 0.004 : 0.0018, (z) => underY(z, low)), outline(n).map(([x, z], i, P) => [(x + P[P.length - 1 - i][0]) / 2, underY(z, low), z])], 'down');
   // The heel: a block a little narrower at the bottom, its front edge hollow.
@@ -562,7 +568,7 @@ export function buildBoot(b, side, { lod = 0, upper = 0x3a2a1e, sole = 0x1a1612,
       }
     }
   }
-  buildSole(b, side, { lod, sole, edge: edge ?? new THREE.Color(sole).lerp(up, 0.3).multiplyScalar(0.62), nails, iron, rubber });
+  buildSole(b, side, { lod, sole, upper, edge: edge ?? new THREE.Color(sole).lerp(up, 0.3).multiplyScalar(0.62), nails, iron, rubber });
 }
 
 // ---------------------------------------------------------------------------

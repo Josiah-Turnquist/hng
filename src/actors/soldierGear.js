@@ -42,8 +42,10 @@ export class Frame {
     f.held = this.held;
     return f;
   }
-  hold() {
-    this.held = weightsAt(torsoWeights, this.p.x, this.p.y, this.p.z);
+  // What hangs here keeps its shape: it moves as its place does (drop: that
+  // place is so far down, for something long on a pack that gives).
+  hold(drop = 0) {
+    this.held = weightsAt(this.held ?? torsoWeights, this.p.x, this.p.y - drop, this.p.z);
     return this;
   }
   quat(rx = 0, ry = 0, rz = 0) {
@@ -96,7 +98,12 @@ export function backFrame(g, yTop, w, h, gap = 0.01) {
   const lean = Math.min(0.17, Math.max(0, (Math.max(...back) - back[0]) / (h * 0.5)));
   let z = -1;
   for (let j = 0; j <= 4; j++) z = Math.max(z, back[j] - (lean * h * j) / 4);
-  return new Frame(V(0, yTop, z + gap), new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), -Math.atan(lean))).hold();
+  const f = new Frame(V(0, yTop, z + gap), new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), -Math.atan(lean)));
+  // (It goes with the back it lies on at every height, as the straps pull it
+  // to him: held by its top alone, its bottom swung clear when he bent.)
+  // (Not all the way down to the small of the back, or it would fold in two.)
+  f.held = (px, py, pz, out) => torsoWeights(0, Math.min(Math.max(py, 1.17), yTop), pz, out);
+  return f;
 }
 
 // The weights of the torso at a frame's origin, for a rigid item there.
@@ -159,14 +166,14 @@ export function overShoulder(s, x = 0.1, to = x) {
 // chest, x from the middle, behind the neck under the collar, and down the right.
 export const roundNeck = (x) => [
   { x: -x, y: 1.43, side: -1 },
-  { x: -x * 1.06, y: 1.465, side: -1 },
-  { x: -x * 1.1, y: 1.484, side: -1 },
-  { t: PI, y: 1.4955 },
-  { t: PI * 0.62, y: 1.496 },
-  { t: PI * 0.38, y: 1.496 },
-  { t: 0, y: 1.4955 },
-  { x: x * 1.1, y: 1.484, side: -1 },
-  { x: x * 1.06, y: 1.465, side: -1 },
+  { x: -x * 0.93, y: 1.462, side: -1 },
+  { x: -x * 0.93, y: 1.49, side: -1 },
+  { t: PI, y: 1.503 },
+  { t: PI * 0.62, y: 1.503 },
+  { t: PI * 0.38, y: 1.503 },
+  { t: 0, y: 1.503 },
+  { x: x * 0.93, y: 1.49, side: -1 },
+  { x: x * 0.93, y: 1.462, side: -1 },
   { x, y: 1.43, side: -1 },
 ];
 // A garment as a belt draws it in: without its fullness and flare (loose: worn
@@ -234,7 +241,7 @@ export function torsoPath(g, cps, out, step = 0.03, { soft = 5, over = 0 } = {})
   const pts = [all[0]];
   const chord = new THREE.Vector3(),
     off = new THREE.Vector3();
-  const slack = step > 0.05 ? 0.004 : 0.0011;
+  const slack = step > 0.1 ? 0.012 : step > 0.05 ? 0.004 : 0.0011;
   let from = 0;
   for (let i = 1; i < all.length; i++) {
     let far = all[i].p.distanceTo(all[from].p) > step * 1.6;
@@ -253,7 +260,12 @@ export function torsoPath(g, cps, out, step = 0.03, { soft = 5, over = 0 } = {})
 
 // A strap lying on the garment, and on what is already on it, through control points.
 export function torsoStrap(b, g, cps, width, thick, { out = 0.002, lod = 0, edge, flat = false } = {}) {
-  const path = torsoPath(g, cps, out, lod ? 0.09 : 0.034, { over: width * 0.45 });
+  // (Far off a few flat pieces, clear of the garment's own coarse shape.)
+  if (lod === 2) {
+    out += 0.006;
+    flat = true;
+  }
+  const path = torsoPath(g, cps, out, [0.034, 0.09, 0.16][lod], { over: width * 0.45 });
   const normals = path.map((q) => torsoNormal(q.t, q.y, new THREE.Vector3()));
   b.bones(torsoWeights);
   b.part();
@@ -343,7 +355,9 @@ export function buildHelmet(b, kind, st, { lod = 0, net = false, scrim = false, 
     vs = [];
   for (let i = 0; i <= nu; i++) us.push(i / nu);
   for (let j = 0; j <= nv; j++) vs.push(j / nv);
-  const shellColor = paint ?? st.helmet;
+  let shellColor = paint ?? st.helmet;
+  // (Far off the net is no more than its color over the paint.)
+  if (net && lod === 2) shellColor = new THREE.Color(shellColor).lerp(new THREE.Color(st.net ?? 0x4f452d), 0.35);
   // Shell (or its cloth cover).
   if (cover) {
     // (cover: 'splinter', a camouflage print's cell number, or true for plain cloth.)
@@ -358,18 +372,22 @@ export function buildHelmet(b, kind, st, { lod = 0, net = false, scrim = false, 
   const coverPuff = cover ? 0.004 : 0;
   b.grid(us, vs, (u, v, o) => {
     helmetPoint(spec, u, v, o);
-    if (coverPuff) o.addScaledVector(helmetNormalOut(spec, u, v), coverPuff * (1 + 0.5 * Math.sin(u * 40 + v * 9)));
+    if (coverPuff) o.addScaledVector(helmetNormalOut(spec, u, v), coverPuff * (1 + 0.5 * Math.sin(u * 12 * PI + v * 9)) * smooth01(1, 0.86, v));
   }, { center: hc, wrapU: true });
-  if (lod === 2) return;
-  // Inside: the liner seen from below.
+  // Inside: the liner seen from below, closed over the crown (or the sky would
+  // show through).
   b.material(fam === 'US' ? CELL.paint : CELL.leather);
   b.paint(st.helmetIn);
   b.part();
-  const vin = [];
-  for (let j = 0; j <= (lod ? 2 : 3); j++) vin.push(0.4 + (j / (lod ? 2 : 3)) * 0.6);
+  const vin = [[0, 0.4, 0.76, 1], [0, 0.6, 1], [0, 1]][lod];
   // (Closed against the shell at the rim; darker the deeper in.)
-  b.grid(us, vin, (u, v, o) => helmetPoint(spec, u, v, o, v > 0.99 ? 0.0006 : fam === 'US' ? 0.006 : 0.0045), { center: hc, wrapU: true, flip: true, shade: (i, j) => 0.45 + 0.55 * (j / (vin.length - 1)) });
-  if (lod) return;
+  b.grid(us, vin, (u, v, o) => helmetPoint(spec, u, v, o, v > 0.99 ? 0.0006 : fam === 'US' ? 0.006 : 0.0045), { center: hc, wrapU: true, flip: true, shade: (i, j) => (lod === 2 ? 0.5 : 0.35 + 0.65 * (j / (vin.length - 1))) });
+  if (lod === 2) return;
+  if (lod) {
+    buildChinStrap(b, fam, kind, st, chin, spec, lod);
+    if (net || scrim) buildHelmetNet(b, spec, hc, st, { seed, scrim, netless: !net, lod });
+    return;
+  }
   // Rolled rim (M1: stainless rim with the seam at the back; M40: rolled edge;
   // M42 and FJ: plain cut edge).
   b.material(CELL.paint);
@@ -441,48 +459,47 @@ export function buildHelmet(b, kind, st, { lod = 0, net = false, scrim = false, 
   else if (scrim) buildHelmetNet(b, spec, hc, st, { seed, band: false, scrim, netless: true });
 }
 
-function buildChinStrap(b, fam, kind, st, chin, spec) {
+// The way a chin strap goes on his right side, from where it meets the cheek to
+// the middle under his chin (m, from the head's center): measured round the
+// jaws of ninety different heads, to lie on all but the broadest.
+const JAW = [[0.0655, -0.073, -0.0355], [0.053, -0.1005, -0.0476], [0.0455, -0.111, -0.052], [0.033, -0.1222, -0.057], [0.02, -0.13, -0.0603], [0.008, -0.1342, -0.062]];
+
+// A strap from one side (a point, seen from the head's center) down the cheek,
+// under the chin and up to the same place on the other side.
+function strapUnderChin(b, from, width, thick, lod = 0) {
+  const right = [from, ...(lod ? [JAW[0], JAW[2], JAW[4]] : JAW).map((p) => V(...p))];
+  const pts = [...right, ...right.map((p) => V(-p.x, p.y, p.z)).reverse()].map((p) => p.add(HC));
+  b.strap(pts, width, thick, (p) => p.clone().sub(HC).normalize(), lod ? { flat: true } : { under: true });
+}
+
+function buildChinStrap(b, fam, kind, st, chin, spec, lod = 0) {
   if (chin === 'none') return;
   const isUS = fam === 'US';
+  // (A strap left hanging open swings about: worn so it was hooked up over the
+  // back of an American helmet, and other men did theirs up.)
+  if (chin === 'loose') chin = kind === 'US' ? 'back' : 'chin';
   b.material(isUS ? CELL.webbing : CELL.leather);
   b.paint(st.chinstrap ?? st.strap ?? 0x1e1b18);
   b.part();
   const w = isUS ? 0.019 : 0.014;
-  const hcx = HC;
-  for (const s of [-1, 1]) {
-    let pts;
-    const a = helmetPoint(spec, s > 0 ? 0.25 : 0.75, 0.98, new THREE.Vector3());
-    const base = a.clone().sub(hcx);
-    if (chin === 'chin') {
-      pts = [V(base.x, base.y, base.z), V(s * 0.079, -0.03, -0.006), V(s * 0.069, -0.07, -0.03), V(s * 0.05, -0.1, -0.048), V(s * 0.022, -0.12, -0.052), V(0, -0.125, -0.05)];
-    } else if (chin === 'back') {
-      // Up over the back of the brim.
-      pts = [];
-      for (let i = 0; i <= 8; i++) {
-        const u = (s > 0 ? 0.25 : 0.75) + s * (i / 8) * 0.25;
-        pts.push(helmetPoint(spec, ((u % 1) + 1) % 1, 0.93, new THREE.Vector3()).addScaledVector(helmetNormalOut(spec, ((u % 1) + 1) % 1, 0.93), 0.002).sub(hcx));
-      }
-    } else {
-      // Loose: hanging down beside the face, swinging a little forward.
-      pts = [V(base.x, base.y, base.z), V(s * 0.082, -0.035, base.z - 0.004), V(s * 0.08, -0.085, base.z - 0.012), V(s * 0.077, -0.12, base.z - 0.016)];
-      if (isUS) pts.push(V(s * 0.076, -0.13, base.z - 0.017));
+  if (chin === 'back') {
+    // Up over the back of the brim, hooked together there.
+    const pts = [];
+    const n = lod ? 6 : 16;
+    for (let i = 0; i <= n; i++) {
+      const u = 0.25 + (i / n) * 0.5;
+      pts.push(helmetPoint(spec, u, 0.93, new THREE.Vector3()).addScaledVector(helmetNormalOut(spec, u, 0.93), lod ? 0.005 : 0.002));
     }
-    const P = pts.map((p) => p.clone().add(hcx));
-    b.strap(P, w, 0.0022, (p) => p.clone().sub(hcx).normalize(), { under: chin !== 'back' });
-    if (chin === 'loose' && isUS) {
-      // Buckle / ball hook at the end.
-      b.material(CELL.metal);
-      b.paint(0x55524a);
-      const e = P[P.length - 1];
-      b.box(e, [0.004, 0.018, 0.016], { r: 0.002 });
-      b.material(CELL.webbing);
-      b.paint(st.chinstrap ?? st.strap);
-    }
+    b.strap(pts, w, 0.0022, (p) => p.clone().sub(HC).normalize(), { flat: !!lod });
+    return;
   }
-  if (chin === 'chin' && !isUS) {
+  // From the fixings inside the rim (an American helmet's hang below it).
+  strapUnderChin(b, helmetPoint(spec, 0.25, isUS ? 0.98 : 0.9, new THREE.Vector3(), isUS ? 0.001 : 0.006).sub(HC), w, 0.0022, lod);
+  if (!isUS && !lod) {
     b.material(CELL.metal);
     b.paint(0x6a6a62);
-    b.box(V(hcx.x + 0.03, hcx.y - 0.118, hcx.z - 0.052), [0.016, 0.012, 0.004], { r: 0.0015 });
+    const p = V(...JAW[0]).lerp(V(...JAW[1]), 0.5);
+    b.box(p.clone().multiplyScalar(1.02).add(HC), [0.003, 0.012, 0.015], { quat: new THREE.Quaternion().setFromUnitVectors(V(1, 0, 0), p.clone().normalize()), r: 0.001 });
   }
 }
 
@@ -508,25 +525,28 @@ export function starDecal(b, c, n, size) {
 
 // Helmet net: a lattice of cords over the dome, its edge tucked under the rim,
 // with an optional band and burlap scrim strips tied in.
-function buildHelmetNet(b, spec, hc, st, { seed = 1, band = false, scrim = false, netless = false }) {
+function buildHelmetNet(b, spec, hc, st, { seed = 1, band = false, scrim = false, netless = false, lod = 0 }) {
   const cord = 0.0022,
-    lift = 0.0032;
+    lift = lod ? 0.0045 : 0.0032;
   b.material(CELL.duck);
   b.paint(st.net ?? 0x4f452d);
   if (!netless) {
     b.part(false);
     // Diagonal lattice (nets were knotted in diamonds of ~3-4 cm); each cord a
     // thin flat strip lying on the dome.
-    const nMer = 12;
+    // (From some way off fewer, broader ones, dulled as much as they are broader.)
+    const nMer = lod ? 7 : 12,
+      n = lod ? 4 : 6;
+    if (lod) b.paint(new THREE.Color(st.net ?? 0x4f452d).lerp(new THREE.Color(st.helmet), 0.3));
     for (let k = 0; k < nMer; k++) {
       for (const dir of [-1, 1]) {
         const pts = [];
-        for (let j = 0; j <= 6; j++) {
-          const v = 0.06 + (j / 6) * 0.92;
+        for (let j = 0; j <= n; j++) {
+          const v = lod ? 0.16 + (j / n) * 0.8 : 0.06 + (j / n) * 0.92;
           const u = (k + 0.25) / nMer + dir * v * 0.13;
           pts.push(netPoint(spec, ((u % 1) + 1) % 1, v, hc, lift + 0.0006 * Math.sin(j * 1.7 + k)));
         }
-        b.strap(pts, cord * 1.6, cord, (p) => p.clone().sub(hc).normalize(), { flat: true });
+        b.strap(pts, cord * (lod ? 2 : 1.6), cord, (p) => p.clone().sub(hc).normalize(), { flat: true });
       }
     }
   }
@@ -550,12 +570,12 @@ function buildHelmetNet(b, spec, hc, st, { seed = 1, band = false, scrim = false
       const dirU = (hash1(i * 9.3 + seed) - 0.5) * 0.12;
       const len = 0.04 + 0.04 * hash1(i * 2.2 + seed);
       const pts = [];
-      for (let k = 0; k <= 3; k++) {
+      for (let k = 0; k <= 3; k += lod ? 3 : 1) {
         const vv = Math.min(1.05, v + (k / 3) * len * 3);
         pts.push(netPoint(spec, (((u + dirU * k) % 1) + 1) % 1, vv, hc, lift + 0.004 + 0.002 * k));
       }
       // Ends hang off the rim a little.
-      if (v + len * 3 > 1) pts[3].y -= 0.01;
+      if (v + len * 3 > 1) pts[pts.length - 1].y -= 0.01;
       b.part(false);
       b.strap(pts, 0.012 + 0.008 * hash1(i * 4.4), 0.0014, (p) => p.clone().sub(hc).normalize(), { flat: true });
     }
@@ -773,6 +793,8 @@ export function buildTankHelmet(b, kind, st, { lod = 0, goggles = false, color }
       pad += (kind === 'SU' ? 0.009 : 0.0045) * Math.pow(Math.abs(Math.cos(lat * ribs * PI * 0.5)), 4) * smooth01(0.04, 0.09, y);
       // Ear flaps bulge over the ears (receivers).
       pad += 0.012 * Math.exp(-(((side - 1) / 0.12) ** 2)) * Math.exp(-(((y + 0.012) / 0.03) ** 2));
+      // (Its edge drawn in against the head: no gap to see the sky through.)
+      pad *= lerp(1, 0.12, smooth01(0.88, 1, v));
       skull(th, y, o, pad);
     },
     { center: HC.clone().add(V(0, 0.03, 0)), wrapU: true },
@@ -789,7 +811,8 @@ export function buildTankHelmet(b, kind, st, { lod = 0, goggles = false, color }
   // Chin strap.
   b.paint(new THREE.Color(color).multiplyScalar(0.8));
   b.part();
-  for (const s of [-1, 1]) b.strap([V(s * 0.08, -0.06, 0.0), V(s * 0.065, -0.09, -0.03), V(s * 0.04, -0.115, -0.048), V(0, -0.125, -0.05)].map((p) => p.add(HC)), 0.016, 0.002, (p) => p.clone().sub(HC).normalize());
+  // (From under the ear flaps.)
+  strapUnderChin(b, skull(1.65, lowSide + 0.014, new THREE.Vector3(), 0.007).sub(HC), 0.016, 0.002);
   if (goggles) {
     // M1944 goggles: rubber frame with a one-piece lens, on the helmet front.
     b.material(CELL.leather);
@@ -1572,7 +1595,26 @@ export function veshmeshok(b, f, st, lod, g = null) {
   b.material(CELL.sack);
   b.paint(st.bag);
   softBag(b, f.sub(0, -0.035, 0), { w: 0.31, h: 0.36, d: 0.14, neck: 0.3, boxy: 0.25, sag: 0.4, seed: 3, lod, skin: 'sack' });
-  if (lod) return;
+  if (!lod) sackMouth(b, f, st);
+  if (!g) return;
+  // The straps: from the tied mouth over each shoulder, under the arm and
+  // back to the sack's lower corners. (From a distance only what shows in front.)
+  b.material(CELL.webbing);
+  b.paint(new THREE.Color(st.bag).multiplyScalar(0.85));
+  const yN = f.p.y - 0.04;
+  for (const sd of [-1, 1]) {
+    const cps = [
+      { x: sd * 0.035, y: yN + 0.03, side: 1 },
+      ...overShoulder(sd, 0.103, 0.09).reverse(),
+      { x: sd * 0.122, y: 1.34, side: -1 },
+      { t: sd > 0 ? -0.35 : PI + 0.35, y: 1.22 },
+      { x: sd * 0.12, y: f.p.y - 0.33, side: 1 },
+    ];
+    if (lod) cps.pop();
+    torsoStrap(b, g, cps, 0.028, 0.003, { out: 0.003, lod, flat: lod > 0 });
+  }
+}
+function sackMouth(b, f, st) {
   // The tuft of the mouth above the tie, and the tie.
   b.material(CELL.duck);
   b.part();
@@ -1587,28 +1629,6 @@ export function veshmeshok(b, f, st, lod, g = null) {
   b.paint(new THREE.Color(st.bag).multiplyScalar(0.62));
   b.part();
   b.tube([ring(-0.044, 0.034, 0.021), ring(-0.042, 0.0375, 0.0245), ring(-0.03, 0.0375, 0.0245), ring(-0.028, 0.034, 0.021)], { seg: 14 });
-  if (!g) return;
-  // The straps: from the tied mouth over each shoulder, under the arm and
-  // back to the sack's lower corners.
-  b.material(CELL.webbing);
-  b.paint(new THREE.Color(st.bag).multiplyScalar(0.85));
-  const yN = f.p.y - 0.04;
-  for (const sd of [-1, 1]) {
-    torsoStrap(
-      b,
-      g,
-      [
-        { x: sd * 0.035, y: yN + 0.03, side: 1 },
-        ...overShoulder(sd, 0.103, 0.09).reverse(),
-        { x: sd * 0.122, y: 1.34, side: -1 },
-        { t: sd > 0 ? -0.35 : PI + 0.35, y: 1.22 },
-        { x: sd * 0.12, y: f.p.y - 0.33, side: 1 },
-      ],
-      0.028,
-      0.003,
-      { out: 0.003, lod },
-    );
-  }
 }
 
 // Soviet skatka: the greatcoat rolled into a horseshoe over the left shoulder,
@@ -1761,9 +1781,9 @@ export function slungBag(b, g, { theta, y, w, h, d, color, strap = color, cell =
 
 // A blanket, raincoat or shelter half rolled and strapped in a horseshoe over
 // a pack: up one side, over the top and down the other. f: the pack's frame
-// (its top center on the back, Z out); w, h, d: the pack's size; r: the roll's
-// radius.
-export function packRoll(b, f, { w, h, d, r = 0.045, color, cell = CELL.wool, tie = 0x3a3226, lod = 0, drop = 0.78 }) {
+// (its top center on the back, Z out), which the roll lies against; w, h: the
+// pack's size; r: the roll's radius.
+export function packRoll(b, f, { w, h, r = 0.045, color, cell = CELL.wool, tie = 0x3a3226, lod = 0, drop = 0.78 }) {
   const X = w / 2 + r * 0.55,
     top = r * 0.75,
     bot = -h * drop,
@@ -1786,7 +1806,7 @@ export function packRoll(b, f, { w, h, d, r = 0.045, color, cell = CELL.wool, ti
   b.material(cell);
   b.paint(color);
   b.part();
-  const rings = pts.map(([x, y]) => ({ c: f.point(x, y, d * 0.5), rx: r, rz: r * 0.92, side: [side.x, side.y, side.z] }));
+  const rings = pts.map(([x, y]) => ({ c: f.point(x, y, r * 0.9), rx: r, rz: r * 0.92, side: [side.x, side.y, side.z] }));
   b.tube(rings, {
     seg: lod ? 6 : 10,
     capStart: 0.5,
@@ -1814,31 +1834,35 @@ export function packRoll(b, f, { w, h, d, r = 0.045, color, cell = CELL.wool, ti
 }
 
 // A belt of machine gun cartridges hung round the neck, both ends down the
-// chest (how a gunner's mate carried the next fifty rounds): the rounds side
-// by side on their links, brass cases and dark bullets.
+// chest (how a gunner's mate carried the next fifty rounds): over the shoulders
+// outside the collar and across the back below it, the rounds side by side on
+// their links, brass cases and dark bullets.
 export function ammoBelt(b, g, { lod = 0, brass = 0x7c6634, bullet = 0x4a3a2c, link = 0x26261f } = {}) {
   const cps = [
     { x: -0.1, y: 1.13, side: -1 },
-    { x: -0.088, y: 1.3, side: -1 },
-    ...roundNeck(0.07),
-    { x: 0.088, y: 1.3, side: -1 },
+    { x: -0.09, y: 1.3, side: -1 },
+    ...overShoulder(-1, 0.1, 0.088),
+    { t: PI / 2, y: 1.398 },
+    ...overShoulder(1, 0.1, 0.088).reverse(),
+    { x: 0.09, y: 1.3, side: -1 },
     { x: 0.1, y: 1.17, side: -1 },
   ];
+  // (Over the shoulder straps, which lie loose on the shoulders.)
+  if (g) for (let y = 1.455; y < 1.5; y += OVER_D) for (let i = -16; i <= 16; i++) for (const t of [0, PI]) layOver(g, t + (i / OVER_N) * 2 * PI, y, 0.01);
   // The links: a dark band the rounds lie on (all there is of it from a distance).
   b.material(CELL.metal, lod ? 0.25 : 0);
   b.paint(lod ? brass : link);
+  // The rounds on them, 14 mm apart (7.92 mm cartridges are 12 mm across the
+  // rim): as far off him as the links, under all their width.
+  const path = lod ? null : torsoPath(g, cps, 0.006 + 0.004 + 0.0045, 0.014, { over: 0.03 * 0.45 });
   torsoStrap(b, g, cps, lod ? 0.055 : 0.03, 0.004, { out: 0.006, lod, flat: !lod }); // (its edges are under the rounds)
   if (lod) return;
-  // The rounds, 14 mm apart (7.92 mm cartridges are 12 mm across the rim).
-  const path = torsoPath(g, cps, 0.012, 0.014);
   const n = new THREE.Vector3(),
     t = new THREE.Vector3(),
     x = new THREE.Vector3();
   b.bones(torsoWeights);
   b.part();
   for (let i = 1; i < path.length - 1; i++) {
-    // (Not under the collar, where they are out of sight.)
-    if (path[i].y > 1.468 || path[i].p.z > 0) continue;
     torsoNormal(path[i].t, path[i].y, n);
     t.copy(path[i + 1].p).sub(path[i - 1].p).normalize();
     // (Across the belt, bullets pointing the same way all along it.)
@@ -1846,6 +1870,11 @@ export function ammoBelt(b, g, { lod = 0, brass = 0x7c6634, bullet = 0x4a3a2c, l
     const p = path[i].p;
     b.material(CELL.metal, 0.3);
     b.paint(brass);
+    if (p.z > -0.03) {
+      // (On the shoulders and across his back, seldom seen close, in one piece.)
+      b.cylinder(p.clone().addScaledVector(x, -0.03), p.clone().addScaledVector(x, 0.036), 0.0058, 0.0026, { seg: 4, caps: false });
+      continue;
+    }
     b.cylinder(p.clone().addScaledVector(x, -0.03), p.clone().addScaledVector(x, 0.02), 0.0056, 0.0052, { seg: 5 });
     b.paint(bullet);
     b.cylinder(p.clone().addScaledVector(x, 0.02), p.clone().addScaledVector(x, 0.04), 0.004, 0.0012, { seg: 5, caps: false }); // (closed by the case and its own point)

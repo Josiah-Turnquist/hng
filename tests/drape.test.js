@@ -5,6 +5,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sleeveDrape, trouserDrape } from '../src/actors/soldierDrape.js';
+import { garmentFolds } from '../src/actors/soldierBody.js';
+import { torsoWeights } from '../src/actors/soldierGeo.js';
+import { B } from '../src/actors/soldierRig.js';
 
 const PI = Math.PI;
 // The tube's own angle a for a place round the limb: front, outside, back, body side.
@@ -88,4 +91,32 @@ test('a left limb is the right one mirrored, and no two men fold alike', () => {
   let differ = 0;
   for (let s = 0.05; s < 0.5; s += 0.01) if (Math.abs(r.at(s, FRONT) - other.at(s, FRONT)) > 0.002) differ++;
   assert.ok(differ > 5);
+});
+
+test("a tunic's folds meet at the seam down its back, whatever way round the angle is given", () => {
+  for (const seed of [1, 4, 9]) {
+    const g = { folds: 1.3, belt: 1.055, seed, hem: 0.785 };
+    for (let y = 0.8; y < 1.48; y += 0.02) {
+      const a = garmentFolds(g, 0.5 * PI - 1e-6, y),
+        b = garmentFolds(g, -1.5 * PI + 1e-6, y);
+      assert.ok(Math.abs(a - b) < 1e-4, `seed ${seed}, ${y.toFixed(2)} m up: ${a} and ${b}`);
+      assert.ok(Math.abs(garmentFolds(g, 2, y) - garmentFolds(g, 2 - 2 * PI, y)) < 1e-9);
+    }
+  }
+});
+
+test("a tunic's skirt goes with the thighs under it, and its middle with both alike", () => {
+  const w = new Float32Array(8);
+  const share = (x, y, z) => {
+    torsoWeights(x, y, z, w);
+    const s = { [B.thighL]: 0, [B.thighR]: 0 };
+    for (let i = 0; i < 4; i++) if (w[i] in s) s[w[i]] += w[i + 4];
+    return [s[B.thighL], s[B.thighR]];
+  };
+  for (const z of [-0.12, 0.14]) {
+    assert.ok(share(0.12, 0.82, z)[1] > 0.99 && share(-0.12, 0.82, z)[0] > 0.99);
+    const [l, r] = share(0, 0.82, z);
+    assert.ok(Math.abs(l - r) < 1e-6 && l + r > 0.99);
+    assert.ok(share(0.12, 1.02, z)[1] < 1e-6);
+  }
 });

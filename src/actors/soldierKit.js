@@ -227,7 +227,7 @@ export class Outfit {
   // lapels part, as a height; lapel: how wide the lapels are (m); shirt: the
   // color of the shirt in the opening; tie: of a necktie.
   //   Angles round the neck: 0 in front, + to the soldier's right, PI behind.
-  collar(kind, color, { cell = null, tip = [0.05, 1.43], gap = 0.1, open = 1.36, lapel = 0.06, shirt = null, tie = null, wide = 0, liner = null } = {}) {
+  collar(kind, color, { cell = null, tip = [0.041, 1.45], gap = 0.1, open = 1.36, lapel = 0.06, shirt = null, tie = null, wide = 0, liner = null } = {}) {
     const b = this.b;
     const lod = this.lod;
     const g = this.g || {};
@@ -291,7 +291,7 @@ export class Outfit {
     // The fall's outer edge: from the point on the chest up over the shoulder
     // and round behind.
     const tipT = torsoTheta(tip[0], tip[1], -1);
-    const edgeY = (t) => (t < PI / 2 ? lerp(tip[1], 1.491 - wide * 0.4, smooth01(gap, PI / 2, t) ** 0.8) : lerp(1.491 - wide * 0.4, 1.4905 - wide, smooth01(PI / 2, PI, t)));
+    const edgeY = (t) => (t < PI / 2 ? lerp(tip[1], 1.4955 - wide * 0.4, smooth01(gap, PI / 2, t) ** 0.7) : lerp(1.4955 - wide * 0.4, 1.4905 - wide, smooth01(PI / 2, PI, t)));
     const fallAt = (a, v, lift, o) => {
       a = wrap(a);
       if (v < 0) {
@@ -492,23 +492,38 @@ export class Outfit {
     this.b.bones(armWeights(side));
     return (x, y, lift, o) => sleevePoint(side, s - y, x, lift + 0.0006, o, this.sleeveCut || {});
   }
-  // On the collar's fall: x from its front edge outward, y up from its middle
-  // line (m). side: 1 his right.
+  // On the collar's fall: x from its front edge outward, y up from the middle
+  // of that edge (m), measured along the cloth. side: 1 his right.
   collarOn(side) {
     this.b.bones(torsoWeights);
-    return (x, y, lift, o) => this.fallAt(side * (this.fallGap + x / 0.088), 0.56 - y / 0.05, lift, o);
+    const { fallAt, fallGap: gap } = this;
+    const p = new THREE.Vector3(),
+      q = new THREE.Vector3();
+    const deep = fallAt(side * gap, 0.1, 0, p).distanceTo(fallAt(side * gap, 0.95, 0, q)) / 0.85;
+    // (The fall fans out toward its edge: how many metres an angle is there.)
+    const span = [0, 0.25, 0.5, 0.75, 1].map((v) => fallAt(side * (gap + 0.05), v, 0, p).distanceTo(fallAt(side * (gap + 0.45), v, 0, q)) / 0.4);
+    return (x, y, lift, o) => {
+      const v = Math.min(0.985, Math.max(0.03, 0.54 - y / deep));
+      const i = Math.min(3, Math.floor(v * 4));
+      return fallAt(side * (gap + x / lerp(span[i], span[i + 1], v * 4 - i)), v, lift, o);
+    };
   }
 
   // Height of the top of the shoulder (garment surface) at x, and the point.
   shoulderTop(x, out = new THREE.Vector3(), lift = 0) {
     const g = this.g || {};
-    let yBest = 1.505;
+    let yBest = 1.505,
+      above = 0;
     for (let y = 1.505; y >= 1.43; y -= 0.0025) {
       const [, a] = interpRows(TORSO_ROWS, y);
-      if (a + garmentOffset(g, 0, y) >= Math.abs(x)) {
-        yBest = y;
+      const w = a + garmentOffset(g, 0, y);
+      if (w >= Math.abs(x)) {
+        // (Between this height and the last: in steps, one layer of a shoulder
+        // strap came up through the next.)
+        yBest = above ? y + (0.0025 * (w - Math.abs(x))) / (w - above) : y;
         break;
       }
+      above = w;
     }
     const [, , zf, zb] = interpRows(TORSO_ROWS, yBest);
     return out.set(x, yBest + lift, (zf + zb) / 2);
@@ -653,7 +668,7 @@ export class Outfit {
   // board: cut off square with its corners taken off). piping: the color of
   // the edge; bars: narrow stripes across it (a corporal's), that many in
   // barColor; board: stiff, lying flatter.
-  shoulderStraps({ color, piping = null, w = 0.045, thick = 0.004, button: buttonColor = 0x55554c, board = false, end = board ? 'board' : 'round', bars = 0, barColor = 0x8a2030, cell = null, x0 = 0.166, x1 = 0.086 } = {}) {
+  shoulderStraps({ color, piping = null, w = 0.045, thick = 0.004, button: buttonColor = 0x55554c, board = false, end = board ? 'board' : 'round', bars = 0, barColor = 0x8a2030, cell = null, x0 = 0.166, x1 = 0.091 } = {}) {
     if (this.lod === 2) return;
     const b = this.b;
     const lod = this.lod;

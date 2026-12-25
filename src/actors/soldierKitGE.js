@@ -69,7 +69,7 @@ function beltKit(o, { y = 1.07, role = o.role, bread = true, can = true, spade =
   if (role !== 'mg' && o.carry?.pistol) holster(b, o.beltFrame(-0.12, y - 0.03, 0.008), { color: GE.leather, lod, kind: 'GE' });
   // Y-straps: from the front pouches over the shoulders to a ring at the back,
   // one strap down to the belt.
-  if (harness && lod < 2) {
+  if (harness) {
     for (const s of [-1, 1]) {
       o.strap(
         [
@@ -131,7 +131,7 @@ function feldbluse(o, model, { color, piping = GE.piping } = {}) {
   const c = color;
   o.torso({ hem: 0.79, belt: 1.045, cinch: 0.011, blouse: 0.012, flare: 0.014, grow: 0.011, placket: true, folds: 1.1 }, { color: c, cell: CELL.wool });
   const collarC = model === 'M40' && o.chance(0.25) ? GE.collarDark : c;
-  o.collar('standFall', collarC, { cell: CELL.wool, tip: [0.047, 1.432], gap: 0.07 });
+  o.collar('standFall', collarC, { cell: CELL.wool, tip: [0.042, 1.447], gap: 0.07 });
   o.sleeves({ color: c, cell: CELL.wool, cuff: 'band', bulk: 0.003 });
   b.material(CELL.wool);
   const pleat = model === 'M40';
@@ -159,11 +159,13 @@ function litzen(o, ground) {
   if (o.lod) return;
   for (const s of [-1, 1]) {
     const on = o.collarOn(s);
-    const bar = (x0, x1, y, h, c, lift) => o.sew(on, [[x0, y + h / 2], [x0, y - h / 2]], [[x1, y + h / 2], [x1, y - h / 2]], c, { lift });
-    if (ground === null) bar(0.006, 0.057, 0, 0.027, 0x4c5444, 0.0018);
-    for (const y of [-0.0066, 0.0066]) {
-      bar(0.009, 0.054, y, 0.0092, GE.litzen, 0.0027);
-      bar(0.0105, 0.051, y, 0.0013, 0x565c50, 0.0035);
+    // (Standing along the collar's front edge, one beside the other: the patch
+    // 3 cm across and 5.5 high.)
+    const bar = (x, w, h, c, lift) => o.sew(on, [[x - w / 2, h / 2], [x - w / 2, -h / 2]], [[x + w / 2, h / 2], [x + w / 2, -h / 2]], c, { lift });
+    if (ground === null) bar(0.0205, 0.029, 0.054, GE.collarDark, 0.0018);
+    for (const x of [0.0145, 0.0265]) {
+      bar(x, 0.0088, 0.047, GE.litzen, 0.0027);
+      bar(x, 0.0014, 0.042, 0x4a5046, 0.0035);
     }
   }
 }
@@ -231,10 +233,10 @@ function assaultFrame(o) {
   b.part();
   f.box(b, 0, -0.135, 0.006, 0.2, 0.25, 0.012, { r: 0.004 });
   // The mess tin at the top, the bag for the iron ration and tent pegs below.
-  messTin(b, f.sub(0, -0.005, 0.012), GE, lod);
+  messTin(b, f.sub(0, -0.005, 0.012).hold(0.07), GE, lod);
   pouch(b, f.sub(0, -0.165, 0.012), { w: 0.19, h: 0.095, d: 0.045, flap: 0.5, color: bagC, cell: CELL.duck, fastener: 'strap', lod, r: 0.018, bulge: 0.012 });
   // The shelter quarter (in its splinter print) rolled round them.
-  packRoll(b, f.sub(0, -0.01, 0.012), { w: 0.19, h: 0.27, d: 0.085, r: 0.036, color: CAMO_GREY, cell: CELL.splinter, tie: GE.leather, lod, drop: 0.9 });
+  packRoll(b, f.sub(0, -0.01, 0.012), { w: 0.19, h: 0.27, r: 0.036, color: CAMO_GREY, cell: CELL.splinter, tie: GE.leather, lod, drop: 0.9 });
 }
 
 function headgear(o, st, { allowCap = true, cover = 0.15, net = 0.2 } = {}) {
@@ -379,7 +381,7 @@ function tanker(o) {
     o.trousers({ color: black, style: 'straight', end: 0.825, blouse: 0.003, waistband: true, seatTop: 1.07 });
     // Short double-breasted wrap jacket with wide lapels.
     o.torso({ hem: 0.93, belt: 0.97, cinch: 0.0, blouse: 0.0, flare: 0.0, grow: 0.012, placket: true, placketX: -0.06, folds: 0.8 }, { color: black, cell: CELL.wool });
-    o.collar('open', black, { cell: CELL.wool, open: 1.3, lapel: 0.082, tip: [0.075, 1.425], shirt: o.shade(0x6a6a5e, 0.05), tie: 0x1c1c1e });
+    o.collar('open', black, { cell: CELL.wool, open: 1.3, lapel: 0.082, tip: [0.064, 1.446], shirt: o.shade(0x6a6a5e, 0.05), tie: 0x1c1c1e });
     o.sleeves({ color: black, cell: CELL.wool, cuff: 'band', bulk: 0.003 });
     o.buttons([[0.07, 1.1], [0.07, 1.22], [0.07, 1.34]], { color: 0x2a2a2a, r: 0.009 });
     o.shoulderStraps({ color: black, piping: GE.pink, w: 0.045, button: 0x3a3a3a });

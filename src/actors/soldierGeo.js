@@ -113,12 +113,16 @@ export function torsoWeights(x, y, z, o) {
   const ax = Math.abs(x);
   const side = x < 0 ? -1 : 1;
   if (y < 1.0) {
-    const sp = smooth01(0.93, 1.1, y) * 0.5;
-    // Skirt and seat over the thighs.
-    // (Enough that a thigh stepping forward, standing easy or walking, carries
-    // the front of the skirt with it rather than coming through it.)
-    const th = (1 - smooth01(0.74, 1.04, y)) * smooth01(0.015, 0.07, ax) * (z < 0 ? 0.9 : 0.45);
-    if (th > 0.001) return set4(o, B.hips, (1 - sp) * (1 - th), B.spine, sp * (1 - th), side < 0 ? B.thighL : B.thighR, th);
+    const sp = smooth01(0.93, 1.0, y) * 0.5;
+    // Skirt and seat over the thighs: exactly as the trouser legs under them
+    // move (legWeights), or those come through when he lies down or steps out.
+    // (Across the middle it goes over from the one thigh to the other, so the
+    // hem hangs in one line whatever they do.)
+    const th = 1 - smooth01(0.845, 1.005, y);
+    if (th > 0.001) {
+      const r = smooth01(-0.06, 0.06, x);
+      return set4(o, B.hips, (1 - sp) * (1 - th), B.spine, sp * (1 - th), B.thighR, th * r, B.thighL, th * (1 - r));
+    }
     return set2(o, B.hips, B.spine, sp);
   }
   if (y < 1.16) return set2(o, B.hips, B.spine, 0.5 + smooth01(1.0, 1.12, y) * 0.5);
