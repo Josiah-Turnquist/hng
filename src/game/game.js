@@ -12,7 +12,7 @@ import { FACTIONS, DEFAULT_LOADOUT } from '../weapons/defs.js';
 import { Hud } from '../ui/hud.js';
 import { RangeMode } from './modes/range.js';
 import { AssaultMode, ATT, DEF } from './modes/assault.js';
-import { attachSoldierModel, updateSoldierView } from './soldierView.js';
+import { attachSoldierModel, updateSoldierView, soldierWork } from './soldierView.js';
 import { ThrownView } from './thrownView.js';
 import { ProjectileView } from './projectileView.js';
 import { assembleBattle } from './assemble.js';
@@ -1089,6 +1089,7 @@ export class Game {
     // scoped, or seen from outside.)
     const fpv = vm?.visible ? vm : null;
     this.pipeline.render(this.world.scene, this.camera, fpv?.scene, fpv?.camera, this.time, { aim: fpv ? fpv.aim : 0, dt: frameDt });
+    if (this.loop) soldierWork(this, performance.now() - this.loop.last, frameDt * 1000);
   }
 
   _spectate(frameDt) {

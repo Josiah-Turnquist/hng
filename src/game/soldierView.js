@@ -4,7 +4,7 @@
 // skeleton also provides the bullet hit zones. The uniform and kit follow the
 // soldier's army, class and primary weapon; three levels of detail by distance.
 import { badgeValue } from './badges.js';
-import { SoldierModel } from '../actors/soldierModel.js';
+import { SoldierModel, OUTFIT_TOOK, Took, LODS } from '../actors/soldierModel.js';
 import { roleOf, carryOf, carryKey } from '../actors/soldierKit.js';
 import { buildGun, gunLodForDistance, MODELS } from '../weapons/models/index.js';
 import { makeGunMaterials } from '../weapons/models/kit.js';
@@ -79,19 +79,27 @@ function outdoors(m) {
 // What shows on a soldier of what he carries now (soldierKit.js carryOf): his
 // loadout, less the grenades once the last is thrown.
 const carried = (s) => carryOf((s.weapons || []).map((w) => (w && !(w.def.type === 'grenade' && w.loaded <= 0) ? w.def : null)));
-// The same without his grenades (what he will look like when they are gone).
-const withoutGrenades = (c) => ({ ...c, grenades: false });
+// How a soldier looks: the player like his soldier on the Heroes screen (face and uniform).
+function lookOf(game, s) {
+  const look = s.look ?? (s.isPlayer ? game.opts?.soldier : null);
+  return { seed: look?.seed ?? s.id * 7919 + 13, variant: look?.variant, camo: look?.camo, cls: s.cls, role: roleOf(s.weapons?.[0]?.def) };
+}
+// The player's first-person arms wear the same sleeves, cuffs and hands (weapons/viewmodel.js setOutfit).
+export function armsLook(game, s) {
+  const { seed, variant, camo, cls, role } = lookOf(game, s);
+  return { faction: s.faction, cls, seed, role, variant, camo: camo || null };
+}
 
 export function attachSoldierModel(game, s) {
   const tex = game.world.textures;
+  const running = !!game.loop?.running;
   let model;
   try {
-    const primary = s.weapons?.[0]?.def;
-    // The player looks like his soldier on the Heroes screen (face and uniform).
-    const look = s.look ?? (s.isPlayer ? game.opts?.soldier : null);
-    model = new SoldierModel(s.faction, tex, { seed: look?.seed ?? s.id * 7919 + 13, variant: look?.variant, camo: look?.camo, lod: 0, cls: s.cls, role: roleOf(primary), carry: carried(s) });
+    // (Come into a battle already going on: he is built a level of detail at a
+    // time, the plainest now and the others over the next frames: soldierWork.)
+    model = new SoldierModel(s.faction, tex, { ...lookOf(game, s), lod: running ? LODS - 1 : 0, carry: carried(s) });
     // Build every level of detail now so none is first built mid-battle.
-    model.prepareLods();
+    if (!running) model.prepareLods();
   } catch (e) {
     console.warn('Soldier model failed', e);
     return null;
@@ -101,12 +109,9 @@ export function attachSoldierModel(game, s) {
   game.world.add(model.root);
   s.model = model;
   footShade(game.world); // (made before the battle starts, with everything else)
-  s.view = { gunId: null, gunLod: 1, guns: new Map(), recoil: 0, lod: 0, deathSeen: false, ride: {}, carryT: 0, carryKey: carryKey(model.carry) };
-  // He will throw his grenades: the kit without them is built now, not then.
-  if (model.carry?.grenades) model.warmCarry(withoutGrenades(model.carry));
+  s.view = { gunId: null, gunLod: 1, guns: new Map(), recoil: 0, lod: model.lod, deathSeen: false, ride: {}, carryT: 0, carryKey: carryKey(model.carry), whole: !running, d: Infinity };
   setSoldierWeapon(game, s);
-  // The player's first-person arms wear the same sleeves, cuffs and hands.
-  if (s.isPlayer) game.player?.viewmodel?.setOutfit?.({ faction: model.faction, cls: model.cls, seed: model.seed, role: model.role, variant: model.variant });
+  if (s.isPlayer) game.player?.viewmodel?.setOutfit?.(armsLook(game, s));
   return model;
 }
 
@@ -120,6 +125,22 @@ function lodDistances(game) {
   return [16 * k, 50 * k];
 }
 
+const modelOf = (w) => (MODELS[w.def.model] ? w.def.model : w.def.id);
+// A copy of a gun, timed the first time it is built.
+const GUN_TOOK = new Took(8);
+const known = new WeakMap(); // the guns built so far, per world
+const gunsOf = (world) => known.get(world) || known.set(world, new Set()).get(world);
+function builtGun(game, id, lod) {
+  const t = performance.now();
+  const gun = buildGun(id, worldGunMaterials(game), { lod });
+  const have = gunsOf(game.world);
+  if (!have.has(`${id}@${lod}`)) {
+    have.add(`${id}@${lod}`);
+    GUN_TOOK.add(performance.now() - t);
+  }
+  return gun;
+}
+
 // Put the soldier's current weapon in its hands. Guns are built once per soldier
 // and level of detail (copies share their geometry); dist (m from the camera)
 // picks the detail: the lighter gun beyond GUN_LOD2_DISTANCE, with a 10% band
@@ -129,7 +150,7 @@ export function setSoldierWeapon(game, s, dist = 0) {
   if (!m) return;
   const w = s.weapon;
   // (Its model as fitted: a scope upgrade puts the rifle in its mount with the scope on it, as in his own hands.)
-  const id = w ? (MODELS[w.def.model] ? w.def.model : w.def.id) : null;
+  const id = w ? modelOf(w) : null;
   const lod = gunLodForDistance(s.view.gunLod === 2 ? dist * 1.1 : dist / 1.1);
   const key = id && MODELS[id] ? `${id}@${lod}` : id;
   if (s.view.gunId === key) return;
@@ -141,7 +162,7 @@ export function setSoldierWeapon(game, s, dist = 0) {
   s.view.gunLod = lod;
   let gun = s.view.guns.get(key);
   if (!gun) {
-    gun = buildGun(id, worldGunMaterials(game), { lod });
+    gun = builtGun(game, id, lod);
     game.world.shadows.prepare(gun.root);
     s.view.guns.set(key, gun);
   }
@@ -220,7 +241,7 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
     const k = carryKey(c);
     if (k !== s.view.carryKey) {
       s.view.carryKey = k;
-      if (m.setCarry(c)) m.setLod(s.view.lod ?? m.lod);
+      m.setCarry(c, { later: true });
     }
   }
   // Under the trees of a wood less of the sky reaches him (the sun's shadows
@@ -310,7 +331,7 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   // through a scope's magnification he is as near as he looks. (Picked by the
   // bare distance, a man 150 m off seen through a 4x scope kept the far,
   // stripped-down gun, its thin parts gone.)
-  const d = m.root.position.distanceTo(camPos) / viewZoom(game);
+  const d = (s.view.d = m.root.position.distanceTo(camPos) / viewZoom(game));
   setSoldierWeapon(game, s, d);
   // A fired launcher's tube stays empty until it's reloaded.
   const gun = s.view.guns.get(s.view.gunId);
@@ -331,6 +352,56 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   if (!hidden) footShade(game.world).add(v ? null : s, d);
   // His gun was dropped (it lies on the ground as a pickup): not in the dead hands.
   if (!s.alive && s.gunDropped && m.gun) m.gun.visible = false;
+}
+
+// What is left to build for the soldiers, one piece at a time, once a frame is drawn:
+//   the other levels of detail of a man who came into a battle already going
+//     on, one a frame (all of him in one frame stopped the picture for longer)
+//   the gear of a man who no longer carries what he set out with, and the guns
+//     the soldiers carry that have not been in anyone's hands yet: only in
+//     frames with the time to spare. Until then he keeps what he wears.
+// (Few men ever need the first: his last grenade is too small to show from 16 m
+// or so. Building every man a second outfit before the battle, in case, took a
+// quarter of the time his soldiers took, and 37 MB.)
+// spent: how long this frame has taken so far; frame: the time from the last
+// one to it (ms). Time to spare: the piece fits in before the next frame is
+// due, or before a sixtieth of a second is up (a thirtieth while the player is
+// down and has nothing to aim at; and with the game paused there is no hurry).
+let usual = 1000 / 60,
+  gunLook = 0;
+export function soldierWork(game, spent, frame) {
+  usual += (Math.min(frame, 100) - usual) * 0.1;
+  for (const x of OUTFIT_TOOK) x.forget();
+  GUN_TOOK.forget();
+  const down = game.player?.soldier?.alive === false;
+  const spare = game.paused ? Infinity : Math.max(1000 / (down ? 30 : 60), Math.min(frame, usual)) - spent;
+  // (Further off than this it will not show soon.)
+  const reach = lodDistances(game)[0] * 2.5;
+  let near = null;
+  for (const s of game.soldiers) {
+    const m = s.model,
+      v = s.view;
+    if (!m) continue;
+    if (!v.whole) {
+      const l = m.missing();
+      if (l >= 0) return m.finish(l), true;
+      v.whole = true;
+    }
+    if (m.behind >= 0 && (v.d < reach || m.behind === v.lod) && !(near?.view.d <= v.d)) near = s;
+  }
+  if (near && spare > OUTFIT_TOOK[near.model.behind].most) return near.model.finish(near.model.behind), true;
+  if (spare < GUN_TOOK.most || (gunLook -= frame / 1000) > 0) return false;
+  const have = gunsOf(game.world);
+  for (const s of game.soldiers)
+    for (const w of s.weapons)
+      for (const lod of [1, 2]) {
+        const id = w && modelOf(w);
+        if (!id || !MODELS[id] || have.has(`${id}@${lod}`)) continue;
+        builtGun(game, id, lod);
+        return true;
+      }
+  gunLook = 1; // (none left: looked at again in a second)
+  return false;
 }
 
 export function removeSoldierModel(s) {

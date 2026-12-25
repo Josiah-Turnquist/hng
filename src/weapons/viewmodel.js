@@ -207,7 +207,8 @@ function poseKind(def) {
 }
 
 export class ViewModel {
-  constructor(textures, faction = 'US', envMap = null) {
+  // look: the soldier whose sleeves and hands these are (setOutfit), if known.
+  constructor(textures, faction = 'US', envMap = null, look = null) {
     this.textures = textures;
     this.mats = makeGunMaterials(textures, { firstPerson: true });
     this.scene = new THREE.Scene();
@@ -228,7 +229,7 @@ export class ViewModel {
     this.garandModel = 'code'; // the M1 Garand drawn: 'code' (ours) or 'download' (models/downloaded.js)
     this.variant = 'code'; // the one drawn now
     this.faction = faction;
-    this._makeArms(faction);
+    this._makeArms(look || { faction });
     this._makeFlash();
 
     // Motion state.
@@ -261,13 +262,17 @@ export class ViewModel {
 
   // The arms: the player's own sleeves and hands (soldierFP.js), skinned and
   // posed from the gun's grips. setOutfit matches them to his soldier.
-  _makeArms(faction) {
-    this.fpArms = new FirstPersonArms(this.textures, { faction });
+  _makeArms(look) {
+    this.armsKey = JSON.stringify(look);
+    this.fpArms = new FirstPersonArms(this.textures, look);
     this.root.add(this.fpArms.root);
     this.fpArmsGun = null;
   }
 
-  setOutfit({ faction = this.faction, cls = 'infantry', seed = 1, role = 'rifle', variant, camo = null } = {}) {
+  setOutfit(look = {}) {
+    const { faction = this.faction, cls = 'infantry', seed = 1, role = 'rifle', variant, camo = null } = look;
+    if (JSON.stringify(look) === this.armsKey) return; // (made for him already)
+    this.armsKey = JSON.stringify(look);
     this.fpArms.setOutfit({ faction, cls, seed, role, variant, camo });
   }
 

@@ -42,14 +42,39 @@ export const LODS = 3;
 // The builders themselves, kept once, were 280 MB for a battle of 48 men, over a
 // third of all the page's memory.)
 const OUTFIT_CACHE = new Map();
-function outfitFor(faction, cls, variant, role, lod, camo = null, carry = null) {
-  const key = `${faction}|${cls}|${variant}|${role}|${lod}|${camo || ''}|${carryKey(carry)}`;
+// Grenades are too small to show from far off: from this level of detail on,
+// an army's kits look the same with and without them, and one outfit does for
+// both. (tests/soldierWork.test.js holds the kits to it.)
+export const GRENADES_GONE = { US: 1, GE: 1, SU: 2 };
+const seenAt = (faction, lod, carry) => (carry?.grenades && lod >= GRENADES_GONE[faction] ? { ...carry, grenades: false } : carry);
+const outfitKey = (m, lod) => `${m.faction}|${m.cls}|${m.variant}|${m.role}|${lod}|${m.camo || ''}|${carryKey(seenAt(m.faction, lod, m.carry))}`;
+// How long something has been taking to build (ms): as a rule, and the longest
+// lately, which is forgotten bit by bit.
+export class Took {
+  constructor(ms) {
+    this.rule = this.most = ms;
+  }
+  add(ms) {
+    this.rule += (ms - this.rule) * 0.2;
+    this.most = Math.max(ms, this.most + (ms - this.most) * 0.2);
+  }
+  // Once a frame.
+  forget() {
+    this.most += (Math.max(1, this.rule) - this.most) * 0.01;
+  }
+}
+// An outfit, at each level of detail: what a frame needs to have to spare for one (game/soldierView.js).
+export const OUTFIT_TOOK = [new Took(20), new Took(6), new Took(3)];
+// (m: the soldier model it is for.)
+function outfitFor(m, lod, key = outfitKey(m, lod)) {
   let g = OUTFIT_CACHE.get(key);
   if (!g) {
-    const { b, info } = buildOutfit(faction, cls, variant, lod, role, { camo, carry });
+    const t = performance.now();
+    const { b, info } = buildOutfit(m.faction, m.cls, m.variant, lod, m.role, { camo: m.camo, carry: seenAt(m.faction, lod, m.carry) });
     const s = b.keep();
     g = lod === 0 ? { s: null, info, geo: s.toGeometry() } : { s, info, geo: null };
     OUTFIT_CACHE.set(key, g);
+    OUTFIT_TOOK[lod].add(performance.now() - t);
   }
   return g;
 }
@@ -155,7 +180,9 @@ export class SoldierModel {
     this.skeleton = new THREE.Skeleton(this.bones, inverses);
     setSoldierWear(this.skeleton, seed, this.person); // his own dirt, fading and sweat, his hair and the look of his face (soldierMaterials.js)
     this.meshes = [[], [], []];
-    this._geos = [];
+    this._own = [[], [], []]; // at each level, the geometry freed when his outfit there is changed
+    this._worn = [null, null, null]; // and which outfit he wears there (outfitKey)
+    this.behind = -1;
     this.lod = -1;
 
     this.anim = new SoldierAnimator();
@@ -200,55 +227,78 @@ export class SoldierModel {
     lod = Math.max(0, Math.min(LODS - 1, lod | 0));
     if (lod === this.lod) return;
     this.lod = lod;
-    if (!this.meshes[lod].length) {
-      const og = outfitFor(this.faction, this.cls, this.variant, this.role, lod, this.camo, this.carry);
-      this.outfitInfo = og.info;
-      if (lod === 0) {
-        // (The man himself is built once: a change of what he carries keeps him.)
-        const pg = (this._person0 ??= storePerson(this.person, 0, og.info).toGeometry());
-        const outfit = tintedGeometry(og.geo, this.seed);
-        this._tinted = outfit;
-        this.meshes[0].push(this._mesh(outfit, this.material), this._mesh(pg, this.material));
-      } else {
-        const s = StoredMesh.join(og.s, storePerson(this.person, lod, og.info));
-        tintColors(s.col, s.mat, og.s.n, this.seed, s.col);
-        const geo = s.toGeometry();
-        this._geos.push(geo);
-        this.meshes[lod].push(this._mesh(geo, this.material));
-      }
-    }
+    if (!this.meshes[lod].length) this._dress(lod);
     for (let l = 0; l < LODS; l++) for (const m of this.meshes[l]) m.visible = l === lod;
   }
 
+  // Put the outfit for what he carries now on him, at one level of detail.
+  _dress(lod) {
+    // (Dead, he may lie away from his feet, and the ball he is looked for in with him.)
+    const middle = this.meshes.flat()[0]?.boundingSphere.center;
+    for (const m of this.meshes[lod]) this.root.remove(m);
+    this._free(lod);
+    const key = outfitKey(this, lod);
+    const og = outfitFor(this, lod, key);
+    this._worn[lod] = key;
+    this.outfitInfo = og.info;
+    let own;
+    if (lod === 0) {
+      // (The man himself is built once: a change of what he carries keeps him.)
+      const pg = (this._person0 ??= storePerson(this.person, 0, og.info).toGeometry());
+      own = tintedGeometry(og.geo, this.seed);
+      this.meshes[0] = [this._mesh(own, this.material), this._mesh(pg, this.material)];
+    } else {
+      const s = StoredMesh.join(og.s, storePerson(this.person, lod, og.info));
+      tintColors(s.col, s.mat, og.s.n, this.seed, s.col);
+      own = s.toGeometry();
+      this.meshes[lod] = [this._mesh(own, this.material)];
+    }
+    this._own[lod].push(own);
+    for (const m of this.meshes[lod]) {
+      m.visible = lod === this.lod;
+      if (middle) m.boundingSphere.center.copy(middle);
+    }
+    this._look();
+  }
+
   // What he carries has changed (a grenade thrown, a pistol picked up): the
-  // gear on him is built again to match, at every level of detail he had.
-  // carry: as the constructor's. Returns true if anything changed.
+  // gear on him is changed to match, at every level of detail he has and where
+  // it shows. carry: as the constructor's. Returns true if anything changed.
+  // later: only the outfits that are ready are put on. Building one takes long
+  // enough to be felt, so where one is not ready he keeps what he wears until
+  // the caller finds a quiet moment (game/soldierView.js) for finish(m.behind).
   // (Only what he carries, not his weapon's role: a kit's draws depend on the
   // role, and a change of gun would change his helmet with his pouches.)
-  setCarry(carry) {
+  setCarry(carry, { later = false } = {}) {
     if (carryKey(carry) === carryKey(this.carry)) return false;
-    const had = this.meshes.map((ms) => ms.length > 0);
-    const lod = this.lod;
-    for (const ms of this.meshes) for (const m of ms) this.root.remove(m);
-    this._free();
-    this.meshes = [[], [], []];
     this.carry = carry;
-    this.lod = -1;
-    for (let l = 0; l < LODS; l++) if (had[l] && l !== lod) this.setLod(l);
-    this.setLod(lod);
+    for (let l = 0; l < LODS; l++) {
+      const key = outfitKey(this, l);
+      if (this._worn[l] && this._worn[l] !== key && (!later || OUTFIT_CACHE.has(key))) this._dress(l);
+    }
+    this._look();
     return true;
   }
-  // The outfits he would wear carrying `carry`, built ahead of need (they are
-  // shared and kept): no hitch when he comes to wear one.
-  warmCarry(carry) {
-    for (let l = 0; l < LODS; l++) outfitFor(this.faction, this.cls, this.variant, this.role, l, this.camo, carry);
+  // behind: the level of detail at which he still wears the gear of before
+  // (the one he is seen at, if that is one of them), or -1.
+  _look() {
+    const old = (l) => this._worn[l] && this._worn[l] !== outfitKey(this, l);
+    this.behind = old(this.lod) ? this.lod : [0, 1, 2].findIndex(old);
+  }
+  // The plainest level of detail he does not have yet, or -1.
+  missing() {
+    let l = LODS - 1;
+    while (l >= 0 && this.meshes[l].length) l--;
+    return l;
+  }
+  // One level of detail built, or brought up to date.
+  finish(lod) {
+    this._dress(lod);
   }
 
   // Build every level of detail now (avoids a hitch when one is first needed).
   prepareLods() {
-    const cur = this.lod;
-    for (let l = 0; l < LODS; l++) this.setLod(l);
-    this.setLod(cur);
+    for (let l = 0; l < LODS; l++) if (!this.meshes[l].length) this._dress(l);
   }
 
   // Triangles and draw calls of a level of detail (for budgets and the viewer).
@@ -440,14 +490,12 @@ export class SoldierModel {
   }
 
   // His own geometry freed (what he shares with other men stays: soldierStore.js SoldierGeometry).
-  _free() {
-    for (const g of this._geos) g.dispose();
-    this._geos.length = 0;
-    this._tinted?.dispose();
-    this._tinted = null;
+  _free(lod) {
+    for (const g of this._own[lod]) g.dispose();
+    this._own[lod].length = 0;
   }
   dispose() {
-    this._free();
+    for (let l = 0; l < LODS; l++) this._free(l);
     this._person0?.dispose();
     this._person0 = null;
     this.root.removeFromParent();

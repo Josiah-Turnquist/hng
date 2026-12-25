@@ -38,7 +38,7 @@ import { token } from './auth.js';
 import { Shown, MIN_DELAY } from './shown.js';
 import { ListReader } from './shared.js';
 import { Soldier } from '../game/soldier.js';
-import { attachSoldierModel } from '../game/soldierView.js';
+import { attachSoldierModel, removeSoldierModel } from '../game/soldierView.js';
 import { WEAPONS } from '../weapons/defs.js';
 import { AMMO } from '../weapons/ammo.js';
 import { Weapon } from '../weapons/weapon.js';
@@ -287,7 +287,7 @@ export class OnlineBattle {
       if (seen.has(id)) continue;
       this.puppets.delete(id);
       g.soldiers.splice(g.soldiers.indexOf(s), 1);
-      if (s.model) s.model.root.removeFromParent();
+      removeSoldierModel(s);
     }
   }
 

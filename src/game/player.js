@@ -2,6 +2,7 @@
 // first-person camera and weapon, and fires real projectiles from the muzzle.
 import { badgeValue } from './badges.js';
 import * as THREE from 'three';
+import { armsLook } from './soldierView.js';
 import { STANCE } from '../actors/body.js';
 import { ViewModel } from '../weapons/viewmodel.js';
 import { GunHold } from './gunHold.js';
@@ -35,7 +36,7 @@ export class PlayerController {
     this.settings = game.settings;
     this.hud = view ? game.hud : null; // the screen's messages are the local player's only
     this.hold = new GunHold();
-    this.viewmodel = view ? new ViewModel(game.world.textures, soldier.faction, game.world.scene.environment) : null;
+    this.viewmodel = view ? new ViewModel(game.world.textures, soldier.faction, game.world.scene.environment, armsLook(game, soldier)) : null;
     this.look = { yaw: soldier.yaw, pitch: 0 };
     this.sway = { yaw: 0, pitch: 0 };
     this.swayT = rand() * 100;

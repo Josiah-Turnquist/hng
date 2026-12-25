@@ -14,7 +14,7 @@ import * as THREE from 'three';
 import { Soldier } from '../soldier.js';
 import { BotBrain } from '../../ai/bot.js';
 import { DEFAULT_LOADOUT, weaponsFor, FACTIONS } from '../../weapons/defs.js';
-import { attachSoldierModel } from '../soldierView.js';
+import { attachSoldierModel, removeSoldierModel } from '../soldierView.js';
 import { TankBrain } from '../../ai/tankBot.js';
 import { BikeStands, placeAssaultBikes } from '../../vehicles/bikeSpots.js';
 import { rand } from '../../core/math.js';
@@ -440,7 +440,7 @@ export class AssaultMode {
     const gone = g.soldiers.filter((s) => s.retire && !s.alive && s.deathTime > 3);
     for (const s of gone) {
       g.soldiers.splice(g.soldiers.indexOf(s), 1);
-      s.model?.root.removeFromParent();
+      removeSoldierModel(s);
       g.rosterChanged = true;
     }
     for (const s of g.soldiers) {
