@@ -148,7 +148,7 @@ export class App {
             try {
               await saveNow({ all: true }).catch(() => false);
               // (warBattle: a battle of the shared war, { number, id }.)
-              this.conn = await connect({ id: opts.soldier?.id, faction: opts.faction, cls: opts.cls, loadout: opts.loadout, tank: opts.tank, badges: opts.badges, war: opts.warBattle || undefined }, { dev: this.account?.dev || null });
+              this.conn = await connect({ id: opts.soldier?.id, faction: opts.faction, cls: opts.cls, loadout: opts.loadout, tank: opts.tank, badges: opts.badges, upgrades: opts.upgrades, war: opts.warBattle || undefined }, { dev: this.account?.dev || null });
               break;
             } catch (e) {
               if (e.reload && this._reloadForUpdate()) return;

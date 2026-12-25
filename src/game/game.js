@@ -4,7 +4,6 @@ import { Loop } from '../core/loop.js';
 import { World } from './world.js';
 import { Pipeline, LAYER_WORLD } from '../render/pipeline.js';
 import { Effects } from '../render/effects.js';
-import { ProjectileSystem } from '../ballistics/projectiles.js';
 import { RayHit } from '../physics/collision.js';
 import { MAPS } from '../world/maps.js';
 import { Soldier } from './soldier.js';
@@ -13,12 +12,10 @@ import { FACTIONS, DEFAULT_LOADOUT } from '../weapons/defs.js';
 import { Hud } from '../ui/hud.js';
 import { RangeMode } from './modes/range.js';
 import { AssaultMode, ATT, DEF } from './modes/assault.js';
-import { NavGrid, VEHICLE_TREE_BERTH } from '../ai/navgrid.js';
 import { attachSoldierModel, updateSoldierView } from './soldierView.js';
 import { ThrownView } from './thrownView.js';
 import { ProjectileView } from './projectileView.js';
-import { Pickups } from './pickups.js';
-import { Spotting } from './spotting.js';
+import { assembleBattle } from './assemble.js';
 import { PickupView } from './pickupView.js';
 import { gaussRandom, rand, RNG, useStream } from '../core/math.js';
 import { Casings } from '../render/casings.js';
@@ -102,23 +99,6 @@ export class Game {
       await new Promise((r) => requestAnimationFrame(() => r()));
     };
     await this.world.build((p, msg) => progress(p * 0.6, msg === 'Ready' ? 'The land is ready' : msg));
-    this.pipeline = new Pipeline(this.renderer, this.quality);
-    this.pipeline.setSky(this.world.sky.skyCube);
-    this.effects = new Effects(this.world);
-    this.pickups = new Pickups(this);
-    this.spotting = new Spotting(this); // enemies marked through binoculars
-    this.casings = new Casings(this.world, this.audio);
-    this.projectiles = new ProjectileSystem({
-      world: this.world.collision,
-      atmosphere: this.world.atmosphere,
-      dynamicRaycast: (ox, oy, oz, dx, dy, dz, max, p) => this._raycastDynamic(ox, oy, oz, dx, dy, dz, max, p),
-    });
-    this.projectiles.onImpact = (p, info) => this._onImpact(p, info);
-    this.projectiles.onFire = (p, o) => this._heardShot(o);
-    this.projectiles.onExpire = (p, why) => this._onExpire(p, why);
-    this.projectiles.onSegment = (p, x0, y0, z0, x1, y1, z1) => this._onSegment(p, x0, y0, z0, x1, y1, z1);
-    this.hud = new Hud(this);
-
     // Mode.
     const faction = this.opts.faction || 'GE';
     const cls = this.opts.cls || 'infantry';
@@ -128,29 +108,35 @@ export class Game {
     const given = this.opts.loadout;
     const loadout = given?.length >= def0.length ? given.slice() : def0.map((d, i) => given?.[i] || d);
     const modeName = this.opts.mode && this.opts.mode !== 'auto' ? this.opts.mode : def.objectives ? 'assault' : 'range';
-    let team = 0;
-    if (modeName === 'assault' && def.objectives) {
-      await step(0.62, 'Finding the ways through');
-      // Bots find their way on a walkability grid over the battlefield.
-      const t0 = performance.now();
-      this.nav = new NavGrid(this.world, { radius: (def.playRadius || 700) + 60 });
-      this.nav.build({ doors: this.world.village?.doors || [] });
-      // Vehicles need wider gaps and no doorways.
-      this.vnav = new NavGrid(this.world, { radius: (def.playRadius || 700) + 60 });
-      this.vnav.build({ doors: [], agentRadius: 1.6, treeRadius: VEHICLE_TREE_BERTH, startHop: 14, minHeight: 0.5, maxSlopeDeg: 28 });
-      console.log(`navigation grid ${this.nav.n}x${this.nav.n} built in ${Math.round(performance.now() - t0)} ms`);
-      const enemy = this.opts.enemy || (faction === 'GE' ? 'US' : 'GE');
-      const attack = (this.opts.side || 'attack') === 'attack';
-      team = attack ? ATT : DEF;
-      this.mode = new AssaultMode(this, {
-        online: !!this.opts.online,
-        attackers: attack ? faction : enemy,
-        defenders: attack ? enemy : faction,
-        playerTeam: team,
-        perSide: this.opts.bots || Number(this.app.params.get('bots') || 24),
-        minutes: this.opts.minutes || Number(this.app.params.get('minutes') || 20),
-      });
-    } else this.mode = new RangeMode(this);
+    const assault = modeName === 'assault' && !!def.objectives;
+    const attack = (this.opts.side || 'attack') === 'attack';
+    // (On the range, team 0.)
+    const team = !assault ? 0 : attack ? ATT : DEF;
+    // The parts that carry the game's rules, made as on the game server
+    // (assemble.js); this screen's own parts in the one step marked for them.
+    await assembleBattle(this, {
+      screen: () => {
+        this.pipeline = new Pipeline(this.renderer, this.quality);
+        this.pipeline.setSky(this.world.sky.skyCube);
+        this.effects = new Effects(this.world);
+        this.casings = new Casings(this.world, this.audio);
+        this.hud = new Hud(this);
+      },
+      routes: assault ? { radius: (def.playRadius || 700) + 60, doors: this.world.village?.doors || [] } : null,
+      mode: () => {
+        if (!assault) return new RangeMode(this);
+        const enemy = this.opts.enemy || (faction === 'GE' ? 'US' : 'GE');
+        return new AssaultMode(this, {
+          online: !!this.opts.online,
+          attackers: attack ? faction : enemy,
+          defenders: attack ? enemy : faction,
+          playerTeam: team,
+          perSide: this.opts.bots || Number(this.app.params.get('bots') || 24),
+          minutes: this.opts.minutes || Number(this.app.params.get('minutes') || 20),
+        });
+      },
+      step,
+    });
     // The land's programs start compiling while the soldiers are dressed.
     // (After the effects, whose lights are part of what each program is.)
     this._warmPicture(false);

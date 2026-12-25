@@ -301,7 +301,9 @@ export class Soldier {
   // up (those stay with the life they were picked up in).
   rearm() {
     this.loadout.forEach((id, i) => {
-      if (this.weapons[i]?.def.id === (id || undefined)) return;
+      // (His own, fitted with his upgrades: not one of the same kind he picked up.)
+      const w = this.weapons[i];
+      if (w ? !w.fromPickup && w.def === upgradedDef(id, this.upgrades?.[id]) : !id || !WEAPONS[id]) return;
       this.weapons[i] = this._arm(id, i);
       // (On the game server, everyone is told what he carries now.)
       if (this.game) this.game.rosterChanged = true;
@@ -311,10 +313,11 @@ export class Soldier {
 
   // A weapon of his loadout, with the upgrades he fitted to it, and as his
   // combat badge has it: Hoarder's spare magazines for his main weapon,
-  // Dynamite Lover's extra grenades, Fast Reload (game/badges.js).
-  _arm(id, i) {
+  // Dynamite Lover's extra grenades, Fast Reload (game/badges.js). def: the
+  // gun as fitted, when someone else says how (the game server: net/online.js).
+  _arm(id, i, def = null) {
     if (!id || !WEAPONS[id]) return null;
-    const w = new Weapon(upgradedDef(id, this.upgrades?.[id]));
+    const w = new Weapon(def || upgradedDef(id, this.upgrades?.[id]));
     const extra = i === 0 ? badgeValue(this, 'hoarder', 0) : w.def.type === 'grenade' ? badgeValue(this, 'dynamiteLover', 0) : 0;
     if (extra) {
       w.extraReserve = extra;

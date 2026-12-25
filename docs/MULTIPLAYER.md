@@ -626,6 +626,30 @@ browser puts his own gun back. Scavenger is worked out on the server too,
 which tells his browser the rounds it took. Tests:
 `tests/onlinePickups.test.js`.
 
+**Upgrades, badges and binocular spotting online (December 2026).** The game
+server now fights each player with what he paid for. When he joins, his
+soldier there gets the upgrades fitted to the guns he brings and the two
+combat badges he wears, and every badge counts, not only Scavenger. With the
+database (the live server) both come from his saved soldier, as his army,
+class and loadout already did: only upgrades he has bought, opened and
+fitted, and only badges he has earned, at the tier he has earned
+(`src/server/gear.js` `keptGear`). Without one (a computer of our own, the
+tests) they come from his hello, and only real upgrades of the guns he
+carries and real badges at one of their real values are taken. So his
+upgraded gun's speed, kick, spread and rate of fire, Hoarder's spare
+magazines, Fast Reload, Combat Medic and the rest now act where every hit is
+decided. Everyone else is told what he carries as fitted (the roster), so a
+scope shows on his gun in their browsers too; weapons on the ground and the
+"what you carry" message carry their upgrades as well, so a gun picked up
+keeps its own and his own come back fitted. Binocular spotting works online
+too: the server's battle has its spotting, a player's binoculars mark an
+enemy through the server's copy of his controls, and each side is sent the
+whole list of its own marks when it changes and when a player joins or comes
+back (never the other side's); his browser only shows that list. Both
+battles, the browser's and the server's, are now put together by one builder
+(`src/game/assemble.js`), so a part of the game's rules added there exists
+in both. Tests: `tests/serverGear.test.js`, `tests/battleThreads.test.js`.
+
 **Phase 5: run it for real (ongoing).**
 More than one game server, battles started on demand, health checks, logs and
 charts, database backups, report, kick and ban tools, a privacy policy and terms.

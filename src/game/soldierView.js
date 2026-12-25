@@ -96,7 +96,8 @@ export function setSoldierWeapon(game, s, dist = 0) {
   const m = s.model;
   if (!m) return;
   const w = s.weapon;
-  const id = w?.def.id ?? null;
+  // (Its model as fitted: a scope upgrade puts the rifle in its mount with the scope on it, as in his own hands.)
+  const id = w ? (MODELS[w.def.model] ? w.def.model : w.def.id) : null;
   const lod = gunLodForDistance(s.view.gunLod === 2 ? dist * 1.1 : dist / 1.1);
   const key = id && MODELS[id] ? `${id}@${lod}` : id;
   if (s.view.gunId === key) return;

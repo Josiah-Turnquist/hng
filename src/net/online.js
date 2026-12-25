@@ -16,6 +16,12 @@
 //   (game.pickups.list), so they are drawn and offered as offline. A pick-up
 //   is done here at once on his key, and put right by what the server says he
 //   carries (or, if it took nothing for that key, undone).
+// - Enemies marked through binoculars are the server's too: it tells his side
+//   its marks (game.spotting mirrors them, drawn as offline); nothing is marked
+//   here by itself.
+// - Each weapon is shown as fitted: his own with his upgrades and badges (as
+//   the server arms him), others' and those on the ground with the upgrades
+//   the server says they have.
 //
 //   const conn = await connect(soldier)          // { ws, welcome, roster, inbox } or throws
 //   game.online = new OnlineBattle(game, conn, { reconnect })    // once the world is built
@@ -23,7 +29,8 @@
 //     connection drops, to get him back into his soldier, which the server
 //     holds for a minute)
 //   (Game calls online.update(dt) each step and online.sendInput() each frame)
-import { ACTION_LIST, encodeInput, readSnapshot, ammoOf, applyVehicleState, readPickups, readArms, setGunState, PROTOCOL_VERSION } from './protocol.js';
+import { ACTION_LIST, encodeInput, readSnapshot, ammoOf, applyVehicleState, readPickups, readArms, readSpots, setGunState, fittedDef, PROTOCOL_VERSION } from './protocol.js';
+import { badgeValue } from '../game/badges.js';
 import { token } from './auth.js';
 import { Shown, MIN_DELAY } from './shown.js';
 import { Soldier } from '../game/soldier.js';
@@ -207,6 +214,7 @@ export class OnlineBattle {
     else if (m.k === 'p') this._pickups(m);
     else if (m.k === 'a') this._arms(m);
     else if (m.k === 'n') this._scavenged(m);
+    else if (m.k === 'm') this._spots(m);
     else if (m.k === 'c') this._scores(m.s);
     else if (m.k === 't') this.onChat?.(m);
     else if (m.k === 'g') {
@@ -239,7 +247,7 @@ export class OnlineBattle {
   _roster(list) {
     const g = this.game;
     const seen = new Set();
-    for (const [id, team, name, faction, cls, seed, variant, loadout] of list) {
+    for (const [id, team, name, faction, cls, seed, variant, loadout, fitted] of list) {
       seen.add(id);
       if (id === this.me.id) continue;
       let s = this.puppets.get(id);
@@ -256,10 +264,13 @@ export class OnlineBattle {
       }
       s.name = name;
       s.team = team;
-      // What he carries: a weapon he picked up, or his own again once back in.
+      // What he carries, as fitted (a scope shows): a weapon he picked up, or
+      // his own again once back in.
       if (Array.isArray(loadout))
         loadout.forEach((id, i) => {
-          if ((s.weapons[i]?.def.id ?? null) !== (id ?? null) && (id == null || WEAPONS[id])) s.weapons[i] = id ? s._arm(id, i) : null;
+          if (id != null && !WEAPONS[id]) return;
+          const def = id == null ? null : fittedDef(id, Array.isArray(fitted) ? fitted[i] : 0);
+          if ((s.weapons[i]?.def ?? null) !== def) s.weapons[i] = def ? new Weapon(def) : null;
         });
     }
     // Gone from the battle.
@@ -367,7 +378,7 @@ export class OnlineBattle {
     for (const r of this.pickupRows) {
       if (held.has(r.id)) continue;
       let d = was.get(r.id);
-      if (!d || d.w.def.id !== r.gun) d = { id: r.id, w: setGunState(new Weapon(WEAPONS[r.gun]), r.state), x: r.x, y: r.y, z: r.z, yaw: r.yaw, t: this.game.time };
+      if (!d || d.w.def !== r.def) d = { id: r.id, w: setGunState(new Weapon(r.def), r.state), x: r.x, y: r.y, z: r.z, yaw: r.yaw, t: this.game.time };
       list.push(d);
     }
     for (const g of this.guesses) if (g.left) list.push(g.left);
@@ -392,11 +403,11 @@ export class OnlineBattle {
         me.weapons[i] = null;
         return;
       }
-      if (have && have.def.id === x.gun && (have.fromPickup || 0) === x.from) {
+      if (have && have.def === x.def && (have.fromPickup || 0) === x.from) {
         if (a.all) setGunState(have, x.state);
         return;
       }
-      const w = setGunState(new Weapon(WEAPONS[x.gun]), x.state);
+      const w = setGunState(this._weapon(x, i), x.state);
       if (x.from) w.fromPickup = x.from;
       me.weapons[i] = w;
       changed.add(i);
@@ -408,6 +419,18 @@ export class OnlineBattle {
       this.game.hud?.flash?.(`Picked up ${me.weapons[a.slot].def.name}`, 1.5);
     } else if (changed.has(me.current)) this._hold(me.weapons[me.current] ? me.current : 0);
     this._mirror();
+  }
+
+  // A weapon the server says he carries, made here as the server made it: his
+  // own (from his loadout, not picked up) as he is armed, with his upgrades and
+  // his badges' spare magazines; one picked up as it lay, fitted as it was,
+  // and reloaded as quickly as he reloads his own (pickups.js take).
+  _weapon(x, i) {
+    const me = this.me;
+    if (!x.from && me.loadout?.[i] === x.gun) return me._arm(x.gun, i, x.def);
+    const w = new Weapon(x.def);
+    w.reloadMul = badgeValue(me, 'fastReload', 1);
+    return w;
   }
 
   // Each pick-up done here whose key the server has used without answering
@@ -436,6 +459,29 @@ export class OnlineBattle {
     const w = this.me.weapons[0];
     const n = Math.min(200, Number(m.n) || 0);
     if (w && w.def.id === m.g && n > 0 && w.addRounds?.(Math.round(n))) this.game.hud?.flash?.('Ammunition taken', 1.2);
+  }
+
+  // --- Enemies marked through binoculars -------------------------------------------------
+
+  // His side's marks as the server has them (game/spotting.js): drawn by the
+  // HUD and the map as offline. One he has just spotted himself (or spotted
+  // again) is named under his sights, as offline.
+  _spots(m) {
+    const sp = this.game.spotting;
+    if (!sp) return;
+    const was = sp.marks;
+    const now = this.game.time;
+    const team = this.me.team;
+    sp.marks = new Map();
+    for (const r of readSpots(m)) {
+      const e = this.puppets.get(r.id);
+      if (!e || e.team === team) continue;
+      const by = r.by === this.me.id ? this.me : this.puppets.get(r.by) || null;
+      const until = now + r.t;
+      sp.marks.set(e, { team, until, by });
+      const old = was.get(e);
+      if (by === this.me && (!old || until > old.until + 1)) this.game.hud?.killConfirm?.(e.name, { verb: 'Spotted', quiet: true });
+    }
   }
 
   // In or out of a vehicle: done here at once on his key, and put right when

@@ -88,6 +88,8 @@ export class Pickups {
       this.put(old, d.x, d.z, d.yaw);
     }
     s.weapons[slot] = d.w;
+    // (He reloads it as quickly as his own: Fast Reload is his, not the gun's.)
+    d.w.reloadMul = badgeValue(s, 'fastReload', 1);
     // (Which one it was, so the game server and his browser can tell they agree: net/online.js.)
     d.w.fromPickup = d.id;
     s._updateLoad?.();

@@ -16,8 +16,6 @@ import { MAPS } from '../world/maps.js';
 import { CollisionWorld, RayHit } from '../physics/collision.js';
 import { Atmosphere } from '../ballistics/atmosphere.js';
 import { RNG, useStream } from '../core/math.js';
-import { ProjectileSystem } from '../ballistics/projectiles.js';
-import { NavGrid, VEHICLE_TREE_BERTH } from '../ai/navgrid.js';
 import { AssaultMode, ATT, DEF, NAMES } from '../game/modes/assault.js';
 import { Soldier } from '../game/soldier.js';
 import { BotBrain } from '../ai/bot.js';
@@ -25,9 +23,10 @@ import { DEFAULT_LOADOUT } from '../weapons/defs.js';
 import { PlayerController } from '../game/player.js';
 import { RemoteInput, decodeInput } from '../net/protocol.js';
 import { RibbonTally } from '../game/ribbons.js';
-import { Pickups } from '../game/pickups.js';
+import { assembleBattle, serverScreen } from '../game/assemble.js';
 
-// Minimal browser stand-ins for the village's canvas-painted signs and the HUD.
+// Minimal browser stand-ins for the village's canvas-painted signs (the HUD's
+// and the effects': game/assemble.js serverScreen).
 const ctx2d = new Proxy({}, { get: (t, k) => (k in t ? t[k] : typeof k === 'string' && /^(create|measure)/.test(k) ? () => ({ addColorStop() {}, width: 10 }) : () => {}), set: (t, k, v) => ((t[k] = v), true) });
 const el = () => ({ style: {}, classList: { add() {}, toggle() {}, remove() {} }, appendChild() {}, querySelector: () => el(), set innerHTML(v) {}, set textContent(v) {} });
 globalThis.document ??= { createElement: (tag) => (tag === 'canvas' ? { width: 0, height: 0, getContext: () => ctx2d } : el()) };
@@ -109,25 +108,14 @@ export async function makeBattle({ perSide = 8, minutes = 30, seed = 1, attacker
     add() {},
     shadows: { prepare() {}, setup() {} },
   };
-  const nav = new NavGrid(world, { radius: town.def.playRadius + 60 });
-  nav.build({ doors: town.village.doors });
-  await breather();
-  // Vehicles plan on their own grid, as in Game.load: more clearance, no
-  // doorways, gentler slopes.
-  const vnav = new NavGrid(world, { radius: town.def.playRadius + 60 });
-  vnav.build({ doors: [], agentRadius: 1.6, treeRadius: VEHICLE_TREE_BERTH, startHop: 14, minHeight: 0.5, maxSlopeDeg: 28 });
-  await breather();
   const g = Object.create(Game.prototype);
   Object.assign(g, {
     headless: true,
     world,
     mapDef: town.def,
-    nav,
-    vnav,
     time: 0,
     soldiers: [],
     vehicles: [],
-    audio: null,
     opts: {},
     app: { params: new URLSearchParams() },
     stats: { kills: [0, 0], shots: 0 },
@@ -137,16 +125,14 @@ export async function makeBattle({ perSide = 8, minutes = 30, seed = 1, attacker
     tmpHit: new RayHit(),
   });
   useStream(g.rng);
-  const noop = () => {};
-  g.effects = { impact: noop, spawn: noop, muzzle: noop, explosion: noop, bulletHole: noop, flashLight: noop };
-  g.hud = { flash: noop, hint: noop, hitMarker: noop, killFeed: noop, damage: noop, setDeploy: noop, root: el() };
-  // Weapons dropped by the dead, as in the game (the server tells each browser: room.js).
-  g.pickups = new Pickups(g);
-  g.projectiles = new ProjectileSystem({ world: world.collision, atmosphere: world.atmosphere, dynamicRaycast: (ox, oy, oz, dx, dy, dz, max, p) => g._raycastDynamic(ox, oy, oz, dx, dy, dz, max, p) });
-  g.projectiles.onImpact = (p, info) => g._onImpact(p, info);
-  g.projectiles.onExpire = (p, why) => g._onExpire(p, why);
-  g.projectiles.onSegment = (p, x0, y0, z0, x1, y1, z1) => g._botsNearMiss(p, x0, y0, z0, x1, y1, z1);
-  g.mode = new AssaultMode(g, { attackers, defenders, playerTeam: ATT, perSide, minutes, jeeps: vehicles, bikes: vehicles });
+  // The parts that carry the game's rules, made as in the browser (game/assemble.js),
+  // with stand-ins for the screen's.
+  await assembleBattle(g, {
+    screen: serverScreen,
+    routes: { radius: town.def.playRadius + 60, doors: town.village.doors },
+    mode: () => new AssaultMode(g, { attackers, defenders, playerTeam: ATT, perSide, minutes, jeeps: vehicles, bikes: vehicles }),
+    step: breather,
+  });
   // The "player" is just one more bot here.
   const ps = new Soldier(g, { faction: attackers, cls: 'infantry', loadout: DEFAULT_LOADOUT[attackers].infantry, team: ATT, name: NAMES[attackers][(perSide - 1) % NAMES[attackers].length], x: 0, z: 0 });
   ps.brain = new BotBrain(g, ps);
@@ -199,8 +185,9 @@ export async function makeBattle({ perSide = 8, minutes = 30, seed = 1, attacker
 // his soldier's number is what his messages and the snapshots name him by.
 // What he does is tallied for his ribbons (s.tally), and when he came in kept
 // (s.joinedAt), for his rewards (game/rewards.js). badges: the combat badges
-// he wears that the server plays by ([{ id, value }], room.js serverBadges).
-export function addPlayer(g, { faction = 'US', cls = 'infantry', loadout = null, team = ATT, name = 'Player', tank = null, badges = [] } = {}) {
+// he wears ([{ id, tier, value }]); upgrades: those fitted to his guns
+// ({ gun: { slot: id } }); both as checked by room.js (gear.js).
+export function addPlayer(g, { faction = 'US', cls = 'infantry', loadout = null, team = ATT, name = 'Player', tank = null, badges = [], upgrades = null } = {}) {
   // A bot on his side makes room: he fights on until he falls, then is gone
   // (game/modes/assault.js). A fallen one goes first, and tank crews last.
   // (Not the battle's own stand-in "player": he always comes back.)
@@ -208,7 +195,7 @@ export function addPlayer(g, { faction = 'US', cls = 'infantry', loadout = null,
   const bot = bots.find((b) => !b.alive && !b.tankCrew) || bots.find((b) => !b.tankCrew) || bots[0];
   // (The bot is told to go only once the player's soldier is made: a join
   // that fails costs his side nobody.)
-  const s = new Soldier(g, { faction, cls, loadout: loadout || DEFAULT_LOADOUT[faction][cls], team, name, x: 0, z: 0, badges });
+  const s = new Soldier(g, { faction, cls, loadout: loadout || DEFAULT_LOADOUT[faction][cls], team, name, x: 0, z: 0, badges, upgrades });
   if (bot) bot.retire = true;
   s.remote = true;
   s.tankId = tank;

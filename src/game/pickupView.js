@@ -15,7 +15,8 @@ export class PickupView {
   }
 
   _model(def) {
-    const id = MODELS[def.id] ? def.id : MODELS[def.model] ? def.model : null;
+    // (As fitted: a scope upgrade shows.)
+    const id = MODELS[def.model] ? def.model : MODELS[def.id] ? def.id : null;
     if (!id) return null;
     const gun = buildGun(id, worldGunMaterials(this.game), { lod: 1 });
     const g = new THREE.Group();

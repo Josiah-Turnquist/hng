@@ -14,14 +14,20 @@
 //           setting).
 // From the server:
 //   welcome { k: 'w', v: PROTOCOL_VERSION, you: soldier id, map, seed, side }
-//   roster  { k: 'r', s: [[id, team, name, faction, cls, look seed, variant, loadout]] }   who is in the battle
-//           (look: the face and uniform; a bot's comes from his number, as now)
+//   roster  { k: 'r', s: [[id, team, name, faction, cls, look seed, variant, loadout, fitted]] }   who is in the battle
+//           (look: the face and uniform; a bot's comes from his number, as now. fitted: the upgrades
+//           on each weapon he carries, slot by slot, [upgrade ids] or 0, and only when he has any:
+//           a scope shows on his gun)
 //   snapshot{ k: 's', t: tick, tm: battle time, s: soldiers, v: vehicles, p: points, m: [clock tenths, sudden death], e: events, a: last input seq applied }
-//   pickups { k: 'p', l: [[id, gun, x, y, z, yaw, ammunition]] }   the weapons lying on the ground, all of them:
+//   pickups { k: 'p', l: [[id, gun, x, y, z, yaw, ammunition, fitted]] }   the weapons lying on the ground, all of them:
 //           sent when the list changes (dropped, picked up, gone after its time) and to a player joining or back
-//   arms    { k: 'a', q: last input seq applied, t: pickup taken, c: its slot, w: [[gun, pickup it came from, ammunition] | null], all }
+//           (fitted: the gun's upgrade ids, only when it has any)
+//   arms    { k: 'a', q: last input seq applied, t: pickup taken, c: its slot, w: [[gun, pickup it came from, ammunition, fitted] | null], all }
 //           to one player, when he picked a weapon up (and, all: 1, when he is back after a dropped connection):
-//           what he carries, slot by slot, as the server has it
+//           what he carries, slot by slot, as the server has it (fitted as in pickups)
+//   spotted { k: 'm', l: [[enemy, tenths of a second left, spotter]] }   to one side: the enemies marked for it
+//           through binoculars (game/spotting.js), all of them: sent to the side when its marks change
+//           (one spotted or spotted again, one gone after his time or killed) and to a player joining or back
 //   scavenged { k: 'n', g: gun, n: rounds }   to one player: Scavenger took rounds for his main weapon
 //
 //   encodeInput(frame) / decodeInput(msg)
@@ -29,6 +35,8 @@
 //   snapshot(game, tick)    // the battle as the server sends it
 //   readSnapshot(msg)       // and back into objects, in the browser
 //   pickupList(game) / readPickups(msg)    armsOf(soldier, ...) / readArms(msg)
+//   spotList(game, team) / readSpots(msg)  the marks of one side
+//   fitsOf(def) / fittedDef(gun, fits)     a weapon's upgrades as a message has them, and back
 //   gunState(weapon) / setGunState(weapon, state)   a gun's ammunition, as they carry it
 //   watchEvents(game)       // shots, deaths and blasts as they happen: .take() empties the list
 //   stateHash(game)         // a short fingerprint of the battle, for record and playback
@@ -36,13 +44,15 @@ import { DEFAULT_BINDINGS } from '../core/input.js';
 import { AMMO } from '../weapons/ammo.js';
 import { SHELLS } from '../vehicles/defs.js';
 import { WEAPONS } from '../weapons/defs.js';
+import { upgradesOf, upgradedDef, UPGRADE_SLOTS } from '../weapons/upgrades.js';
 
 // (2: the hello names the soldier; rewards 'g', leaving 'l', a vehicle's aim.
 // 3: the map key, a new action at the end of the list; how hard a soldier
 // bleeds; which points are closed for coming back in; a vehicle's speed,
 // engine, damage and guns, vehicleState. 5: the gun's line on foot, g.
-// 6: weapons on the ground, p, a and n.)
-export const PROTOCOL_VERSION = 6;
+// 6: weapons on the ground, p, a and n. 7: the upgrades fitted to weapons in
+// r, p and a; the hello's upgrades; binocular marks, m.)
+export const PROTOCOL_VERSION = 7;
 export const ACTION_LIST = Object.keys(DEFAULT_BINDINGS);
 const ACTION_NO = Object.fromEntries(ACTION_LIST.map((a, i) => [a, i]));
 
@@ -305,7 +315,41 @@ export function scores(game) {
 
 // Who is in the battle, sent when someone joins or leaves.
 export function roster(game) {
-  return { k: 'r', s: game.soldiers.map((x) => [x.id, x.team, x.name, x.faction, x.cls, x.look?.seed ?? x.id * 7919 + 13, x.look?.variant ?? 0, x.weapons.map((w) => w?.def.id ?? null)]) };
+  return {
+    k: 'r',
+    s: game.soldiers.map((x) => {
+      const row = [x.id, x.team, x.name, x.faction, x.cls, x.look?.seed ?? x.id * 7919 + 13, x.look?.variant ?? 0, x.weapons.map((w) => w?.def.id ?? null)];
+      // (The upgrades on his weapons, only for one who has any: most have none.)
+      const fitted = x.weapons.map((w) => fitsOf(w?.def));
+      if (fitted.some(Boolean)) row.push(fitted);
+      return row;
+    }),
+  };
+}
+
+// --- Upgrades fitted to a weapon (weapons/upgrades.js) ---------------------------------
+
+// The upgrades on a weapon as a message carries them: their ids, in slot
+// order, or 0 for none.
+export function fitsOf(def) {
+  const p = def?.upgrades;
+  if (!p) return 0;
+  const ids = UPGRADE_SLOTS.map((k) => p[k]).filter(Boolean);
+  return ids.length ? ids : 0;
+}
+
+// And back: the weapon with them fitted. Ids that are not upgrades of that
+// gun are left out (the gun as issued, if none are).
+export function fittedDef(gun, fits) {
+  if (!Object.hasOwn(WEAPONS, gun)) return null;
+  if (!Array.isArray(fits) || !fits.length) return WEAPONS[gun];
+  const list = upgradesOf(gun);
+  const picks = {};
+  for (const id of fits.slice(0, UPGRADE_SLOTS.length)) {
+    const u = typeof id === 'string' && list.find((x) => x.id === id);
+    if (u) picks[u.slot] = id;
+  }
+  return upgradedDef(gun, picks);
 }
 
 // --- Weapons on the ground (game/pickups.js) -------------------------------------------
@@ -343,16 +387,25 @@ export function setGunState(w, st) {
 
 // Every weapon lying on the ground.
 export function pickupList(game) {
-  return { k: 'p', l: (game.pickups?.list || []).map((d) => [d.id, d.w.def.id, cm(d.x), cm(d.y), cm(d.z), ang(d.yaw), gunState(d.w)]) };
+  return {
+    k: 'p',
+    l: (game.pickups?.list || []).map((d) => {
+      const row = [d.id, d.w.def.id, cm(d.x), cm(d.y), cm(d.z), ang(d.yaw), gunState(d.w)];
+      const fits = fitsOf(d.w.def);
+      if (fits) row.push(fits);
+      return row;
+    }),
+  };
 }
 
-// And back: [{ id, gun, x, y, z, yaw, state }] (a row that makes no sense is left out).
+// And back: [{ id, gun, x, y, z, yaw, state, def }] (def: the gun as fitted;
+// a row that makes no sense is left out).
 export function readPickups(m) {
   const out = [];
   for (const r of Array.isArray(m?.l) ? m.l : []) {
     if (!Array.isArray(r) || !Number.isInteger(r[0]) || typeof r[1] !== 'string' || !Object.hasOwn(WEAPONS, r[1])) continue;
     if (![r[2], r[3], r[4]].every(Number.isFinite)) continue;
-    out.push({ id: r[0], gun: r[1], x: r[2] / 100, y: r[3] / 100, z: r[4] / 100, yaw: finite(r[5]) / 10000, state: Array.isArray(r[6]) ? r[6] : [] });
+    out.push({ id: r[0], gun: r[1], x: r[2] / 100, y: r[3] / 100, z: r[4] / 100, yaw: finite(r[5]) / 10000, state: Array.isArray(r[6]) ? r[6] : [], def: fittedDef(r[1], r[7]) });
   }
   return out;
 }
@@ -361,21 +414,45 @@ export function readPickups(m) {
 // his inputs the server has used; taken, the weapon he picked up (and slot,
 // where it went); all: every slot as the server has it, ammunition too.
 export function armsOf(s, { seq = 0, taken = null, slot = -1, all = false } = {}) {
-  const m = { k: 'a', q: seq, t: taken?.id ?? 0, c: slot, w: s.weapons.map((w) => (w ? [w.def.id, w.fromPickup || 0, gunState(w)] : null)) };
+  const row = (w) => {
+    const r = [w.def.id, w.fromPickup || 0, gunState(w)];
+    const fits = fitsOf(w.def);
+    if (fits) r.push(fits);
+    return r;
+  };
+  const m = { k: 'a', q: seq, t: taken?.id ?? 0, c: slot, w: s.weapons.map((w) => (w ? row(w) : null)) };
   if (all) m.all = 1;
   return m;
 }
 
-// And back: { seq, taken, slot, all, weapons: [{ gun, from, state } | null | undefined] }
+// And back: { seq, taken, slot, all, weapons: [{ gun, from, state, def } | null | undefined] }
+// (def: the gun as fitted)
 // (undefined: a slot that makes no sense, left as it is). Null if it isn't one.
 export function readArms(m) {
   if (!m || m.k !== 'a' || !Array.isArray(m.w)) return null;
   const weapons = m.w.slice(0, 10).map((x) => {
     if (x === null) return null;
     if (!Array.isArray(x) || typeof x[0] !== 'string' || !Object.hasOwn(WEAPONS, x[0])) return undefined;
-    return { gun: x[0], from: Number.isInteger(x[1]) ? x[1] : 0, state: Array.isArray(x[2]) ? x[2] : [] };
+    return { gun: x[0], from: Number.isInteger(x[1]) ? x[1] : 0, state: Array.isArray(x[2]) ? x[2] : [], def: fittedDef(x[0], x[3]) };
   });
   return { seq: finite(Number(m.q)), taken: Number.isInteger(m.t) ? m.t : 0, slot: Number.isInteger(m.c) ? m.c : -1, all: !!m.all, weapons };
+}
+
+// --- Enemies marked through binoculars (game/spotting.js) -----------------------------
+
+// The marks of one side: who, the tenths of a second left on each, and who spotted him.
+export function spotList(game, team) {
+  return { k: 'm', l: (game.spotting?.marked(team) || []).map((m) => [m.e.id, Math.max(1, Math.round(m.t * 10)), m.by?.id ?? 0]) };
+}
+
+// And back: [{ id, t (seconds left), by }] (a row that makes no sense is left out).
+export function readSpots(m) {
+  const out = [];
+  for (const r of Array.isArray(m?.l) ? m.l : []) {
+    if (!Array.isArray(r) || !Number.isInteger(r[0]) || !Number.isFinite(r[1])) continue;
+    out.push({ id: r[0], t: Math.max(0, Math.min(600, r[1])) / 10, by: Number.isInteger(r[2]) ? r[2] : 0 });
+  }
+  return out;
 }
 
 // The name a round's ammunition goes by in a message, and back.

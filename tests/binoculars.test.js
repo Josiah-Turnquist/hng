@@ -164,7 +164,7 @@ function setup(c) {
     s.brain.target = null;
   }
   g.spotting.marks.clear();
-  g.spotting.lastTry = -99;
+  spotter.spotTry = -99;
   const eye = eyeOf(spotter);
   return { eye, dir: chest(enemy).sub(eye).normalize() };
 }
@@ -175,11 +175,11 @@ test('spotting through raised binoculars marks a visible enemy for the bots of t
   spotter.aiming = false;
   assert.equal(g.spotting.trySpot(spotter, { eye, dir, raised: 0 }), null);
   spotter.aiming = true;
-  g.spotting.lastTry = -99;
+  spotter.spotTry = -99;
   assert.equal(g.spotting.trySpot(spotter, { eye, dir, raised: 0.4 }), null);
   assert.equal(ally.brain.aware.get(enemy), undefined);
   // Raised to the eyes: spotted.
-  g.spotting.lastTry = -99;
+  spotter.spotTry = -99;
   assert.equal(g.spotting.trySpot(spotter, { eye, dir, raised: 1 }), enemy);
   assert.deepEqual(g.spotting.marked(ATT).map((m) => m.e), [enemy]);
   assert.equal(g.spotting.marked(DEF).length, 0, 'the other side is told nothing');
@@ -200,7 +200,7 @@ test('spotting through raised binoculars marks a visible enemy for the bots of t
   g.spotting.update(0.5);
   assert.equal(g.spotting.marked(ATT).length, 0);
   // Looking well off to the side of him: nothing.
-  g.spotting.lastTry = -99;
+  spotter.spotTry = -99;
   const off = new THREE.Vector3(-dir.z, 0, dir.x).normalize();
   assert.equal(g.spotting.trySpot(spotter, { eye, dir: off, raised: 1 }), null);
 });

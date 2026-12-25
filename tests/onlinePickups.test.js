@@ -193,7 +193,7 @@ test('two players by the same gun press use at once: one gets it, and nothing is
 
 test('Scavenger: a player wearing it who passes a dropped gun takes rounds from it, on the server, and his browser is told', async () => {
   const b = soldier(wB.you);
-  assert.deepEqual(b.badges, [{ id: 'scavenger', value: 0.5 }], 'the badge he wears, as the server plays by it');
+  assert.deepEqual(b.badges, [{ id: 'scavenger', tier: 1, value: 0.5 }], 'the badge he wears, as the server plays by it');
   assert.deepEqual(soldier(wA.you).badges, [], 'Able wears none');
   const d = await killBot();
   const w = b.weapons[0];
