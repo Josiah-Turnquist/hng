@@ -11,7 +11,8 @@
     "shot": "node tools/shot.mjs",
     "battle": "node server/battle.mjs",
     "replay": "node server/replay.mjs",
-    "dev": "node tools/serve.mjs"
+    "dev": "node tools/serve.mjs",
+    "clickthrough": "node tools/clickthrough.mjs"
   },
   "dependencies": {
     "@neon/config": "^1.9.6",

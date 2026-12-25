@@ -27,7 +27,7 @@ Plain ES modules and three.js, no build step during development (`npm run dev` s
 | Sound | `src/audio/` | Every sound is synthesized at load (`synth.js` and `recipes/`); `audio.js` plays them with distance, air absorption, the speed of sound and reverb. |
 | Server | `src/server/`, `src/net/`, `server/` | Multiplayer groundwork (docs/MULTIPLAYER.md, Phase 0). `src/server/battle.js`: a battle with no graphics, as a game server runs it (and the tests). `src/net/protocol.js`: the messages between browser and server (inputs, snapshots, events), the server's stand-in keyboard, a battle's fingerprint. `src/server/record.js`: recording a battle and playing it back. `server/battle.mjs` and `server/replay.mjs`: run a battle as the server would, and play a recording back. |
 | War | `src/war/` | The Generals side, as in the original's strategy game. `warMapData.js` is the original war map (4,248 points, 7,741 supply lines, 23 capitals) and assault team data, written by `tools/extract_warmap.py` from the fan data dump. `warMap.js`: the network and ways along it. `war.js`: the war's rules (assault teams bought with warfunds and set down within command points, marching and taking points, battles fought by a hero or settled on their own, supply, morale, the computer generals, 15 capitals to win). `warStore.js`: the war in localStorage and the command points from soldiers' ranks. Drawn by `src/ui/warMapView.js`. |
-| UI | `src/ui/` | The front end (`frontend.js`: the Heroes, Generals and Progression tabs of the original game; `roster.js`: the player's soldiers, ranks and experience, kept in localStorage; `soldierPreview.js`: the chosen soldier in 3D and the weapon pictures, drawn with the game's renderer; `icons.js`: emblems, class and rank badges), the battle map (`battleMap.js`: the battlefield seen from above, for the Generals tab, the loading screen and the deploy map), the pause menu (`menu.js`), the settings pages (`settingsView.js`: Graphics, Controls with the key list, Sound, Screen, each with pages below; Esc and Back go up a level), HUD, sights, scoreboard. |
+| UI | `src/ui/` | The front end (`frontend.js` and a file for each screen and window under `screens/`: the Heroes, Generals and Progression tabs of the original game, see The menus below; `roster.js`: the player's soldiers, ranks and experience, kept in localStorage; `soldierPreview.js`: the chosen soldier in 3D and the weapon pictures, drawn with the game's renderer; `icons.js`: emblems, class and rank badges), the battle map (`battleMap.js`: the battlefield seen from above, for the Generals tab, the loading screen and the deploy map), the pause menu (`menu.js`), the settings pages (`settingsView.js`: Graphics, Controls with the key list, Sound, Screen, each with pages below; Esc and Back go up a level), HUD, sights, scoreboard. |
 
 ## One simulation step
 
@@ -111,7 +111,7 @@ A review of the whole game, area by area, each fault tried before and after. Wha
 - **Getting out on a bridge** stands the man on the deck (`Vehicle.standingHeight`), not on the ground under it.
 - **Bots**: stuck is judged over a second and a half as well as step by step (`ai/bot.js`); a tank stuck three times in one place leaves that point for a while (`ai/tankBot.js`); a tank crewman whose tank is wrecked under him fights on foot; tanks do not fire through their own men; a route is not handed to a man who is no longer where he asked for it (`ai/navgrid.js`).
 - **The war** (`war/war.js`): a team set down where a battle is on joins it; enemy teams left on one point fight for it; an army knocked out loses the battles it is in.
-- **Menus**: a window is taken away through one function (`shutWindow` in `ui/frontend.js`) so its Esc key never outlives it; keys typed into a text box are not the game's (`core/input.js` `typing`), and the keys are forgotten as a battle starts (`Input.clear`).
+- **Menus**: a window is taken away through one function (`ctx.shutWindow`, set by `ui/screens/window.js`) so its Esc key never outlives it; keys typed into a text box are not the game's (`core/input.js` `typing`), and the keys are forgotten as a battle starts (`Input.clear`).
 
 Known and left alone: two tanks in the town can still wedge for good against things the route grid does not know about. (Binoculars marked nobody online then; since December 2026 they do: docs/MULTIPLAYER.md.)
 
@@ -143,6 +143,29 @@ The town comes from the map's own seed, not the battle's, so a program builds it
 The rule: the world a battle's rules see must be the same, to the last number, whatever is skipped. `tests/helpers/worldFingerprint.json` was written from the build that still made the meshes; `tests/battleMemory.test.js` checks a battle built now, a second battle in the same program, and a battle in a thread on a handed-over town against it. A change that alters the rules' world on purpose writes a new one.
 
 Measured with `node --expose-gc tools/battleMemory.mjs` (30 a side with vehicles, seed 3, 60 s of stepping): resident memory 465 MB before, about 400 to 410 MB after; the battle's live objects and arrays 272 MB before, 217 MB after (arrays 197 MB to 139 MB). Three battles in threads, started one after another: 1,165 MB before, 945 MB after, and the second and third start without building the town (two to three seconds each). What is left is mostly the vehicles' models (about 77 MB of vertex arrays, used for drawing, built in `vehicles/models`), the two route grids (44 MB, 32 MB of it search working space) and the collision boxes (about 27 MB of objects).
+
+## The menus
+
+`ui/frontend.js` `showFrontEnd(app)` is the one way in: it builds the page, the top bar and a shared context, draws the Heroes screen, and resolves with the battle options when the player goes into battle (taking away every window, key and listener it set up). Each screen and window is a file of its own under `ui/screens/`:
+
+| File | What it holds |
+|---|---|
+| `heroes.js` | The Heroes screen: roster and its filter, the soldier's name plate and badges, the loadout column, Next up, the recruit panel |
+| `gear.js` | The gear window for a loadout slot, with the shop for what he has opened |
+| `upgrades.js` | The upgrade window for a gun, with its bars |
+| `kit.js` | The badge, tank and uniform windows |
+| `ribbons.js` | What each ribbon opens, the ribbons overview and one ribbon's levels |
+| `battle.js` | The Ready box and the window for choosing a battle |
+| `generals.js` | The Generals screen: the war map, assault teams, the buy window; and the screens before a war (become a General, choose an army, waiting for the shared war) |
+| `progression.js`, `settings.js`, `about.js` | Those screens |
+| `friends.js` | The friends and party window |
+| `topBar.js` | The top bar: its page text, drawing it, the account and full screen buttons |
+| `window.js` | `openWindow`: a window over the screen, closed by Esc, the cross, OK or a click outside |
+| `common.js` | Page helpers (`el`, `esc`, `fmt`), the tanks of each army, the enemy of a staged battle |
+
+The rule: **a screen's state lives in its own file.** What screens truly share is passed to them in one context object (`ctx`, listed at the top of `frontend.js`): the app, the roster and its save, the lobby and the war, the soldier preview, `show` and `go`, `topBar`, `openWindow`, and the three things that change as the player moves about (`screen`, `view`, `shutWindow`). A screen's own state (the roster filter, whether the online battle was chosen, the war map's selection) is made inside its file, once each time the menus open, never kept at the top of a module, where it would outlive the menus.
+
+`npm run clickthrough` (`tools/clickthrough.mjs [outDir]`) starts the game server, opens the menus in a browser and presses through every screen and window it can reach, failing on any page error or if the menus vanish; with `outDir` it saves a picture of each. Adding a screen or window is a line or two there.
 
 ## Debug pages
 
