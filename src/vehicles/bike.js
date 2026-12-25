@@ -43,6 +43,9 @@ import { SURFACE_INFO } from '../world/heightfield.js';
 import { G, clamp, approach, damp, smoothstep, wrapAngle, DEG, rand } from '../core/math.js';
 
 const SUB = 4; // physics sub-steps per tick
+const HOLD_SPEED = 0.05; // m/s: slower than this, standing still, its tires hold it where they can
+const HOLD_TURN = 0.05; // rad/s: turning slower than this, the same
+const HAND_LEAN = 0.08; // rad a solo machine walked by hand leans toward the man beside it
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
@@ -602,17 +605,17 @@ export class Bike extends Vehicle {
     this.restT = 0;
   }
 
-  // Walked back and turned round by hand, by a rider standing beside it: to
-  // the model origin (x, z) facing yaw, over some seconds. (Only for computer
-  // riders: a machine stuck against something, a motorcycle with no reverse
-  // or a heavy sidecar outfit that his feet could not move back, is got out
-  // this way. ai/riderBot.js.) Anyone getting on ends it where it is.
-  turnByHand(x, z, yaw, seconds) {
-    if (this.fallen || !this.alive) return false;
-    const cyw = Math.cos(this.yaw),
-      syw = Math.sin(this.yaw);
-    this.hand = { x0: this.px - (this.cx * cyw + this.cz * syw), z0: this.pz - (-this.cx * syw + this.cz * cyw), yaw0: this.yaw, x, z, yaw, T: seconds };
-    this.handT = seconds;
+  // Walked by hand by a man beside its handlebars, who sets where it is each
+  // step: its model origin at (x, z), facing yaw. (Only for computer riders: a
+  // machine stuck against something, a motorcycle with no reverse or a heavy
+  // sidecar outfit that his feet could not move back, is walked back and round
+  // this way. ai/riderBot.js.) It stands upright, a solo machine leaning a
+  // little toward him on its left, off its stand. Not asked again for a
+  // moment (or anyone gets on), it is let go: on its stand if nobody is on it.
+  walkBy(x, z, yaw) {
+    if (this.fallen || !this.alive || this.occupants[0]) return false;
+    this.hand = { x, z, yaw };
+    this.handT = 0.25;
     this.wake();
     return true;
   }
@@ -624,23 +627,18 @@ export class Bike extends Vehicle {
       return;
     }
     this.handT = Math.max(0, this.handT - dt);
-    const f = smoothstep(0, 1, 1 - this.handT / h.T);
-    this.yaw = wrapAngle(h.yaw0 + wrapAngle(h.yaw - h.yaw0) * f);
-    const ox = h.x0 + (h.x - h.x0) * f,
-      oz = h.z0 + (h.z - h.z0) * f;
+    const done = this.handT <= 0;
+    this.yaw = wrapAngle(h.yaw);
     const cyw = Math.cos(this.yaw),
       syw = Math.sin(this.yaw);
-    this.px = ox + (this.cx * cyw + this.cz * syw);
-    this.pz = oz + (-this.cx * syw + this.cz * cyw);
-    // Held upright and still while he walks it round.
+    this.px = h.x + (this.cx * cyw + this.cz * syw);
+    this.pz = h.z + (-this.cx * syw + this.cz * cyw);
     this.vx = this.vz = this.u = this.speed = this.accel = 0;
     this.yawRate = this.leanRate = 0;
     this.steerG = 0;
-    // (Left on its stand if nobody gets on when it is round.)
-    const done = this.handT <= 0;
     this.onStand = done && !this.rig;
-    if (!this.rig) this.lean = done ? this.def.lean.stand ?? 0 : 0;
-    this._settle(ox, oz);
+    if (!this.rig) this.lean = done ? this.def.lean.stand ?? 0 : -HAND_LEAN;
+    this._settle(h.x, h.z);
     this._sync();
     if (this.proxies) this.updateProxies();
     for (const o of this.occupants) if (o) this._seatOccupant(o);
@@ -810,7 +808,10 @@ export class Bike extends Vehicle {
       Fz = 0,
       tau = 0,
       Flong = 0,
-      slipSum = 0;
+      slipSum = 0,
+      holdLong = 0,
+      holdLat = 0,
+      driven = false;
     const share = nGround ? m / nGround : m;
     for (const w of this.wheels) {
       if (w.N <= 0) {
@@ -854,7 +855,14 @@ export class Bike extends Vehicle {
       const slipA = Math.atan2(vLat, Math.abs(vLong) + 0.6);
       let fy = -maxFy * magic(slipA, TIRE_B, TIRE_C, TIRE_E);
       if (Math.abs(vLong) < 1.5) {
-        const lowF = clamp(((-vLat * share) / h) * 0.5, -maxFy, maxFy);
+        // (Sized on the mass this wheel really moves sideways: its share of
+        // the machine, less what turns about the middle instead. Sized on its
+        // share alone, the pushes at the two wheels of a light machine at rest
+        // turned it one way and then back as hard every sub-step, and a parked
+        // bicycle shook on its stand without end and never went to sleep.)
+        const arm = dx * fx + dz * fz;
+        const mEff = 1 / (1 / share + (arm * arm) / this.Iz);
+        const lowF = clamp(((-vLat * mEff) / h) * 0.5, -maxFy, maxFy);
         const t = Math.abs(vLong) / 1.5;
         fy = lowF * (1 - t) + fy * t;
       }
@@ -881,6 +889,9 @@ export class Bike extends Vehicle {
       }
       w.slip = slip;
       slipSum += slip;
+      holdLong += Math.min(maxF, w.brake + crr * N);
+      holdLat += maxFy;
+      if (w.drive) driven = true;
       const FxW = fl * wfX + fy * wrX,
         FzW = fl * wfZ + fy * wrZ;
       Fx += FxW;
@@ -918,6 +929,13 @@ export class Bike extends Vehicle {
       Fx += this.paddle * fx;
       Fz += this.paddle * fz;
     }
+    // Standing still: its tires (and brakes) hold it against the slope, if
+    // they can, as friction does. (The tires above only answer how fast it
+    // slides, so on a hillside a parked machine crept on for ever, too slowly
+    // to see but never slowly enough to go to sleep.) Pushed, driven or
+    // struck, it moves as before. (Only with nobody on it: a rider's machine
+    // is as it was.)
+    const held = nGround >= 2 && !this.fallen && !this.occupants[0] && !driven && !this.paddle && this.input.throttle < 0.05 && this.vx * this.vx + this.vz * this.vz < HOLD_SPEED * HOLD_SPEED && Math.abs(r) < HOLD_TURN && Math.abs(nX * fx + nZ * fz) <= holdLong && Math.abs(nX * rx + nZ * rz) <= holdLat;
     // Fallen: it slides on its side.
     if (this.fallen) {
       const sp = Math.sqrt(sp2);
@@ -937,13 +955,17 @@ export class Bike extends Vehicle {
     this.ayPath = this.rig ? this.ay : -u * this.yawRate;
 
     // 5. Integrate the horizontal motion and heading.
-    this.vx += (Fx / m) * h;
-    this.vz += (Fz / m) * h;
-    this.yawRate += (tau / this.Iz) * h;
-    this.yawRate *= 1 - Math.min(0.5, 0.5 * h);
-    this.px += this.vx * h;
-    this.pz += this.vz * h;
-    this.yaw = wrapAngle(this.yaw + this.yawRate * h);
+    if (held) {
+      this.vx = this.vz = this.yawRate = 0;
+    } else {
+      this.vx += (Fx / m) * h;
+      this.vz += (Fz / m) * h;
+      this.yawRate += (tau / this.Iz) * h;
+      this.yawRate *= 1 - Math.min(0.5, 0.5 * h);
+      this.px += this.vx * h;
+      this.pz += this.vz * h;
+      this.yaw = wrapAngle(this.yaw + this.yawRate * h);
+    }
 
     // 6. Heave and pitch on the springs (the drive and brake forces at the ground
     // pitch the machine: weight moves to the front when braking).

@@ -55,12 +55,13 @@ test('a battle in a thread of its own on a town handed to it plays on the same w
 // health, the points), written before the vehicles on the server lost their
 // shapes and the route grids their spare working space. The same from run to
 // run on the same code. A change to the rules on purpose writes new ones
-// (as the cut in parked machines did: these were taken on both sides of the
-// memory work once more after it, and were the same).
+// (as the cut in parked machines did, and then the parked machines coming to
+// rest on slopes: these were taken on both sides of the memory work once
+// more, and were the same).
 const HASHES = {
-  3: ['66543521', '4c8e34fe', 'ce995097', '09805bbc', '6961fce0', '53337518'],
-  4: ['e37250ce', '47e285b3', 'a29e4a3b', '621af031', 'ed359bf0', '44296af5'],
-  5: ['11da2f3f', '6e52dcd3', '4947841d', 'd778cc05', '7667771e', '4ce6d0fe'],
+  3: ['c1ed66d5', 'eaa063b2', '10d09d23', '20b1f363', '318f7f8e', '8bb59fbd'],
+  5: ['874d2bcc', 'ca7a4f2b', 'b5400152', 'e6d4bea4', 'f7c7bffe', '1039c2e1'],
+  7: ['2cae7015', 'd976726f', 'db5c75f6', 'ff5a92a5', '4647a70a', 'bb204013'],
 };
 
 test('battles with vehicles, driven and fired on, play out as they did when the vehicles had their shapes', async () => {

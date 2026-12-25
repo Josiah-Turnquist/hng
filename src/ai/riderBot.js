@@ -12,6 +12,7 @@ import { approach, clamp, wrapAngle, gaussRandom, DEG, G, rand } from '../core/m
 import { SURF } from '../world/heightfield.js';
 import { LOCK_USE } from '../vehicles/bike.js';
 import { FLAG_SOLID, RayHit } from '../physics/collision.js';
+import { STANCE } from '../actors/body.js';
 
 const RIDE_MIN = 200; // m to the goal before a ride is worth it
 const SEARCH = 45; // m he'll walk to get a bike
@@ -27,7 +28,6 @@ const STUCK_TRIES = 4; // times stuck in one place before he gives the ride up
 const STOPS_MAX = 10; // times stuck in one ride before he gives it up wherever he is
 const CLOSED_FOR = 60; // s the place he got stuck at stays closed to the routes
 const CLOSE_R = 2.2; // m round each point found along what stopped him that is closed
-const TURN_TIME = 1.6; // s to walk the machine back and round by hand
 const TURN_WAIT = 2.5; // s at most he waits, off the machine, for the new route before turning it anyway
 const _p = new THREE.Vector3();
 const _d = new THREE.Vector3();
@@ -450,7 +450,7 @@ export class BikeRide {
     v.turning = true;
     this.phase = 'turn';
     this.turnT = 0;
-    this.turned = false;
+    this.walk = null;
   }
 
   // Tell the routes that what stopped him is there: find it (rays fanned out
@@ -506,48 +506,120 @@ export class BikeRide {
     if (!best && !vehicle) close(p.x - Math.sin(v.yaw) * (half + 2), p.z - Math.cos(v.yaw) * (half + 2));
   }
 
-  // Off the machine: wait (not long) for the new route, walk the machine back
-  // a little and round to face along it, and get back on.
+  // Off the machine: wait (not long) for the new route, then walk it back and
+  // round by its handlebars to face along the route, and get back on. He
+  // walks as any man on foot does (at a walk, facing the way he goes); the
+  // machine follows him, set each step where his place at its bars says it
+  // is along the way from where it stood to where it is going.
   _turn(dt) {
     const v = this.v;
     const s = this.s;
     const brain = this.brain;
+    const b = s.body;
+    const it = s.intent;
+    it.mx = it.mz = 0;
+    it.walk = true;
+    it.sprint = it.jump = it.aiming = false;
+    // (Upright: crouched, he would shuffle it round at half the pace.)
+    if (b.targetStance !== undefined && b.targetStance !== STANCE.STAND) b.setStance(STANCE.STAND);
     look(brain, dt);
     const lost = !v.alive || v.fallen || (v.occupants[0] && v.occupants[0] !== s);
     if (lost || (brain.target && targetDist(brain) < SPOT_STOP)) {
       v.turning = false;
+      it.walk = false;
       this.why = lost ? null : 'enemy';
       return this._end();
     }
     this.turnT += dt;
-    s.body.vx = s.body.vz = 0;
-    if (!this.turned) {
+    if (!this.walk) {
       if (!this.path) this._plan();
       if (!this.path && this.turnT < TURN_WAIT) return true;
-      const pose = this._turnPose();
-      this.turned = true;
-      this.handFrom = { x: v.body.position.x, z: v.body.position.z };
-      if (!v.turnByHand(pose.x, pose.z, pose.yaw, TURN_TIME)) {
-        v.turning = false;
-        return this._end();
+      const cyw = Math.cos(v.yaw),
+        syw = Math.sin(v.yaw);
+      const from = { x: v.px - (v.cx * cyw + v.cz * syw), z: v.pz - (-v.cx * syw + v.cz * cyw), yaw: v.yaw };
+      const to = this._turnPose();
+      to.yaw = from.yaw + wrapAngle(to.yaw - from.yaw);
+      this.walk = { from, to, f: 0, t: 0, best: -Infinity, bestT: 0 };
+    }
+    const w = this.walk;
+    w.t += dt;
+    // (His hands are on it: it is not pushed off him as a vehicle he walked
+    // into would be. Game._runOver lets a man be by one he has just left.)
+    s.leftVehicle = v;
+    s.leftAt = this.game.time;
+    // How far along he has brought it: as far as the point of the way whose
+    // place at the bars is nearest him, once he is at them, and no faster
+    // than he walks (it never goes back).
+    let best = Infinity,
+      f1 = w.f,
+      run = 0,
+      h0 = this._barsAt(w.f);
+    for (let f = w.f; f <= 1.0001 && run < 2 * dt * 1.5 + 1e-6; f += 0.005) {
+      const h = this._barsAt(Math.min(1, f));
+      run += Math.hypot(h.x - h0.x, h.z - h0.z);
+      h0 = h;
+      const dh = Math.hypot(h.x - b.x, h.z - b.z);
+      if (dh < best) {
+        best = dh;
+        f1 = Math.min(1, f);
       }
     }
-    // He walks beside it as it goes.
-    const q = v.body.position;
-    s.body.x += q.x - this.handFrom.x;
-    s.body.z += q.z - this.handFrom.z;
-    this.handFrom.x = q.x;
-    this.handFrom.z = q.z;
-    s.yaw = brain.lookYaw = Math.atan2(-(q.x - s.body.x), -(q.z - s.body.z));
-    if (v.handT > 0) return true;
+    if (best < 0.6) w.f = f1;
+    // (Knocked away from it, he lets it go: it stands on its stand.)
+    if (best < 1.5) {
+      const at = this._poseAt(w.f);
+      v.walkBy(at.x, at.z, at.yaw);
+    }
+    // On to his place a little further along (or the end of it).
+    const next = this._barsAt(Math.min(1, w.f + 0.08));
+    const dx = next.x - b.x,
+      dz = next.z - b.z;
+    const d = Math.hypot(dx, dz);
+    // (Getting nowhere, held by something, he gets on where it is.)
+    if (d < 0.3 && w.f >= 1) w.done = true;
+    // (Progress: the machine coming on, or before it does, him getting to its bars.)
+    const gain = w.f * 10 - Math.min(d, 3);
+    if (gain > w.best + 0.1) {
+      w.best = gain;
+      w.bestT = w.t;
+    }
+    if (w.t - w.bestT > 3 || w.t > 12) w.done = true;
+    if (!w.done) {
+      if (d > 0.05) s.yaw = brain.lookYaw = Math.atan2(-dx, -dz);
+      it.mz = w.f >= 1 ? -Math.min(1, d / 0.4) : -1;
+      return true;
+    }
+    it.walk = false;
     v.turning = false;
-    if (!v.enter(s, 0)) return this._end();
+    this.walk = null;
+    // (Shoved away from it, by a vehicle going by, he does not get on from there.)
+    if (d > 2.5 || !v.enter(s, 0)) return this._end();
     this.phase = 'ride';
     this.stuckT = 0;
     this.steer = 0;
-    this.start = { x: q.x, z: q.z };
+    this.start = { x: v.body.position.x, z: v.body.position.z };
     this.i = 0;
     return true;
+  }
+
+  // The machine's model origin and heading part way (f, 0 to 1) along the
+  // walk from where it stood to where it is going.
+  _poseAt(f) {
+    const { from, to } = this.walk;
+    const e = f * f * (3 - 2 * f);
+    return { x: from.x + (to.x - from.x) * e, z: from.z + (to.z - from.z) * e, yaw: from.yaw + (to.yaw - from.yaw) * e };
+  }
+
+  // Where a man walking it stands at that point: at the left grip (of the
+  // motorcycle itself, on an outfit).
+  _barsAt(f) {
+    const p = this._poseAt(f);
+    const d = this.v.def;
+    const ahead = d.wheelbase * 0.5 - 0.15,
+      left = (this.v.rig ? 0.45 : d.dims[0] / 2) + 0.4;
+    const fx = -Math.sin(p.yaw),
+      fz = -Math.cos(p.yaw);
+    return { x: p.x + fx * ahead - Math.cos(p.yaw) * left, z: p.z + fz * ahead + Math.sin(p.yaw) * left };
   }
 
   // Where to set the machine down, and facing which way: back from what it

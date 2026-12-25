@@ -25,6 +25,11 @@ function grid(world) {
 function ride(game, v, goal, seconds, fn = null) {
   const man = v.occupants[0];
   man.team = 0;
+  // (On foot he walks where his intent says, as a soldier's body does: at a
+  // walk, 1.5 m/s, the way he faces.)
+  man.intent = { mx: 0, mz: 0, walk: false };
+  man.yaw = 0;
+  let walked = 0;
   game.mode = { botGoal: () => goal };
   const brain = { s: man, game, goal, thinkT: 1, target: null, skill: { aim: 1.4 }, path: null, _perceive() {}, lookYaw: 0 };
   const r = new BikeRide(brain, v);
@@ -33,11 +38,21 @@ function ride(game, v, goal, seconds, fn = null) {
   for (; t < seconds; t += DT) {
     game.vnav?.tick(game.time);
     if (!r.update(DT)) break;
+    if (!man.vehicle) {
+      const sp = (man.intent.walk ? 1.5 : 3.7) * DT;
+      const f = -man.intent.mz,
+        sd = man.intent.mx;
+      const dx = (-Math.sin(man.yaw) * f + Math.cos(man.yaw) * sd) * sp,
+        dz = (-Math.cos(man.yaw) * f - Math.sin(man.yaw) * sd) * sp;
+      man.body.x += dx;
+      man.body.z += dz;
+      walked += Math.hypot(dx, dz);
+    }
     v.step(DT);
     game.time += DT;
     if (fn && fn(t, r) === false) break;
   }
-  return { r, t, man };
+  return { r, t, man, walked };
 }
 
 // How near the segment a-b passes to the point p.
@@ -115,39 +130,64 @@ test('a rider facing a hedge bank he cannot pass closes the place and gets away 
   }
 });
 
-test('a stuck sidecar outfit on a slope gets backed off', () => {
+test('a stuck sidecar outfit on a slope gets backed off: he walks it back and round by its bars', () => {
   // One in nine uphill, nose against a wall the routes do not know about: 320 N
   // from his feet could not move a 400 kg outfit back up the slope behind it.
-  // Now he gets off and walks it back and round.
-  const { game, collision, world } = makeWorld({ size: 512, surface: SURF.DRY_GRASS, slopeDeg: (Math.atan(1 / 9) * 180) / Math.PI });
-  game.vnav = grid(world);
-  const wallZ = -6;
-  const wy = 50 - wallZ / 9;
-  collision.add(new Box(0, wy + 1, wallZ, 40, 1.2, 0.3, 0, 'stone', FLAG_SOLID | FLAG_BULLET | FLAG_SIGHT));
-  const v = spawn(game, 'wla_sidecar', 0, 0, 0);
-  const goal = { id: 'G', x: 0, z: -160, radius: 5 };
-  let stuckAt = null,
-    moved = 0,
-    turned = 0,
-    back = false;
-  ride(game, v, goal, 40, (t, r) => {
-    const p = v.body.position;
-    if (r.phase === 'turn' && !stuckAt) stuckAt = { x: p.x, z: p.z, yaw: v.yaw };
-    if (stuckAt) {
-      moved = Math.max(moved, Math.hypot(p.x - stuckAt.x, p.z - stuckAt.z));
-      turned = Math.max(turned, Math.abs(Math.atan2(Math.sin(v.yaw - stuckAt.yaw), Math.cos(v.yaw - stuckAt.yaw))));
-      if (r.phase === 'ride' && r.s.vehicle === v) {
-        back = true;
-        return false;
+  // Now he gets off and walks it back and round, beside its handlebars, at a
+  // walk, facing the way he goes; a solo machine leans on him, off its stand.
+  for (const id of ['wla_sidecar', 'wla']) {
+    const { game, collision, world } = makeWorld({ size: 512, surface: SURF.DRY_GRASS, slopeDeg: (Math.atan(1 / 9) * 180) / Math.PI });
+    game.vnav = grid(world);
+    const wallZ = -6;
+    const wy = 50 - wallZ / 9;
+    collision.add(new Box(0, wy + 1, wallZ, 40, 1.2, 0.3, 0, 'stone', FLAG_SOLID | FLAG_BULLET | FLAG_SIGHT));
+    const v = spawn(game, id, 0, 0, 0);
+    const goal = { id: 'G', x: 0, z: -160, radius: 5 };
+    let stuckAt = null,
+      moved = 0,
+      turned = 0,
+      back = false,
+      far = 0,
+      onStand = false,
+      wrongWay = 0,
+      last = null;
+    const { walked } = ride(game, v, goal, 40, (t, r) => {
+      const p = v.body.position;
+      if (r.phase === 'turn' && !stuckAt) stuckAt = { x: p.x, z: p.z, yaw: v.yaw };
+      if (r.walk) {
+        const m = r.s.body;
+        // Once at the bars, he stays by them.
+        const bars = r._barsAt(r.walk.f);
+        if (r.walk.f > 0.05) far = Math.max(far, Math.hypot(bars.x - m.x, bars.z - m.z));
+        if (v.onStand) onStand = true;
+        // Facing the way he goes.
+        if (last) {
+          const dx = m.x - last.x,
+            dz = m.z - last.z;
+          if (Math.hypot(dx, dz) > 0.01 && -Math.sin(r.s.yaw) * dx - Math.cos(r.s.yaw) * dz < 0) wrongWay++;
+        }
+        last = { x: m.x, z: m.z };
       }
-    }
-  });
-  assert.ok(stuckAt, 'stuck against the wall');
-  assert.ok(stuckAt.z > wallZ + 0.5, 'stopped short of the wall');
-  assert.ok(moved > 1.2, `moved back ${moved.toFixed(2)} m from where it stuck`);
-  assert.ok(turned > 0.5, `turned ${(turned * 57.3).toFixed(0)} degrees`);
-  assert.ok(back, 'and he is back on it, riding');
-  assert.ok(!v.fallen, 'it fell');
+      if (stuckAt) {
+        moved = Math.max(moved, Math.hypot(p.x - stuckAt.x, p.z - stuckAt.z));
+        turned = Math.max(turned, Math.abs(Math.atan2(Math.sin(v.yaw - stuckAt.yaw), Math.cos(v.yaw - stuckAt.yaw))));
+        if (r.phase === 'ride' && r.s.vehicle === v) {
+          back = true;
+          return false;
+        }
+      }
+    });
+    assert.ok(stuckAt, `${id}: stuck against the wall`);
+    assert.ok(stuckAt.z > wallZ + 0.5, `${id}: stopped short of the wall`);
+    assert.ok(moved > 1.2, `${id}: moved back ${moved.toFixed(2)} m from where it stuck`);
+    assert.ok(turned > 0.5, `${id}: turned ${(turned * 57.3).toFixed(0)} degrees`);
+    assert.ok(walked > 1, `${id}: he walked ${walked.toFixed(1)} m`);
+    assert.ok(far < 0.9, `${id}: he was ${far.toFixed(2)} m from its bars`);
+    assert.equal(wrongWay, 0, `${id}: he walked backward`);
+    assert.ok(!onStand, `${id}: it stood on its stand while he walked it`);
+    assert.ok(back, `${id}: and he is back on it, riding`);
+    assert.ok(!v.fallen, `${id}: it fell`);
+  }
 });
 
 test('the town map carries the machines it is meant to: a row of two bicycles and two motorcycles where the attackers come in, a bicycle at each other point', async () => {
