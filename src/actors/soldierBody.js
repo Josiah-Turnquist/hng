@@ -12,7 +12,7 @@
 import * as THREE from 'three';
 import { B, BIND, HEAD_CENTER } from './soldierRig.js';
 import { torsoWeights, legWeights, armWeights, smooth01 } from './soldierGeo.js';
-import { CELL } from './soldierMaterials.js';
+import { CELL, printSize } from './soldierMaterials.js';
 import { sleeveDrape, trouserDrape } from './soldierDrape.js';
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const PI = Math.PI;
@@ -371,6 +371,18 @@ function clearLegs(p, rows, clear, w) {
   }
 }
 
+// How the texture is laid on a surface that goes round him once and meets itself
+// down the back: a camouflage print is stretched or drawn in a little so that
+// it goes round a whole number of times, and no seam shows. (Null for plain cloth.)
+function printRound(cell) {
+  const print = printSize(cell);
+  if (!print) return null;
+  return (i, j, along, down) => {
+    const round = along[along.length - 1];
+    return [(along[i] / round) * Math.max(1, Math.round(round / print)) * print, down[j]];
+  };
+}
+
 // Build the torso piece (tunic, jacket, shirt, smock): its outside from the hem
 // up to the collar line, the hem turned under, and an optional front placket.
 // lod 0/1/2. colorFn(x, y, z, color, theta) may repaint (camouflage, wear).
@@ -382,6 +394,9 @@ export function buildTorsoGarment(b, g, lod = 0) {
   const ys = [];
   const step = [0.016, 0.06, 0.12][lod];
   for (let y = hem; y < top - 1e-6; y += step) ys.push(y);
+  // (Far off the last of them lies on the slope of the shoulders: without it they
+  // were cut off so low that sky showed under the collar and the straps.)
+  if (lod === 2) ys[ys.length - 1] = Math.max(ys[ys.length - 1], 1.462);
   ys.push(top);
   if (g.belt && lod === 0) for (const dy of [-0.045, -0.02, 0, 0.02, 0.045, 0.07]) ys.push(g.belt + dy);
   if (lod === 0) ys.push(1.44, 1.465, 1.48, 1.493);
@@ -410,7 +425,7 @@ export function buildTorsoGarment(b, g, lod = 0) {
       }
       garmentPoint(g, th, y, out, e);
     },
-    { center: V(0, 1.1, 0), wrapU: true, thin: lod === 0 && { gap: 0.034 } },
+    { center: V(0, 1.1, 0), wrapU: true, uv: printRound(b.cell), thin: lod === 0 && { gap: 0.034 } },
   );
   // Inside of the hem (the turned-under edge) so the bottom has thickness.
   if (lod < 2) {
@@ -507,7 +522,7 @@ export function buildSeat(b, { top = 1.06, lod = 0, waistband = false, bulk = 0.
       }
       seatPoint(rows, drape, u, y, out, g);
     },
-    { center: V(0, 0.93, 0), wrapU: true },
+    { center: V(0, 0.93, 0), wrapU: true, uv: printRound(b.cell) },
   );
   if (lod === 0) {
     const cols = us.length;

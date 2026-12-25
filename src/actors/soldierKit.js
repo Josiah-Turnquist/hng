@@ -1012,7 +1012,9 @@ export function buildOutfit(faction, cls = 'infantry', variant = 0, lod = 0, rol
 // The person under the uniform: face and hands, varied by a seeded RNG.
 // Skin tones (sRGB) from fair to dark; weights per army for the men who fought
 // in Normandy and on the Eastern Front in 1944 (est.).
-const SKIN = [0xdcb092, 0xd6a787, 0xd0a184, 0xbe8d6e, 0xa8765a, 0x8e6047, 0x6e4835, 0x553628];
+// (The browner a man the less red there is in him beside the brown: a tan that
+// kept the red of pale skin came out as brick under warm light.)
+const SKIN = [0xdab296, 0xd4a98b, 0xcea388, 0xbb9074, 0xa57b62, 0x8b614b, 0x6d4937, 0x54372a];
 const SKIN_WEIGHTS = {
   US: [3, 4.5, 4, 2.5, 1.2, 0.4, 0.15, 0.05],
   GE: [3.5, 4.5, 3.5, 1.6, 0.4, 0, 0, 0],
@@ -1046,7 +1048,7 @@ export function personParams(faction, rng) {
   const skin = new THREE.Color(SKIN[asian ? Math.max(1, Math.min(4, tone + 1)) : tone]);
   // Small random warmth shift, and a summer in the field: tanned and weathered.
   skin.offsetHSL((r() - 0.5) * 0.015, (r() - 0.5) * 0.08, (r() - 0.5) * 0.03);
-  skin.lerp(new THREE.Color(0x9a6a4c), 0.12 + 0.12 * r()).multiplyScalar(0.94);
+  skin.lerp(new THREE.Color(0x957056), 0.12 + 0.12 * r()).multiplyScalar(0.94);
   // (Less orange than the swatches: under warm light and the filmic tone
   // curve they came out like a tan in a bottle.)
   skin.offsetHSL(0, dark ? -0.16 : -0.1, -0.015);

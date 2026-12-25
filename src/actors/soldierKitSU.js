@@ -188,7 +188,7 @@ function infantry(o) {
   if (o.chance(0.6)) slungBag(b, o.g, { theta: 2.12, y: 1.05, w: 0.19, h: 0.24, d: 0.06, color: o.shade(0x7c7556, 0.06), strap: 0x6c6448, lod, r: 0.025 });
   if (o.carry?.knife) beltKnife(o);
   if (o.carry?.binoculars) binocularCase(b, o.onFrame(0, 1.27, -1, 0.002), { color: 0x3a2a1c, lod, g: o.g });
-  if (sack && o.chance(0.6) && lod < 2) messTin(b, pack.sub(0.02, -0.2, 0.116).hold(0.06), { messTin: 0x4a5238, leather: SU.leather }, lod);
+  if (sack && o.chance(0.6) && lod < 2) messTin(b, pack.sub(0.02, -0.2, 0.084), { messTin: 0x4a5238, leather: SU.leather }, lod);
   o.weather(o.dirt);
 }
 

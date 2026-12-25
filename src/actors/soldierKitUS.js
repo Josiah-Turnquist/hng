@@ -195,7 +195,7 @@ function infantry(o, { recon = false } = {}) {
     if (jacket === 'M41') {
       const c = o.shade(US.jacketM41, 0.05, o.r() * 0.25);
       o.torso({ hem: 0.785, belt: beltY - 0.03, cinch: 0.007, blouse: 0.008, flare: 0.012, grow: 0.01, placket: true, placketTop: 1.38 }, { color: c, cell: CELL.cotton });
-      o.collar('open', c, { cell: CELL.cotton, open: 1.385, lapel: 0.046, tip: [0.055, 1.456], shirt: shirtC });
+      o.collar('open', c, { cell: CELL.cotton, open: 1.385, lapel: 0.032, tip: [0.05, 1.458], shirt: shirtC });
       o.sleeves({ color: c, cell: CELL.cotton, cuff: 'band', bulk: 0.004 });
       // Slanted hand-warmer pocket flaps and the button flap over the zipper.
       b.material(CELL.cotton);
@@ -205,7 +205,7 @@ function infantry(o, { recon = false } = {}) {
     } else if (jacket === 'M43') {
       const c = o.shade(US.jacketM43, 0.06, o.r() * 0.2);
       o.torso({ hem: 0.74, belt: beltY - 0.03, cinch: 0.008, blouse: 0.01, flare: 0.016, grow: 0.011, placket: true, folds: 1.2 }, { color: c, cell: CELL.cotton });
-      o.collar('open', c, { cell: CELL.cotton, open: 1.4, lapel: 0.046, tip: [0.055, 1.456], shirt: shirtC });
+      o.collar('open', c, { cell: CELL.cotton, open: 1.4, lapel: 0.032, tip: [0.05, 1.458], shirt: shirtC });
       o.sleeves({ color: c, cell: CELL.cotton, cuff: 'band', bulk: 0.005 });
       b.material(CELL.cotton);
       for (const s of [-1, 1]) {
@@ -257,7 +257,7 @@ function infantry(o, { recon = false } = {}) {
     const f = (packFrame = backFrame(o.g, 1.44, 0.26, 0.36, 0.004));
     // The rolled M1928 pack with the entrenching tool carrier on its flap.
     backpack(b, f, { w: 0.27, h: 0.36, d: 0.12, color: o.shade(US.web, 0.05), lod, round: 0.035, straps: [-0.07, 0.07], strapColor: US.web, seed: o.variant });
-    if (lod < 2 && tool) shovelUS(b, f.sub(0, -0.17, 0.125).hold(0.05), US, lod);
+    if (lod < 2 && tool) shovelUS(b, f.sub(0, -0.17, 0.119), US, lod, 0.026);
   }
   // A cloth bandolier for Garand men; a fragmentation grenade on a suspender.
   if (role === 'rifle' && o.chance(0.3)) bandolier(b, o.g, US, { lod, kind: 'US', color: o.shade(0x8a8060, 0.05) });

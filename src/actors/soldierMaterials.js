@@ -846,6 +846,8 @@ if (!PRESETS.soldierWoolTex) {
   addMaterials(GLSL, presets);
 }
 export const CELL_PRESETS = CELLS.map(([name]) => (GLSL[name] ? `${name}Tex` : name));
+// The size of one repeat of a camouflage print (m), or 0 for plain cloth.
+export const printSize = (cell) => (cell >= CAMO_BASE ? CAMOS[cell - CAMO_BASE].world : cell === CELL.splinter || cell === CELL.waterCamo || cell === CELL.amoeba ? CELLS[cell][1] : 0);
 const COLS = 4;
 const ROWS = Math.ceil(CELLS.length / COLS);
 
@@ -1169,7 +1171,7 @@ const WEATHER = /* glsl */ `
     // (Dust clings less to leather, except in the creases and down by the welt.)
     c = mix( c, dustC, dst * mix( 0.75, ( 0.12 + 0.5 * max( fcr, 1.0 - smoothstep( 0.02, 0.08, P.y ) ) ) * ( 1.0 - 0.8 * toe ), leath ) );
     float wetMud = smoothstep( 0.4, 0.75, nf * 0.5 + n1 * 0.5 );
-    vec3 mudC = mix( vec3( 0.12, 0.098, 0.072 ), vec3( 0.05, 0.038, 0.027 ), wetMud );
+    vec3 mudC = mix( vec3( 0.09, 0.073, 0.053 ), vec3( 0.046, 0.035, 0.025 ), wetMud );
     c = mix( c, mudC, mud * 0.9 );
     rT = mix( rT, 1.0, dst );
     rT = mix( rT, mix( 0.95, 0.5, wetMud ), mud );
@@ -1195,14 +1197,18 @@ const FRAG_FACE = /* glsl */ `
     float sStub = mod( mc, 32.0 ) / 31.0;
     float sAge = mod( floor( mc / 32.0 ), 32.0 ) / 31.0;
     float sBrow = mc > 0.5 ? 0.6 + 0.4 * mod( floor( mc / 32768.0 ), 16.0 ) / 15.0 : 0.8;
-    vec3 fc = diffuseColor.rgb * vColor * sTexel.r * 1.07;
+    // (What is drawn on the face, its hollows, folds and pores, a little stronger
+    // than drawn: in full sun a pale face was one flat color.)
+    vec3 fc = diffuseColor.rgb * vColor * sTexel.r * ( 0.74 + 0.68 * sTexel.r );
     // (Dirt settles in the lines, so even a boy's show when he has not washed.)
-    fc *= 1.0 - vec3( 0.34, 0.42, 0.44 ) * sTexel.a * min( 1.0, sAge + 0.4 * sDirt );
+    fc *= 1.0 - vec3( 0.34, 0.42, 0.44 ) * sTexel.a * min( 1.0, sAge + 0.4 * sDirt ) * ( 1.0 + min( vSGloss, 0.0 ) );
     // Blood through the skin; hardly seen on a dark one.
-    fc *= 1.0 + vec3( 0.06, - 0.25, - 0.24 ) * sOrm.b * smoothstep( 0.04, 0.3, vColor.r );
+    // (Only where there is most of it: ears, nose, cheeks, lids and lips. A little
+    // everywhere made the whole man red.)
+    fc *= 1.0 + vec3( 0.05, - 0.25, - 0.22 ) * max( sOrm.b * 1.2 - 0.2, 0.0 ) * smoothstep( 0.04, 0.3, vColor.r );
     float inBrow = step( vSUv.x, 0.437 ) * step( vSUv.y, 0.795 );
     // Stubble: the grey-blue shadow of a beard under the skin, and its hairs.
-    float sb = sTexel.b * sStub;
+    float sb = sTexel.b * sStub * ( 1.0 + min( vSGloss, 0.0 ) );
     fc = mix( fc, fc * vec3( 0.5, 0.525, 0.56 ) + sHair * 0.12, sb * 0.8 );
     fc *= sDirtOn;
     fc = mix( fc, sHair * 0.7, min( 1.0, sTexel.g * 1.05 ) * sBrow * inBrow );
@@ -1331,7 +1337,8 @@ ${FRAG_EYE}
   // the swatch colors are taken down so a soldier reads darker than sunlit grass.
   diffuseColor.rgb *= 1.0 - 0.28 * sCloth;
   // Skin of men a summer outdoors: a little darker and warmer than the swatch.
-  diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 0.78, 0.7, 0.65 ), sSkin );
+  // (Not by much: warm light and the picture's own contrast add more of it.)
+  diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 0.76, 0.7, 0.657 ), sSkin );
   // Folds and creases: a coarser layer on the garment cloths (wool, cotton,
   // herringbone, camouflage; less on canvas and knit).
   vec4 wr = uSCells[ ${CELL.wrinkle} ];
@@ -1362,9 +1369,10 @@ ${FRAG_EYE}
 // over one and fainter by as much, so that it never sparkles.
 const CATCHLIGHT = /* glsl */ `
 if ( sRough >= 0.0 ) {
-  float cw = max( 0.055, sEyeAA );
+  // (Round and soft edged, as a patch of bright sky mirrored in a wet curve is.)
+  float cw = max( 0.06, sEyeAA );
   float cd = length( vSUv - vec2( 0.1, 0.07 ) );
-  reflectedLight.directSpecular += reflectedLight.indirectDiffuse / max( diffuseColor.rgb, vec3( 0.002 ) ) * 3.0 * smoothstep( cw * 1.3, cw * 0.7, cd ) * ( 0.055 * 0.055 ) / ( cw * cw );
+  reflectedLight.directSpecular += reflectedLight.indirectDiffuse / max( diffuseColor.rgb, vec3( 0.002 ) ) * 2.8 * exp( - 1.1 * cd * cd / ( cw * cw ) ) * ( 0.06 * 0.06 ) / ( cw * cw );
 }
 `;
 
@@ -1518,7 +1526,7 @@ export function soldierMaterial(textures, { viewmodel = false, cellSize } = {}) 
 // it, what faces down less. In the shade, with no sun to model him, this is
 // what gives him his shape; less on skin, which light passes through.)
 float sUp = smoothstep( -0.9, 0.9, inverseTransformDirection( normal, viewMatrix ).y );
-sBody *= mix( 0.56 + 0.52 * sUp, 0.8 + 0.22 * sUp, sSkin );
+sBody *= mix( 0.56 + 0.52 * sUp, 0.7 + 0.34 * sUp, sSkin );
 // (What shines and does not face up shows the ground, not the bright sky: black
 // boots stay black.)
 reflectedLight.indirectSpecular *= sBody * mix( 0.3 + 0.7 * sUp, 1.0, sSkin );
@@ -1536,7 +1544,7 @@ reflectedLight.indirectDiffuse *= sBody * ( 1.0 + ( 0.3 + 0.4 * sNear ) * sCloth
 	// worked out from as well: where the skin turns edge-on to the eye just past
 	// the shadow line, that shine is divided by next to nothing, and a bright
 	// white fringe ran round every face and hand.)
-	reflectedLight.directDiffuse += max( sWrap - dotNL, 0.0 ) * directLight.color * vec3( 0.42, 0.2, 0.14 ) * sSkin * BRDF_Lambert( material.diffuseColor );
+	reflectedLight.directDiffuse += max( sWrap - dotNL, 0.0 ) * directLight.color * vec3( 0.36, 0.19, 0.14 ) * sSkin * BRDF_Lambert( material.diffuseColor );
 	// Wool and cotton: no glossy highlight but a soft, wide sheen where the
 	// cloth turns away from the eye (loose fibres catching the light), a little
 	// past the shadow line too; paler on dusty cloth.

@@ -1463,7 +1463,9 @@ export class SkinBuilder {
   // edge: how light the rounded edge is (1 as the face; web is bound in the
   // weave there and a little darker, worn leather paler).
   // Low-poly builders (and flat: true) make one quad strip.
-  strap(points, width, thick, normalFn, { flat = false, coarse = false, under = false, edge = 0.86 } = {}) {
+  // lie(p, S, N, k): how far under the strap's edge toward S what it lies on is
+  // (its side reaches down to it, and the strap leans that way a little).
+  strap(points, width, thick, normalFn, { lie = null, flat = false, coarse = false, under = false, edge = 0.86 } = {}) {
     const P = points.map((p) => (p.isVector3 ? p : new THREE.Vector3(...p)));
     const s = 1 / this.texWorld;
     const plain = flat || this.lowPoly;
@@ -1500,8 +1502,10 @@ export class SkinBuilder {
       S.crossVectors(T, N).normalize();
       if (k !== last) acc += P[k].distanceTo(P[last]);
       last = k;
+      const low = lie && [lie(P[k], n.copy(S).negate(), N, k), lie(P[k], S, N, k)];
       for (const [x, y, nx, ny, sh] of row) {
-        p.copy(P[k]).addScaledVector(S, x * width).addScaledVector(N, y * thick * up);
+        const under = low ? low[x < 0 ? 0 : 1] : 0;
+        p.copy(P[k]).addScaledVector(S, x * width).addScaledVector(N, y * thick * up - under * (y ? 0.3 : 1));
         n.set(0, 0, 0).addScaledVector(S, nx).addScaledVector(N, ny);
         if (!up) n.addScaledVector(T, k ? 1 : -1);
         n.normalize();

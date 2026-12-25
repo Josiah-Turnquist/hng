@@ -12,7 +12,7 @@ import { B, HEAD_CENTER } from './soldierRig.js';
 import { rigid, torsoWeights, weightsAt, smooth01 } from './soldierGeo.js';
 import { CELL, PACK_UV, PACK_SIDE } from './soldierMaterials.js';
 import { skullRadius, SKULL_TOP } from './headMesh.js';
-import { torsoPoint, torsoNormal, torsoTheta, garmentOffset, garmentFolds, lerp, hash1, noise1, foldWave } from './soldierBody.js';
+import { torsoPoint, torsoNormal, torsoTheta, garmentOffset, garmentFolds, garmentPoint, lerp, hash1, noise1, foldWave } from './soldierBody.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const PI = Math.PI;
@@ -228,8 +228,8 @@ export function torsoPath(g, cps, out, step = 0.03, { soft = 5, over = 0 } = {})
     return Math.max(overAt(g, c.t, c.y), overAt(g, c.t - dt, c.y), overAt(g, c.t + dt, c.y), overAt(g, c.t, c.y - over), overAt(g, c.t, c.y + over));
   });
   if (over) {
-    for (let i = 1; i < q.length; i++) lift[i] = Math.max(lift[i], lift[i - 1] - 0.005);
-    for (let i = q.length - 2; i >= 0; i--) lift[i] = Math.max(lift[i], lift[i + 1] - 0.005);
+    for (let i = 1; i < q.length; i++) lift[i] = Math.max(lift[i], lift[i - 1] - 0.0075);
+    for (let i = q.length - 2; i >= 0; i--) lift[i] = Math.max(lift[i], lift[i + 1] - 0.0075);
   }
   // Then only as many points as the strap needs: close together where it
   // bends, up to `step` apart where it runs straight.
@@ -258,6 +258,31 @@ export function torsoPath(g, cps, out, step = 0.03, { soft = 5, over = 0 } = {})
   return pts;
 }
 
+// How far below one edge of a strap (S: the way to that edge from its middle,
+// half: how far; N: up from the strap) the cloth is, or the pocket or strap that
+// lies there: its side comes down to that, or where it rides over the edge of a
+// pocket daylight showed under it.
+const _pt = new THREE.Vector3(),
+  _py = new THREE.Vector3(),
+  _pq = new THREE.Vector3();
+function lieOf(g, q, p, S, N, half) {
+  if (!g) return 0;
+  torsoPoint(q.t + 0.02, q.y, _pt).sub(torsoPoint(q.t - 0.02, q.y, _pq)).multiplyScalar(25);
+  torsoPoint(q.t, q.y + 0.004, _py).sub(torsoPoint(q.t, q.y - 0.004, _pq)).multiplyScalar(125);
+  // (That edge's place on the garment, by how the surface runs there.)
+  const tt = _pt.dot(_pt),
+    yy = _py.dot(_py),
+    ty = _pt.dot(_py),
+    st = S.dot(_pt),
+    sy = S.dot(_py),
+    det = tt * yy - ty * ty;
+  if (det < 1e-6) return 0;
+  const t = q.t + ((st * yy - sy * ty) / det) * half,
+    y = q.y + ((sy * tt - st * ty) / det) * half;
+  garmentPoint(g, t, y, _pq, overAt(g, t, y) + (g.folded ? garmentFolds(g, t, y) : 0));
+  return Math.max(-0.003, Math.min(0.02, _pt.copy(p).addScaledVector(S, half).sub(_pq).dot(N)));
+}
+
 // A strap lying on the garment, and on what is already on it, through control points.
 export function torsoStrap(b, g, cps, width, thick, { out = 0.002, lod = 0, edge, flat = false } = {}) {
   // (Far off a few flat pieces, clear of the garment's own coarse shape.)
@@ -267,6 +292,9 @@ export function torsoStrap(b, g, cps, width, thick, { out = 0.002, lod = 0, edge
   }
   const path = torsoPath(g, cps, out, [0.034, 0.09, 0.16][lod], { over: width * 0.45 });
   const normals = path.map((q) => torsoNormal(q.t, q.y, new THREE.Vector3()));
+  // (Over the top of the shoulder the garment's few points cut the curve short,
+  // and sky showed under the strap: there it is sunk in.)
+  if (lod === 2) path.forEach((q, k) => q.p.addScaledVector(normals[k], -0.007 * smooth01(1.44, 1.475, q.y)));
   b.bones(torsoWeights);
   b.part();
   b.strap(
@@ -274,7 +302,7 @@ export function torsoStrap(b, g, cps, width, thick, { out = 0.002, lod = 0, edge
     width,
     thick,
     (p, k) => normals[k],
-    { edge, coarse: !!lod, flat },
+    { edge, coarse: !!lod, flat, lie: lod ? null : (p, S, N, k) => lieOf(g, path[k], p, S, N, width / 2) },
   );
   const half = width * 0.4;
   for (let i = 0; i < path.length - 1; i++) {
@@ -900,6 +928,18 @@ export function filled(b, f, { x = 0, y = 0, z = 0, w, h, d, r = 0.01, rt = 0.00
   );
 }
 
+// Any of these bags far off: a soft wedge, drawn in at the top and the bottom and
+// round at the sides, lighter where the sky falls on it, in no more triangles
+// than a box (its back lies on him, unseen). As filled(): its top at y.
+export function farBag(b, f, { x = 0, y = 0, z = 0, w, h, d }) {
+  const across = [[-0.5, 0], [-0.33, 1], [0.33, 1], [0.5, 0]];
+  const down = [[0, 0.45, 0.9, 1.04], [-0.4, 1, 1, 1], [-1, 0.5, 0.86, 0.6]]; // how far down, out, wide; how light
+  b.grid([0, 1, 2, 3], [0, 1, 2], (i, j, o) => o.copy(f.point(x + across[i][0] * w * down[j][2], y + down[j][0] * h, z + across[i][1] * d * down[j][1], o)), {
+    center: f.point(x, y - h / 2, z - d * 0.3),
+    shade: (i, j) => down[j][3] * (i % 3 ? 1 : 0.62),
+  });
+}
+
 // The flap of a pouch: from its back edge over the top and down the front, with
 // the thickness of its cloth or leather and its lower edge standing off the
 // front. fh: how far down the front it comes; shape: its lower edge, 'round'
@@ -970,7 +1010,7 @@ export function pouch(b, f, { w, h, d, flap = 0.5, color, flapColor = null, fast
   b.paint(color);
   b.part();
   if (lod === 2) {
-    f.box(b, 0, -h / 2, d / 2, w, h, d);
+    farBag(b, f, { w, h, d });
     return;
   }
   const fh = h * flap;
@@ -1063,7 +1103,7 @@ export function canteenUS(b, f, st, lod) {
   b.material(CELL.duck);
   b.paint(cloth);
   b.part();
-  if (lod === 2) return f.box(b, 0, -0.1, 0.04, 0.14, 0.19, 0.08);
+  if (lod === 2) return farBag(b, f, { y: -0.005, w: 0.15, h: 0.2, d: 0.082 });
   filled(b, f, { y: -0.012, w: 0.145, h: 0.182, d: 0.07, r: 0.034, rt: 0.03, rb: 0.03, bulge: 0.009, taper: 0.06, round: true, lod });
   if (lod) return;
   // The flaps, meeting in the middle, bound with tape.
@@ -1093,7 +1133,7 @@ export function canteenGE(b, f, st, lod) {
   b.material(CELL.wool);
   b.paint(st.felt ?? 0x5e4632);
   b.part();
-  if (lod === 2) return f.box(b, 0, -0.1, 0.035, 0.115, 0.19, 0.07);
+  if (lod === 2) return farBag(b, f, { y: -0.005, w: 0.125, h: 0.2, d: 0.075 });
   filled(b, f, { y: -0.03, w: 0.12, h: 0.165, d: 0.06, r: 0.03, rt: 0.034, rb: 0.026, bulge: 0.01, round: true, lod });
   // The cup over the neck: oval, tapering up, with a turned rim.
   b.material(CELL.paint, 0.15);
@@ -1133,7 +1173,7 @@ export function canteenSU(b, f, st, lod) {
   b.material(CELL.duck);
   b.paint(cloth);
   b.part();
-  if (lod === 2) return f.box(b, 0, -0.1, 0.04, 0.12, 0.17, 0.07);
+  if (lod === 2) return farBag(b, f, { y: -0.02, w: 0.132, h: 0.18, d: 0.075 });
   filled(b, f, { y: -0.028, w: 0.124, h: 0.165, d: 0.058, r: 0.03, rt: 0.042, rb: 0.03, bulge: 0.012, round: true, lod });
   if (lod) return;
   b.part();
@@ -1202,7 +1242,9 @@ function spadeBlade(b, f, { w, h, t = 0.014, back = 0.004, v0 = 0.45, tip = 0.12
 // below it, held to the pack or belt by a web strap across it. (The real one
 // rode in a canvas cover; the game shows the blade so it reads as a shovel.)
 // Frame: where the handle crosses the top of the pack or the belt.
-export function shovelUS(b, f, st, lod) {
+//   lean: how much nearer the body the handle's top is than its foot (m): on a
+//   pack, which falls away from him where it is fullest.
+export function shovelUS(b, f, st, lod, lean = 0) {
   b.bones(rigidAt(f));
   const w = 0.165,
     h = 0.215;
@@ -1224,8 +1266,8 @@ export function shovelUS(b, f, st, lod) {
   b.material(CELL.paint);
   b.paint(0x3c3a2a);
   b.part();
-  f.cyl(b, [0, -0.04, 0.017], [0, 0.15, 0.017], 0.0135, 0.0145, { seg: 8 });
-  f.cyl(b, [-0.045, 0.158, 0.017], [0.045, 0.158, 0.017], 0.014, 0.014, { seg: 8 });
+  f.cyl(b, [0, -0.04, 0.017], [0, 0.15, 0.017 - lean], 0.0135, 0.0145, { seg: 8 });
+  f.cyl(b, [-0.045, 0.158, 0.017 - lean], [0.045, 0.158, 0.017 - lean], 0.014, 0.014, { seg: 8 });
   b.material(CELL.paint, 0.4);
   b.paint(0x4a4c42);
   f.cyl(b, [0, -0.06, 0.016], [0, -0.02, 0.017], 0.018, 0.016, { seg: 8 });
@@ -1354,7 +1396,7 @@ export function breadBag(b, f, st, lod) {
   b.material(CELL.duck);
   b.paint(st.bag);
   b.part();
-  if (lod === 2) return f.box(b, 0, -0.12, 0.04, 0.26, 0.22, 0.075);
+  if (lod === 2) return farBag(b, f, { y: -0.012, w: 0.262, h: 0.222, d: 0.07 });
   filled(b, f, { y: -0.012, w: 0.255, h: 0.215, d: 0.05, r: 0.028, rt: 0.02, rb: 0.03, bulge: 0.016, taper: -0.05, round: true, lod, from: lod ? 0 : 0.05 });
   if (lod) return;
   b.part();
@@ -1604,7 +1646,7 @@ export function veshmeshok(b, f, st, lod, g = null) {
   const yN = f.p.y - 0.04;
   for (const sd of [-1, 1]) {
     const cps = [
-      { x: sd * 0.035, y: yN + 0.03, side: 1 },
+      { x: sd * 0.012, y: yN + 0.02, side: 1 },
       ...overShoulder(sd, 0.103, 0.09).reverse(),
       { x: sd * 0.122, y: 1.34, side: -1 },
       { t: sd > 0 ? -0.35 : PI + 0.35, y: 1.22 },

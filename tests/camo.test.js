@@ -5,11 +5,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CAMOS, CAMO_BASE, CAMO_PRESETS, CAMO_COLS, CAMO_ROWS, camoCell, camosFor } from '../src/actors/soldierCamo.js';
-import { CELL, CELL_PRESETS } from '../src/actors/soldierMaterials.js';
+import { CELL, CELL_PRESETS, printSize } from '../src/actors/soldierMaterials.js';
 import { PRESETS } from '../src/render/textures.js';
 import { MATERIALS } from '../src/render/textureLib.glsl.js';
 import { buildOutfit } from '../src/actors/soldierKit.js';
 import { SoldierModel } from '../src/actors/soldierModel.js';
+import { SkinBuilder } from '../src/actors/soldierGeo.js';
+import { buildTorsoGarment } from '../src/actors/soldierBody.js';
 
 const cells = (b) => {
   const n = new Map();
@@ -99,4 +101,28 @@ test('a soldier model takes a print by its id, at every level of detail', () => 
   }
   assert.equal(new SoldierModel('GE', null, { seed: 5, camo: 'none such' }).camo, null);
   assert.equal(new SoldierModel('GE', null, { seed: 5 }).camo, null);
+});
+
+// (The jacket is one piece round him with its two edges at the middle of the
+// back: they must lie a whole number of repeats apart in the print.)
+test('a print runs on across the middle of the back', () => {
+  for (const cell of [CELL.splinter, CAMO_BASE, CAMO_BASE + 5]) {
+    const b = new SkinBuilder();
+    b.material(cell);
+    buildTorsoGarment(b, { hem: 0.9 }, 2);
+    const at = new Map();
+    let pairs = 0;
+    for (let i = 0; i < b.count; i++) {
+      const p = [0, 1, 2].map((k) => Math.round(b.pos[i * 3 + k] * 1e5) + 0);
+      if (p[0] || p[2] < 0) continue;
+      const key = p.join();
+      if (at.has(key)) {
+        const repeats = Math.abs(b.uv[i * 2] - at.get(key)) / printSize(cell);
+        assert.ok(repeats > 0.5 && Math.abs(repeats - Math.round(repeats)) < 1e-3, `cell ${cell}: ${repeats} repeats round him`);
+        pairs++;
+      } else at.set(key, b.uv[i * 2]);
+    }
+    assert.ok(pairs > 3, `${pairs} points on the seam`);
+  }
+  assert.equal(printSize(CELL.wool), 0);
 });

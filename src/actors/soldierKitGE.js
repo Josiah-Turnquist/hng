@@ -233,7 +233,7 @@ function assaultFrame(o) {
   b.part();
   f.box(b, 0, -0.135, 0.006, 0.2, 0.25, 0.012, { r: 0.004 });
   // The mess tin at the top, the bag for the iron ration and tent pegs below.
-  messTin(b, f.sub(0, -0.005, 0.012).hold(0.07), GE, lod);
+  messTin(b, f.sub(0, -0.008, -0.004), GE, lod);
   pouch(b, f.sub(0, -0.165, 0.012), { w: 0.19, h: 0.095, d: 0.045, flap: 0.5, color: bagC, cell: CELL.duck, fastener: 'strap', lod, r: 0.018, bulge: 0.012 });
   // The shelter quarter (in its splinter print) rolled round them.
   packRoll(b, f.sub(0, -0.01, 0.012), { w: 0.19, h: 0.27, r: 0.036, color: CAMO_GREY, cell: CELL.splinter, tie: GE.leather, lod, drop: 0.9 });

@@ -163,7 +163,9 @@ function faceRelief(f, x, y) {
 
 // Angles round the far head, and its rows.
 const HEAD_ANGLES = Array.from({ length: 9 }, (_, i) => -PI + (i / 8) * 2 * PI);
-const HEAD_HEIGHTS = Array.from({ length: 6 }, (_, i) => -0.124 + (i / 5) * 0.2465);
+// (The lowest is the edge of the jaw, not the point under it: from there to the
+// next row up every man had a chin like a wedge.)
+const HEAD_HEIGHTS = [-0.1135, -0.088, -0.046, 0.004, 0.056, 0.1225];
 
 // A point of the head surface; th: angle from the front (+ = toward +X).
 const _hr = [0, 0, 0, 0];
@@ -204,9 +206,15 @@ function headPainter(b, p, helmet) {
     const ly = y - HC.y,
       lz = z - HC.z;
     col.copy(tan);
-    if (ly < -0.09) col.multiplyScalar(1 - 0.35 * sstep(-0.09, -0.12, ly) * (lz > -0.07 ? 1 : 0.5));
+    // (Only from the corner of the jaw back: its few points are far apart, and
+    // shade on the chin spread up over the cheeks like a beard.)
+    if (ly < -0.08) col.multiplyScalar(1 - 0.3 * sstep(-0.08, -0.11, ly) * sstep(-0.07, -0.02, lz));
     if (helmet && lz < -0.03) col.multiplyScalar(1 - 0.12 * sstep(-0.01, 0.04, ly));
-    b.gloss = hairMask(x, ly, lz, p);
+    // (Below nothing: skin whose drawn stubble and lines the shader lightens, or
+    // from far off, smeared over a face of a few pixels, they are a beard.)
+    // (Its rows of points are far apart: the hair at the nape needs one of them.)
+    const hair = hairMask(x, lz > 0.03 ? ly + 0.02 : ly, lz, p);
+    b.gloss = hair < 0.1 ? -0.8 : hair;
   };
 }
 // (Tanned and weathered like the backs of his hands: a summer outdoors.)
@@ -214,7 +222,7 @@ const tanned = (p) =>
   p.skin
     .clone()
     .multiplyScalar(0.86)
-    .lerp(new THREE.Color(0.3, 0.15, 0.085), (p.tone ?? 0) >= 5 ? 0.03 : 0.12);
+    .lerp(new THREE.Color(0.3, 0.168, 0.106), (p.tone ?? 0) >= 5 ? 0.03 : 0.12);
 // 0..1 hair coverage on the scalp (ly, lz relative to the head center).
 function hairMask(x, ly, lz, p) {
   const ax = Math.abs(x);
@@ -250,7 +258,7 @@ export function buildHead(b, p, { lod = 0, info = {} } = {}) {
   b.colorFn = null;
   // Ears.
   for (const s of [-1, 1]) buildEar(b, s, f, p);
-  shadeByBody(b, info, 0.35);
+  shadeByBody(b, info, 0.24);
 }
 
 function buildEar(b, s, f, p) {
@@ -260,7 +268,7 @@ function buildEar(b, s, f, p) {
   b.material(CELL.skin);
   b.paint(tanned(p).lerp(p.lips, 0.12 * (p.ruddy || 1)));
   b.part();
-  b.ellipsoid([c.x + s * Math.cos(out) * 0.004, c.y, c.z + 0.004], [0.006, 0.031 * f.earSize, 0.017 * f.earSize], { nu: 4, nv: 3 });
+  b.ellipsoid([c.x + s * Math.cos(out) * 0.004, c.y, c.z + 0.004], [0.006, 0.031 * f.earSize, 0.017 * f.earSize], { nu: 4, nv: 2 });
 }
 
 // The head and neck are shaded by the body, the collar and the headgear (the
@@ -363,7 +371,15 @@ function headLook(lod) {
       if (lip[i] > 0 && u > 0.13) drawn[i * 2 + 1] = 0.301;
     }
   }
-  const L = { lip, uv: drawn, si, sw, sky: new Float32Array(n * 3), blood: list(), burn: list(), brow: list(), thin: list(), socket: list(), shade: list(), hollow: list(), brim: list(), high: list(), low: list(), side: list(), flap: list() };
+  // (And they face ahead of him (mouth: how much): the few points between them
+  // looked up and shone white under the dark line, like a mouth hanging open.)
+  const mouth = [];
+  if (lod)
+    for (let i = 0; i < n; i++) {
+      const w = 0.85 * smooth01(0.055, 0.03, Math.abs(uv[i * 2 + 1] - 0.3)) * smooth01(0.2, 0.13, uv[i * 2]);
+      if (w) mouth.push([i * 3, w]);
+    }
+  const L = { lip, mouth, uv: drawn, si, sw, sky: new Float32Array(n * 3), blood: list(), burn: list(), brow: list(), thin: list(), socket: list(), shade: list(), hollow: list(), brim: list(), high: list(), low: list(), side: list(), flap: list() };
   const spot = (u, v, cu, cv, ru, rv) => Math.exp(-(((u - cu) / ru) ** 2) - ((v - cv) / rv) ** 2);
   for (let i = 0; i < n; i++) {
     const u = uv[i * 2],
@@ -379,9 +395,9 @@ function headLook(lod) {
     // (The few points of the coarse face are not each to stand for a deep fold.)
     // (Never quite dark: between the lips and in the nostrils a black point would show from far off.)
     // (The mouth's hardly at all, its line is drawn; the ear's as it is, or the ear is a flat flap.)
-    const open = M.ear[i] > 0.1 ? 0.15 : Math.abs(v - 0.3) < 0.05 && u < 0.2 ? 0.8 : 0.45;
+    const open = M.ear[i] > 0.1 ? 0.15 : Math.abs(v - 0.3) < 0.05 && u < 0.2 ? 0.93 : 0.45;
     const sky = lod ? open + (1 - open) * M.sky[i] : Math.min(1, Math.max(0.22, M.sky[i] * 1.12));
-    L.sky[i * 3] = sky ** 0.68;
+    L.sky[i * 3] = sky ** 0.8;
     L.sky[i * 3 + 1] = sky ** 0.95;
     L.sky[i * 3 + 2] = sky ** 1.02;
     // Blood near the surface: cheeks, the end of the nose, ears, round the eyes, the chin.
@@ -468,11 +484,20 @@ function buildSculptedHead(b, p, { lod = 0, info = {} } = {}) {
   const n = M.count;
   const P = M.positions,
     N = M.normals;
+  // (The coarse head's normals are his alone: headMesh picks them out anew.)
+  for (const [q, w] of L.mouth) {
+    const y = lerp(N[q + 1], 0.12, w),
+      z = lerp(N[q + 2], -0.95, w);
+    const l = Math.hypot(N[q], y, z);
+    N[q] /= l;
+    N[q + 1] = y / l;
+    N[q + 2] = z / l;
+  }
   const dark = smooth01(3.5, 6, p.asian ? 0 : (p.tone ?? 0));
   const tan = tanned(p);
   // Blood under the skin, a burn from the sun, the paler brow a helmet has kept.
-  const blood = [1.05, 0.72, 0.65],
-    burn = [1.03, 0.77, 0.66],
+  const blood = [1.04, 0.75, 0.7],
+    burn = [1.0, 0.84, 0.77],
     hollow = [0.74, 0.63, 0.64];
   const lipC = p.lips.clone().multiplyScalar(0.86);
   const ruddy = (p.ruddy ?? 1) * (1 - 0.55 * dark);
@@ -615,7 +640,7 @@ export function buildNeck(b, { lod = 0, person, info = {} } = {}) {
 // Hands. They stand straight in the bind pose (fingers down, palm toward the
 // body, thumb forward) and are skinned to the finger bones, which close them
 // around a grip. In full detail a sculpted hand (handMesh.js); further off a
-// mitten of two blocks and a thumb, then one block.
+// mitten of two blocks and a thumb, then a plain closed hand.
 function fingerWeights(side, name) {
   const [b1, b2] = FINGER_BONES[side][name];
   const hand = side < 0 ? B.handL : B.handR;
@@ -640,7 +665,7 @@ function fingerWeights(side, name) {
 function handTones(p) {
   const skin = p.skin;
   return {
-    tan: skin.clone().multiplyScalar(0.76).lerp(new THREE.Color(0.27, 0.135, 0.075), 0.16),
+    tan: skin.clone().multiplyScalar(0.76).lerp(new THREE.Color(0.27, 0.15, 0.094), 0.16),
     inside: skin.clone().multiplyScalar(0.84),
     palm: skin.clone().multiplyScalar(0.84).lerp(new THREE.Color(0.6, 0.35, 0.28), 0.18),
   };
@@ -779,7 +804,7 @@ const oneCell = (n, cell, gloss = null) => {
   return m;
 };
 
-// Further off: a mitten of two blocks and a thumb, then one block.
+// Further off: a mitten of two blocks and a thumb, then a plain closed hand.
 function plainHand(side, lod) {
   const hand = side < 0 ? B.handL : B.handR;
   const H = (x, y, z) => handPoint(side, [x, y, z]);
@@ -787,7 +812,21 @@ function plainHand(side, lod) {
   w.lod = lod;
   w.lowPoly = lod === 2;
   w.bones(rigid(hand));
-  if (lod === 2) w.box(H(-0.004, -0.07, -0.002).toArray(), [0.03, 0.1, 0.075], { r: 0.012 });
+  if (lod === 2) {
+    // A hand half closed: the wrist, the knuckles, and the fingers bent in toward
+    // the palm, closing to an edge. (The far level's fingers are never posed.)
+    const rings = [[0, 0.004, 0.013, 0.026, 0.95], [-0.002, -0.082, 0.015, 0.041, 1.02], [-0.044, -0.112, 0.0015, 0.034, 0.62]]; // across, down, half thick, half wide, how light
+    const turn = (i) => ((i + 0.5) / 4) * 2 * PI;
+    w.grid(
+      [0, 1, 2, 3, 4],
+      [0, 1, 2],
+      (i, j, o) => {
+        const [x, y, a, c] = rings[j];
+        o.copy(H(x + 1.3 * a * Math.cos(turn(i)), y, 1.3 * c * Math.sin(turn(i)) - 0.004));
+      },
+      { center: H(-0.008, -0.06, -0.004), wrapU: true, shade: (i, j) => rings[j][4] * (Math.cos(turn(i)) > 0 ? 1.04 : 0.84) },
+    );
+  }
   else {
     // Mitten: palm and a finger block that curls with the middle finger.
     w.box(H(-0.004, -0.05, -0.004).toArray(), [0.03, 0.085, 0.08], { r: 0.012 });
@@ -795,8 +834,14 @@ function plainHand(side, lod) {
     w.box(H(-0.004, -0.13, 0.0).toArray(), [0.022, 0.09, 0.074], { r: 0.01 });
     w.bones(fingerWeights(side, 'thumb'));
     w.cylinder(H(-0.012, -0.03, -0.026).toArray(), H(-0.026, -0.1, -0.046).toArray(), 0.011, 0.009, { seg: 5 });
+    // (Darker inside the hand and toward the fingertips, or it is a pale block.)
+    const at = handPoint(side, [0, 0, 0]);
+    for (let i = 0; i < w.count; i++) {
+      const k = (0.82 + 0.22 * smooth01(-0.4, 0.5, w.nor[i * 3] * (side < 0 ? -1 : 1))) * (1 - 0.26 * smooth01(0.1, 0.17, at.y - w.pos[i * 3 + 1]));
+      for (let c = 0; c < 3; c++) w.col[i * 3 + c] *= k;
+    }
   }
-  return listsOf(w);
+  return { ...listsOf(w), grain: Float32Array.from({ length: w.count }, (_, i) => w.col[i * 3]) };
 }
 
 export function buildHand(b, side, { lod = 0, person, glove = null } = {}) {
@@ -804,8 +849,8 @@ export function buildHand(b, side, { lod = 0, person, glove = null } = {}) {
   let col;
   if (glove) {
     col = oneColor(o.n, _glove.set(glove.color));
-    if (o.grain) for (let i = 0; i < o.n; i++) for (let k = 0; k < 3; k++) col[i * 3 + k] *= o.grain[i];
   } else col = lod ? oneColor(o.n, handTones(person).tan) : paintSkin(o, person);
+  if ((glove || lod) && o.grain) for (let i = 0; i < o.n; i++) for (let k = 0; k < 3; k++) col[i * 3 + k] *= o.grain[i];
   const cell = glove ? glove.cell : lod ? CELL.skin : CELL.hand;
   put(b, o, col, o.pos, o.nor, kept(`cell|${o.n}|${cell}`, () => oneCell(o.n, cell)));
 }
