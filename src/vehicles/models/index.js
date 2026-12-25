@@ -425,6 +425,47 @@ export function instanceVehicle(id, textures) {
   return { root, parts, anchors, meta: proto.meta, mats: proto.mats, stats: proto.stats, wheelsFar };
 }
 
+// With no screen (the game server), a vehicle needs its model's skeleton and
+// none of its shapes: the parts as positioned groups (the wheels, the turret
+// and gun turn and move them), the anchors (seats, muzzles, eyes) and the
+// meta (armor, modules, pivots, bounds). Each type's model is built once in
+// full, since its bounds are measured from its shapes, and only that skeleton
+// is kept: no geometry, materials, shadow stand-ins or far wheels. The copies
+// are made as instanceVehicle makes them, less the meshes. (One per kind,
+// whatever the textures: a skeleton has no materials.)
+const bare = new Map();
+function bareOf(id, textures) {
+  let b = bare.get(id);
+  if (!b) {
+    const full = protos.get(textures)?.get(id) || buildVehicle(id, textures);
+    b = { name: full.root.name, parts: Object.entries(full.parts).map(([name, g]) => [name, g.position.clone()]), anchors: full.anchors, meta: full.meta, stats: full.stats };
+    bare.set(id, b);
+  }
+  return b;
+}
+
+export function prepareBareVehicle(id, textures) {
+  if (VEHICLE_MODELS[id]) bareOf(id, textures);
+}
+
+export function bareVehicle(id, textures) {
+  const proto = bareOf(id, textures);
+  const root = new THREE.Group();
+  root.name = proto.name;
+  const parts = {};
+  for (const [name, pos] of proto.parts) {
+    const ng = new THREE.Group();
+    ng.name = name;
+    ng.position.copy(pos);
+    root.add(ng);
+    parts[name] = ng;
+  }
+  const anchors = {};
+  for (const [k, p] of Object.entries(proto.anchors)) anchors[k] = p.clone();
+  root.userData = { anchors, parts, meta: proto.meta };
+  return { root, parts, anchors, meta: proto.meta, mats: null, stats: proto.stats, wheelsFar: null };
+}
+
 // Re-parent the parts listed in meta.partParents (gun -> turret, turret hatches and pintle
 // MG -> turret...) so they follow their parent, keeping the rest pose. Optional helper.
 export function attachParts(v) {

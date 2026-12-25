@@ -1,9 +1,13 @@
 // A battle with no graphics, as a game server runs it (and the tests): the real
 // town (terrain, village collision, navigation grid), real soldiers, bots,
 // bullets and Assault rules. Seeded, so the same seed plays out the same way
-// (core/math.js rand). Each battle gets its own collision world and village
-// (vehicles add to the collision world as they go); only the terrain, which
-// never changes, is shared between battles in one program.
+// (core/math.js rand). The town (ground, water, the village's and the plants'
+// collision boxes and lists) is built once for the whole program, with
+// nothing for drawing (makeTown), and can be handed to other threads
+// (sharedTown, useTown). Each kind of vehicle's skeleton is also built once a
+// program (vehicleSkeletons). Each battle gets its own collision world with its own
+// copies of the boxes, and its own village lists (vehicles add to the
+// collision world as they go, and queries mark the boxes they have seen).
 //
 //   const g = await makeBattle({ perSide, minutes, seed, attackers, defenders, vehicles })
 //     (vehicles: the jeeps and bikes of a real battle; the tanks come with their
@@ -24,6 +28,7 @@ import { PlayerController } from '../game/player.js';
 import { RemoteInput, decodeInput } from '../net/protocol.js';
 import { RibbonTally } from '../game/ribbons.js';
 import { assembleBattle, serverScreen } from '../game/assemble.js';
+import { VEHICLE_MODELS, prepareBareVehicle } from '../vehicles/models/index.js';
 
 // Minimal browser stand-ins for the village's canvas-painted signs (the HUD's
 // and the effects': game/assemble.js serverScreen).
@@ -62,6 +67,7 @@ let townCache = null;
 let textures = null;
 
 async function makeTown() {
+  await vehicleSkeletons();
   const { planVillage, buildVillage } = await import('../world/village/index.js');
   const { buildVegetation } = await import('../world/vegetation.js');
   const { packBoxes } = await import('../physics/collision.js');
@@ -149,12 +155,10 @@ export function useTown(shared) {
   })();
 }
 
-async function buildTown() {
+// Plain materials for the vehicles' models, one set for the whole program.
+async function serverTextures() {
   const { PRESETS } = await import('../render/textures.js');
-  const { unpackBoxes } = await import('../physics/collision.js');
-  // (One for the whole program: the vehicles' models are kept by it, so each
-  // kind is built once, not again for every battle.)
-  textures ??= {
+  return (textures ??= {
     standard(name) {
       const m = new THREE.MeshStandardMaterial();
       m.userData.texWorld = PRESETS[name]?.world ?? 1;
@@ -162,7 +166,35 @@ async function buildTown() {
     },
     // No pictures: every texture a model asks for is none.
     get: () => new Proxy({}, { get: () => null }),
-  };
+  });
+}
+
+// The skeleton of every kind of vehicle (vehicles/models/index.js
+// bareVehicle: its parts' places, seats, armor, no shapes), built once for the
+// whole program, a pause after each, and before the town: each is built in
+// full and its shapes let go, and memory let go before the town is built is
+// used again for it, where let go after it was kept by the program unused
+// (about 30 MB more after a minute of a battle). Any kind may come: a player
+// brings his own tank.
+let skeletons = null;
+function vehicleSkeletons() {
+  return (skeletons ??= (async () => {
+    const tex = await serverTextures();
+    for (const id of Object.keys(VEHICLE_MODELS)) {
+      try {
+        prepareBareVehicle(id, tex);
+      } catch (e) {
+        console.warn(`Vehicle model ${id} failed`, e);
+      }
+      await breather();
+    }
+  })());
+}
+
+async function buildTown() {
+  const { unpackBoxes } = await import('../physics/collision.js');
+  await vehicleSkeletons();
+  await serverTextures();
   // (A promise, so two battles built at once share the one town.)
   townCache ??= makeTown();
   const town = await townCache;

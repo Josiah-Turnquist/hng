@@ -17,6 +17,7 @@
 // asked after each piece.
 import v8 from 'node:v8';
 import { makeBattle, step, running } from '../src/server/battle.js';
+import { VEHICLE_MODELS } from '../src/vehicles/models/index.js';
 
 const args = process.argv.slice(2);
 const opt = (name, d) => {
@@ -45,8 +46,10 @@ function note(stage) {
   t0 = performance.now();
 }
 
-// The names of the pieces, in the order makeBattle builds them (one pause after each).
-const PIECES = ['terrain', 'village plan', 'village', 'vegetation', 'own boxes + route grid (men)', 'route grid (vehicles)'];
+// The names of the pieces, in the order makeBattle builds them (one pause
+// after each; one after each kind of vehicle's skeleton, counted as one row).
+const kinds = Object.keys(VEHICLE_MODELS).length;
+const PIECES = [...Array(kinds - 1).fill(null), 'vehicle skeletons', 'terrain', 'village plan', 'village', 'vegetation', 'own boxes', 'route grid (men)', 'route grid (vehicles)'];
 let piece = 0;
 let lastAsk = -1;
 let pauses = 0;
@@ -56,7 +59,10 @@ let pauses = 0;
 const watcher = {
   lag() {
     const now = performance.now();
-    if (now - lastAsk > 0.5 && piece < PIECES.length) note(PIECES[piece++]);
+    if (now - lastAsk > 0.5 && piece < PIECES.length) {
+      const name = PIECES[piece++];
+      if (name) note(name);
+    }
     lastAsk = performance.now();
     pauses++;
     return 0;

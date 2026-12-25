@@ -18,7 +18,7 @@ const STANDIN_COLOR = { US: 0x4b5320, GE: 0x8a7d5a, SU: 0x46502e };
 export function prepareVehicles(game, ids) {
   for (const id of ids) {
     try {
-      if (VEHICLES[id]) models.prepareVehicle?.(id, game.world.textures);
+      if (VEHICLES[id]) (game.headless ? models.prepareBareVehicle : models.prepareVehicle)?.(id, game.world.textures);
     } catch (e) {
       console.warn(`Vehicle model ${id} failed`, e);
     }
@@ -34,7 +34,8 @@ export function spawnVehicle(game, id, x, z, yaw = 0) {
     // (its damage is painted on copies of its own: effects.js). Building a
     // tank's model afresh took a tenth of a second and more, a stall in the
     // middle of a battle each time one arrived.
-    const build = models.instanceVehicle || models.buildVehicle;
+    // (With no screen, the game server's, only the model's skeleton: models/index.js bareVehicle.)
+    const build = game.headless ? models.bareVehicle : models.instanceVehicle || models.buildVehicle;
     model = build ? build(id, game.world.textures) : null;
   } catch (e) {
     console.warn(`Vehicle model ${id} failed, using a stand-in`, e);

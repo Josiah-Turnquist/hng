@@ -23,6 +23,8 @@ const SLICE = 3000,
 // meters of the way it goes (from where he asked, along it): he walks on while
 // it is worked out, but one asked for before he was killed started across the map.
 const START_SLACK = 10;
+// Cells the search heap has room for at first (it grows by doubling).
+const HEAP_START = 4096;
 
 export class NavGrid {
   constructor(world, { radius, cell = 2, centerX = 0, centerZ = 0 } = {}) {
@@ -36,14 +38,19 @@ export class NavGrid {
     this.cost = new Uint8Array(N); // 0 blocked, else step cost x10
     this.floorY = new Float32Array(N);
     this.doorAt = new Map(); // cell -> {x, z} of a doorway center
-    // Search scratch (reused between searches).
+    // Search scratch (reused between searches). seen: which search last
+    // reached a cell, 2 * its number, plus one once the cell is done with.
+    // The heap of cells still to look at starts small and grows as a search
+    // needs it, up to a cell's worth each (most searches use a few thousand).
+    // (A search can be paused between steps and taken up again (tick), and
+    // the men's and the vehicles' grids each have one under way at once, so
+    // two grids cannot share one set of these.)
     this.g = new Float32Array(N);
     this.parent = new Int32Array(N);
-    this.stamp = new Uint32Array(N);
-    this.closed = new Uint32Array(N);
+    this.seen = new Uint32Array(N);
     this.gen = 0;
-    this.heap = new Int32Array(N);
-    this.heapF = new Float32Array(N);
+    this.heap = new Int32Array(Math.min(N, HEAP_START));
+    this.heapF = new Float32Array(Math.min(N, HEAP_START));
     // Routes asked for with findPathSoon: the one being worked out, those
     // waiting their turn, and the finished ones not yet collected.
     this.job = null;
@@ -500,7 +507,7 @@ export class NavGrid {
     const dx = Math.abs((start % n) - gxI),
       dz = Math.abs(Math.floor(start / n) - gzI);
     const h0 = 10 * (dx + dz) + (10 * SQRT2 - 20) * Math.min(dx, dz);
-    this.stamp[start] = gen;
+    this.seen[start] = 2 * gen;
     this.g[start] = 0;
     this.parent[start] = -1;
     this.heap[0] = start;
@@ -512,8 +519,12 @@ export class NavGrid {
   // goal, run out of cells or reached its limit.
   _advance(job, budget) {
     const n = this.n;
-    const { g, parent, stamp, closed, cost, heap, heapF } = this;
+    const { g, parent, seen, cost } = this;
+    let { heap, heapF } = this;
     const { gen, goal, gxI, gzI, maxExpand } = job;
+    const open = 2 * gen,
+      done = open + 1;
+    const N = n * n;
     const h = (i) => {
       const dx = Math.abs((i % n) - gxI),
         dz = Math.abs(Math.floor(i / n) - gzI);
@@ -521,6 +532,19 @@ export class NavGrid {
     };
     let size = job.size;
     const push = (i, f) => {
+      // (More room, up to a cell's worth: as many as the heap ever held.
+      // Made on the grid whose scratch this is: the bikes' grid uses the
+      // vehicles'.)
+      if (size >= heap.length && heap.length < N) {
+        const R = this.shared || this;
+        const len = Math.min(N, heap.length * 2);
+        const h2 = new Int32Array(len),
+          f2 = new Float32Array(len);
+        h2.set(heap);
+        f2.set(heapF);
+        R.heap = heap = h2;
+        R.heapF = heapF = f2;
+      }
       let k = size++;
       while (k > 0) {
         const p = (k - 1) >> 1;
@@ -563,8 +587,8 @@ export class NavGrid {
       }
       if (expanded >= stop) break;
       const cur = pop();
-      if (closed[cur] === gen) continue;
-      closed[cur] = gen;
+      if (seen[cur] === done) continue;
+      seen[cur] = done;
       if (cur === goal) {
         found = true;
         over = true;
@@ -589,13 +613,13 @@ export class NavGrid {
         if (nx < 0 || nz < 0 || nx >= n || nz >= n) continue;
         const j = nz * n + nx;
         const cj = cost[j];
-        if (!cj || closed[j] === gen) continue;
+        if (!cj || seen[j] === done) continue;
         // No cutting corners past blocked cells.
         if (dx && dz && (!cost[cz * n + nx] || !cost[nz * n + cx])) continue;
         const step = (dx && dz ? SQRT2 : 1) * (cj + cost[cur]) * 0.5;
         const ng = g[cur] + step;
-        if (stamp[j] !== gen || ng < g[j]) {
-          stamp[j] = gen;
+        if (seen[j] !== open || ng < g[j]) {
+          seen[j] = open;
           g[j] = ng;
           parent[j] = cur;
           push(j, ng + h(j));
