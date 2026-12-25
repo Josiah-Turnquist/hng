@@ -9,7 +9,7 @@
 import { HOLDS } from './handHolds.js';
 
 export const HOLD = {
-  rolls: [-0.3, -0.15, 0, 0.15, 0.3], // the shooting hand's turns round the grip (rad)
+  rolls: [-0.6, -0.45, -0.3, -0.15, 0, 0.15, 0.3], // the shooting hand's turns round the grip (rad)
   th: 4, // the support hand: rolls round the part,
   al: 3, // turns along it,
   slides: 3, // and places along it, back from its anchor

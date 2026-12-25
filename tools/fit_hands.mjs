@@ -215,15 +215,18 @@ function climb(p, steps, cost, rounds = 5) {
 
 // The cost of a finger closed on the gun: in the wood it costs much, off it a little.
 const DEEP = 1.2; // the flesh gives this much (mm)
-function closed(name, [a1, a2], X, S) {
+// fist: a finger of the shooting hand, bent round the grip in any case, not laid
+// out straight beside the trigger guard.
+function closed(name, [a1, a2], X, S, fist) {
   if (a1 < -0.1 || a1 > 1.65 || a2 < 0.05 || a2 > 1.95) return 1e6;
   const t = lay(name, fingerMats(a1, a2, 0), X, S);
   // (Fingers bend at both knuckles together: neither a claw nor a flat hand.)
   const claw = a2 - (0.35 + 1.1 * a1);
-  return 6 * over(t.deep, DEEP) + 1.5 * t.gap * t.gap + 2.5 * t.off + 5 * claw * claw;
+  const open = fist ? Math.max(0, 1.7 - a1 - a2) : 0;
+  return 6 * over(t.deep, DEEP) + 1.5 * t.gap * t.gap + 2.5 * t.off + 5 * claw * claw + 60 * open * open;
 }
-function fitFinger(name, X, S, from) {
-  const cost = (p) => closed(name, p, X, S);
+function fitFinger(name, X, S, from, fist) {
+  const cost = (p) => closed(name, p, X, S, fist);
   let best = null;
   const starts = from ? [from] : [];
   if (!from) for (const a1 of [0.2, 0.5, 0.8, 1.1, 1.4]) for (const a2 of [0.3, 0.7, 1.1, 1.5, 1.8]) starts.push([a1, a2]);
@@ -324,11 +327,12 @@ const SHIFT = 60; // the furthest a hand is moved off its plain place (mm)
 // One hold: the hand's shift and its fingers. from: a hold near it already fitted.
 function fitHold(S, H, side, { spots, want, from, slack = [8, 6], indexOn = false }) {
   const kinds = spots ? ['middle', 'ring', 'pinky'] : FINGERS;
+  const fist = !!spots;
   // The palm first: out along the way it faces until it touches.
   let sx = from ? from.shift[0] : 45;
   if (!from) while (sx > -SHIFT && palmOn(placed(H, side, [sx, 0, 0]), S).deep < 0.5) sx -= 1;
   let fit = null;
-  const start = from ? from.fingers : Object.fromEntries(kinds.map((f) => [f, fitFinger(f, placed(H, side, [sx, 0, 0]), S).p]));
+  const start = from ? from.fingers : Object.fromEntries(kinds.map((f) => [f, fitFinger(f, placed(H, side, [sx, 0, 0]), S, null, fist).p]));
   const trig = spots ? (from ? from.on : fitIndex(spots, placed(H, side, [sx, 0, 0]), S, true).p) : null;
   const now = { ...start };
   let on = trig;
@@ -338,7 +342,7 @@ function fitHold(S, H, side, { spots, want, from, slack = [8, 6], indexOn = fals
     const p = palmOn(X, S);
     let c = 5 * over(p.deep, 1.8) + 1.5 * p.off + p.gap * p.gap + 0.1 * s[1] * s[1] + (spots ? 0.03 : 0.1) * s[2] * s[2];
     for (const f of kinds) {
-      const r = climb(now[f], [0.08, 0.08], (q) => closed(f, q, X, S), 2);
+      const r = climb(now[f], [0.08, 0.08], (q) => closed(f, q, X, S, fist), 2);
       now[f] = r.p;
       c += 0.6 * r.cost;
     }
@@ -353,8 +357,8 @@ function fitHold(S, H, side, { spots, want, from, slack = [8, 6], indexOn = fals
   const X = placed(H, side, r.p);
   fit = { shift: r.p, fingers: {}, cost: r.cost };
   for (const f of kinds) {
-    const a = fitFinger(f, X, S, now[f]),
-      b = from ? a : fitFinger(f, X, S);
+    const a = fitFinger(f, X, S, now[f], fist),
+      b = from ? a : fitFinger(f, X, S, null, fist);
     fit.fingers[f] = (b.cost < a.cost ? b : a).p;
   }
   const lines = [];
@@ -376,6 +380,7 @@ function fitHold(S, H, side, { spots, want, from, slack = [8, 6], indexOn = fals
   fit.report.thumb = { ...lay('thumb', thumbMats(...fit.thumb.map((x) => x / mm)), X, S), pad: null };
   if (spots) {
     const t = lay('index', fingerMats(...fit.on), X, S);
+    fit.ahead = (spots.z - t.pad[2]) * mm; // (its pad ahead of the trigger, on it)
     fit.report.on = { deep: t.deep, gap: Math.hypot(t.pad[0] - spots.face[0], (t.pad[1] - spots.face[1]) * 0.7, t.pad[2] - spots.face[2]) * mm };
     const l = lay('index', fingerMats(...fit.along), X, S);
     fit.report.along = { ...l, pad: null };
@@ -411,16 +416,17 @@ export function fitWeapon(id, gun = buildGun(id, mats), log = () => {}) {
   const S = gunShape(gun, ...around(an.gripR, [-0.1, -0.14, -0.17], [0.1, 0.16, 0.13]), 0.002, { tube });
   const trigger = kind !== 'grenade' && kind !== 'melee' && kind !== 'binoculars' && id !== 'panzerfaust60';
   const spots = trigger ? triggerSpots(S, an.trigger) : null;
-  const wrap = info.meta.gripRake === 0.7 || (kind === 'rifle' && info.meta.gripRake === undefined);
+  const wrap = info.meta.gripRake === 0.42 || (kind === 'rifle' && info.meta.gripRake === undefined);
   // (The thumb: over the wrist of a stock onto its far side; along the far side of a pistol grip.)
   const r = info.gripRadius;
   const wantR = wrap ? [-(PALM_X + 2 * r) * mm - 4, -72, -18] : [-(PALM_X + 2 * r) * mm, -80, -34];
   const right = [];
   const N = HOLD.rolls.length,
-    mid = (N - 1) / 2;
-  for (let k = 0; k < N; k++) {
-    // (From the middle out, each from the one before.)
-    const i = mid + (k % 2 ? 1 : -1) * Math.ceil(k / 2);
+    mid = HOLD.rolls.indexOf(0);
+  // (From the plain place out either way, each from the one before.)
+  const order = [mid];
+  for (let k = 1; k < N; k++) for (const i of [mid - k, mid + k]) if (i >= 0 && i < N) order.push(i);
+  for (const i of order) {
     handFromGun(G, info.qHG, info.tHG, H);
     arms._rollAboutGrip.call({ info }, H, G, HOLD.rolls[i]);
     right[i] = fitHold(S, H, 1, { spots, want: wantR, from: right[i + (i > mid ? -1 : 1)] || null, slack: [12, 36], indexOn: true });
@@ -428,12 +434,12 @@ export function fitWeapon(id, gun = buildGun(id, mats), log = () => {}) {
   }
   out.R = right;
   // How far round either way the hand still holds it well: the palm and the
-  // thumb out of the metal, the trigger in reach and the finger straight along
+  // thumb out of the metal, the trigger in reach (not past it) and the finger straight along
   // the frame at least about as far as it.
-  const good = (F) => F.palm.deep < 3.5 && F.report.thumb.deep < 3.5 && F.report.thumb.gap < 4 && (!spots || (F.report.on.gap < Math.max(6.5, right[mid].report.on.gap + 2) && F.behind < 20));
+  const good = (F) => F.palm.deep < 3.5 && F.report.thumb.deep < 3.5 && F.report.thumb.gap < 4 && (!spots || (F.report.on.gap < Math.max(6.5, right[mid].report.on.gap + 2) && F.ahead < Math.max(10.5, right[mid].ahead + 1.7) && F.behind < 20));
   out.turn = [mid, mid];
   for (const [e, d] of [[0, -1], [1, 1]]) while (right[out.turn[e] + d] && good(right[out.turn[e] + d])) out.turn[e] += d;
-  log(`${id} right`, [`turns ${out.turn} behind ${right.map((F) => (F.behind ?? 0).toFixed(0))}`, ...right.map(say)]);
+  log(`${id} right`, [`turns ${out.turn} behind ${right.map((F) => (F.behind ?? 0).toFixed(0))} ahead ${right.map((F) => (F.ahead ?? 0).toFixed(0))} bent ${right.map((F) => F.fingers.middle[0] + F.fingers.middle[1]).map((x) => x.toFixed(1))}`, ...right.map(say)]);
   // The left hand.
   const left = (h, key) => {
     let len = h.slide + 0.03;
@@ -487,8 +493,7 @@ export function fitWeapon(id, gun = buildGun(id, mats), log = () => {}) {
 }
 // The firing hand's skin on the grip (gun space triangles), for the other hand to lie round.
 function handSkin(right, info) {
-  const mid = (HOLD.rolls.length - 1) / 2;
-  const F = right[mid];
+  const F = right[HOLD.rolls.indexOf(0)];
   const H = handFromGun(new Xf(), info.qHG, info.tHG, new Xf());
   const X = placed(H, 1, F.shift);
   const R = { thumb: thumbMats(...F.thumb.map((x) => x / mm)), index: fingerMats(...F.on) };

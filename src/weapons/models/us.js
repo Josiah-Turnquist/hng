@@ -1493,7 +1493,7 @@ export function bar_m1918a2(b) {
   b.anchor('trigger', 0, -0.056, 0.0);
   b.anchor('gripL', 0, -0.05, -0.385); // rear of the fore-end
   b.meta.holdSlide = 0.06; // (the hand stays on the wood)
-  b.meta.gripRake = 0.7; // the wrist of its stock slopes like a rifle's
+  b.meta.gripRake = 0.42; // held like a rifle's wrist: the hand slants across it, more upright than the wood
   b.anchor('shoulder', 0, -0.09, 0.352);
   b.meta.sight = 'aperture';
   b.meta.boltThrow = 0.11;

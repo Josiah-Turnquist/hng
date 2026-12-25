@@ -955,7 +955,7 @@ export function mp34(b) {
   b.anchor('gripR', 0, -0.07, 0.08);
   b.anchor('trigger', 0, -0.058, 0.0);
   b.anchor('gripL', 0, -0.04, -0.17);
-  b.meta.gripRake = 0.7; // the wrist of its stock slopes like a rifle's
+  b.meta.gripRake = 0.42; // held like a rifle's wrist: the hand slants across it, more upright than the wood
   b.anchor('shoulder', 0, -0.09, 0.334);
   b.meta.sight = 'notch';
   b.meta.boltThrow = 0.09;

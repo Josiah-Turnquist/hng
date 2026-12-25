@@ -52,3 +52,38 @@ test('rifles are held with wrists that bend less than 70 degrees', () => {
     }
   }
 });
+
+test('men who lie or kneel to shoot rest their elbows', () => {
+  for (const [army, gun, kind] of [
+    ['US', 'm1_garand', 'rifle'],
+    ['US', 'bar_m1918a2', 'lmg'],
+    ['GE', 'kar98k', 'rifle'],
+    ['GE', 'mp40', 'smg'],
+    ['SU', 'svt40', 'rifle'],
+    ['SU', 'ppsh41', 'smg'],
+  ]) {
+    const m = new SoldierModel(army, null, { seed: 3 });
+    m.setWeapon(buildGun(gun, mats), kind);
+    const run = (s) => {
+      for (let i = 0; i < 150; i++) m.update(1 / 60, { ...base, ...s });
+    };
+    for (const aiming of [true, false]) {
+      run({ stance: 2, stanceBlend: 2, aiming });
+      const how = `${army} ${gun} lying${aiming ? ' and aiming' : ''}`;
+      for (const [side, el, sh, hand] of [
+        ['right', B.forearmR, B.upperArmR, B.handR],
+        ['left', B.forearmL, B.upperArmL, B.handL],
+      ]) {
+        const y = m.mp.p[el].y;
+        assert.ok(y > 0.03 && y < 0.1, `${how}: ${side} elbow ${(y * 100).toFixed(1)} cm up`);
+        // (A straight arm is 0.55 m from shoulder to wrist.)
+        const reach = m.mp.p[sh].distanceTo(m.mp.p[hand]);
+        assert.ok(reach < 0.52, `${how}: ${side} arm straight, ${(reach * 100).toFixed(0)} cm`);
+      }
+    }
+    if (kind === 'smg') continue; // (a hand on the magazine is too far in for the knee)
+    run({ stance: 1, stanceBlend: 1, aiming: true });
+    const gap = m.mp.p[B.forearmL].distanceTo(m.mp.p[B.shinL]);
+    assert.ok(gap < 0.11, `${army} ${gun} kneeling: left elbow ${(gap * 100).toFixed(1)} cm from the knee`);
+  }
+});

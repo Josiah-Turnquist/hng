@@ -198,6 +198,7 @@ export class SoldierAnimator {
     this.smV = {}; // how fast the eased values of sm are moving
     this.kneeTurn = [0, 0]; // each knee's swing out to keep off the ground (rad)
     this.act = [0, 0, 0, 0, 0, 0, 0]; // what his body does in a throw or blow (BODY_THROW...)
+    this.kneeLift = 0; // kneeling to shoot: how far his left heel is up, his elbow on that knee (m)
     this.fighting = false; // a close-combat weapon in his hand (set by the arms)
     this._ownOf = -1;
     this._own = [0, 0, 0, 0, 0, 0];
@@ -610,21 +611,22 @@ export class SoldierAnimator {
       const rot = (x, y, z, out) => out.set(x * ck + z * sk, y, -x * sk + z * ck);
       // (Aiming a long gun he sits down onto his heel, upright, the left knee
       // ahead of him under it, so that elbow comes down onto the knee.)
-      rot(0.02 - 0.02 * aimK, 0.45 - 0.058 * aimK - 0.07 * sit, 0.13 + 0.015 * aimK - 0.105 * sit, _v);
+      rot(0.02 - 0.02 * aimK, 0.45 - 0.058 * aimK - (0.072 - 0.012 * sit) * sit, 0.13 + 0.015 * aimK - 0.123 * sit, _v);
       pose.hips.lerp(_v, k);
       _q.setFromAxisAngle(AY, ky).multiply(qAxis(_q2, AX, -0.05));
       hq.slerp(_q, k);
-      rot(-0.14 - 0.01 * aimK - 0.01 * sit, ANKLE_H, -0.31 - 0.04 * aimK, _v);
+      const up2 = this.kneeLift * sit; // (his heel a little off the ground, the knee up against that elbow: set by the arms)
+      rot(-0.14 - 0.01 * aimK - 0.01 * sit, ANKLE_H + up2, -0.31 - 0.04 * aimK + 0.015 * sit, _v);
       this.ankleT[0].lerp(_v, k);
       rot(0.13, 0.12, 0.29 - 0.03 * aimK - 0.08 * sit, _v);
       this.ankleT[1].lerp(_v, k);
-      this.footQ[0].slerp(_q.setFromAxisAngle(AY, ky + 0.25), k);
+      this.footQ[0].slerp(_q.setFromAxisAngle(AY, ky + 0.25).multiply(qAxis(_q2, AX, -up2 / BALL)), k);
       this.footQ[1].slerp(_q.setFromAxisAngle(AY, ky - 0.1).multiply(qAxis(_q2, AX, -1.2)), k);
       rot(-0.2 * sit, 0.5, -1, _v);
       this.kneePole[0].lerp(_v, k);
       rot(0.1, -0.8, -0.6, _v);
       this.kneePole[1].lerp(_v, k);
-      pose.q[B.spine].slerp(_q.setFromAxisAngle(AY, -0.5 * ky).multiply(qAxis(_q2, AX, -0.12 - 0.17 * aimK + 0.42 * sit)), k);
+      pose.q[B.spine].slerp(_q.setFromAxisAngle(AY, -0.5 * ky).multiply(qAxis(_q2, AX, -0.12 - 0.17 * aimK + 0.52 * sit)), k);
       if (k > 0.97) for (const f of this.feet) this._resetFoot(f, c);
     }
     // Off the ground (jumping, falling): feet tuck up under the body.
@@ -771,6 +773,11 @@ export class SoldierAnimator {
     // (Crawling, his hips and shoulders work against each other as each elbow
     // and the other knee go forward.)
     pose.hips.set(0.035 * sw * crawl, 0.125, 0.13);
+    // (Lying more across the line of a gun held far out, his hips go over to the
+    // left, so that his head stays where it is.)
+    const lie = (this.lieTurn || 0) * aim;
+    pose.hips.x -= 0.23 * lie;
+    pose.hips.z -= 0.07 * lie;
     const hq = pose.q[B.hips];
     hq.setFromAxisAngle(AY, 0.12 * sw * crawl).multiply(qAxis(_q, AX, -Math.PI / 2)).multiply(qAxis(_q2, AY, 0.16 * sw * crawl));
     qAxis(pose.q[B.spine], AX, 0.1 + 0.05 * aim).multiply(qAxis(_q, AZ, -0.12 * sw * crawl));
@@ -782,7 +789,7 @@ export class SoldierAnimator {
       const t = this.ankleT[i];
       // (The legs apart, one a little more than the other, no two men the same.)
       const wide = 0.2 + 0.035 * own[i] + 0.03 * aim;
-      t.set(side * (wide + 0.12 * u), 0.078 + 0.012 * u, 0.965 - 0.46 * u);
+      t.set(side * (wide + 0.12 * u) - 0.2 * lie, 0.078 + 0.012 * u, 0.965 - 0.46 * u - 0.07 * lie);
       // (The knees rest on the ground, and go out along it as a leg is drawn up.)
       this.kneePole[i].set(side * 1.2, -0.25 + 0.4 * smooth(0, 0.35, u), 0.1);
       // The foot turned out and lying on its inner side, heel in, toes back.
@@ -937,7 +944,8 @@ export class SoldierAnimator {
     const prone = this.info.prone;
     // Twist: chest faces the aim (bladed a little when shouldering a weapon).
     const blade = ((this.bladeAngle ?? 0.35) + 0.2 * (this.info.kneel || 0) * (this.elbowRest || 0)) * sm.aim * lerp(1, 0.3, prone); // (lying down too, his body a little across the line)
-    const target = sm.yaw - blade + (this.info.seated ? 0 : this.sway * (1 - prone));
+    const lie = (this.lieTurn || 0) * sm.aim * prone; // (more so behind a gun held far out)
+    const target = sm.yaw - blade - lie + (this.info.seated ? 0 : this.sway * (1 - prone));
     _v.set(0, 0, -1).applyQuaternion(mp.q[B.chest]);
     let cur = yawOf(_v.x, _v.z);
     if (prone > 0.5) {
@@ -946,7 +954,7 @@ export class SoldierAnimator {
       cur = yawOf(_v.x, _v.z);
     }
     let d = wrap(target - cur);
-    const lim = lerp(1.3, 0.45, prone);
+    const lim = lerp(1.3, 0.45, prone) + lie;
     d = clamp(d, -lim, lim);
     this._rotateModel(pose, B.spine, qAxis(_q3, AY, d * 0.4));
     this._rotateModel(pose, B.chest, qAxis(_q3, AY, d * 0.6));
@@ -965,7 +973,7 @@ export class SoldierAnimator {
     }
     // Lean: roll about the aim's forward axis. (Kneeling to shoot, the left
     // shoulder drops a little to bring that elbow down onto the knee.)
-    const drop = -0.06 * sm.aim * (this.info.kneel || 0) * (this.elbowRest || 0);
+    const drop = -0.03 * sm.aim * (this.info.kneel || 0) * (this.elbowRest || 0);
     if (Math.abs(sm.lean) > 0.001 || drop) {
       _v2.set(-Math.sin(sm.yaw), 0, -Math.cos(sm.yaw));
       const L = sm.lean * 0.3 * (1 - prone) + drop;

@@ -749,6 +749,12 @@ export class ViewModel {
           // relative to the part's rest pivot, then through its current transform.
           right.sub(this.rest[handle.name].p).applyMatrix4(handle.matrix);
         }
+        // A handle on the left side (MP 40, StG 44) is the left hand's to work:
+        // the right one keeps its grip.
+        if ((anchors.boltHandle || anchors.chargingHandle).x < -0.01) {
+          left = right;
+          right = null;
+        }
       } else if ((n === 'coverOpen' || n === 'coverClose') && anchors.coverHinge) {
         left = anchors.coverHinge.clone().add(new THREE.Vector3(0, 0.02, -0.06));
       }
@@ -788,6 +794,7 @@ export class ViewModel {
     G.q.copy(gunRoot.quaternion);
     G.p.copy(gunRoot.position);
     const pinch = [0.62, 0.45, 0.65];
+    const hook = [0.95, 0.85, 0.7]; // (the fingers round a bolt's handle)
     // The shooting finger lies along the frame until he aims or fires.
     this.fired = this.flashT > 0 ? 0.6 : Math.max(0, (this.fired || 0) - dt);
     const trigger = Math.max(this.aim, this.fired > 0 ? 1 : 0);
@@ -800,7 +807,7 @@ export class ViewModel {
       const [pr, pu, pf = 0] = set(sgn).pole;
       const pole = new THREE.Vector3().addScaledVector(camRight, pr).addScaledVector(camUp, pu).addScaledVector(camFwd, pf);
       if (sgn < 0 && leftWorld) arms.place(sgn, S, leftG || G, { mode: 'point', point: leftWorld, pole, curl: pinch }, dt);
-      else if (target) arms.place(sgn, S, G, { mode: 'point', at, point: toWorld(target), pole, curl: pinch }, dt);
+      else if (target) arms.place(sgn, S, G, { mode: 'point', at, point: toWorld(target), pole, curl: at === 'bolt' ? hook : pinch }, dt);
       else if (sgn > 0 && th?.phase === 'follow') arms.place(sgn, S, G, { mode: 'grip', pole, curl: [0.2, 0.15, 0.25] }, dt); // let go: hand open
       // (The right index round a handle too, where there is no trigger: a
       // close-combat weapon, a kit or the wrench in the fist.)

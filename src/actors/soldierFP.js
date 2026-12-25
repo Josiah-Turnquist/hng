@@ -159,11 +159,14 @@ export class FirstPersonArms {
     this.info = gun ? weaponInfo(gun, kind) : null;
     // The support hand on a fore-end, tube or magazine: the ways it may lie
     // round it, worked out once (gun space), and the way it lies now.
-    const h = (this.fore = this.info?.hold || null);
+    // (A drum is cupped from below, as standing men hold it.)
+    const drum = this.info?.drum;
+    const h = (this.fore = (drum ? this.info.front : this.info?.hold) || null);
+    this.foreFit = (drum ? this.info.fit?.F : this.info?.fit?.L) || null;
     this.ways = [];
     this.holdTh = null;
     if (h) {
-      const F = this.info.fit?.L,
+      const F = this.foreFit,
         X = new Xf();
       for (let i = 0; i <= 6; i++)
         for (let j = 0; j <= 5; j++) {
@@ -254,7 +257,7 @@ export class FirstPersonArms {
     const k = this.holdTh === null ? 1 : 1 - Math.exp(-9 * dt);
     this.holdTh = (this.holdTh ?? 0) + (way.th - (this.holdTh ?? 0)) * k;
     this.holdAl = (this.holdAl ?? 0) + (way.al - (this.holdAl ?? 0)) * k;
-    this._holdAt(h, this.info.fit?.L, this.holdTh, this.holdAl, H);
+    this._holdAt(h, this.foreFit, this.holdTh, this.holdAl, H);
     H.p.applyQuaternion(G.q).add(G.p);
     H.q.premultiply(G.q);
   }
@@ -282,9 +285,15 @@ export class FirstPersonArms {
     } else if (info && G) {
       // Work with the fingertips at a point (bolt, magazine, clip), the hand
       // turned as on its grip.
-      if (side > 0 || info.qLG) handFromGun(G, side > 0 ? info.qHG : info.qLG, side > 0 ? info.tHG : info.tLG, H);
+      // (At a bolt or its handle the handle lies in the crook of the bent
+      // fingers, the hand outside the gun; the left hand there lies as the right
+      // one would on that side.)
+      const bolt = target.at === 'bolt';
+      if (bolt && side < 0) {
+        H.q.copy(G.q).multiply(_q.set(-info.qHG.x, info.qHG.y, info.qHG.z, info.qHG.w));
+      } else if (side > 0 || info.qLG) handFromGun(G, side > 0 ? info.qHG : info.qLG, side > 0 ? info.tHG : info.tLG, H);
       else H.q.copy(G.q);
-      const tip = _v.set(side * -0.02, -0.11, -0.025).applyQuaternion(H.q);
+      const tip = (bolt ? _v.set(side * -0.03, -0.095, -0.015) : _v.set(side * -0.02, -0.11, -0.025)).applyQuaternion(H.q);
       H.p.copy(target.point).sub(tip);
     }
     // From one thing to the next in a moment: from where it was on the gun.
