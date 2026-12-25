@@ -16,10 +16,10 @@
 // distance and 1 far away (outfit and person merged per soldier). Everything
 // uses one material (soldierMaterials.js).
 //
-// Levels of detail (triangles, about): 0 = 23-30k (fine enough for cloth folds), 1 = 3.5-5.2k, 2 = 0.7-1k.
+// Levels of detail (triangles, about): 0 = 30-46k (fine enough for cloth folds), 1 = 3.5-5.6k, 2 = 0.9-1.3k.
 import * as THREE from 'three';
 import { B, BONE_NAMES, PARENT, BIND, OFFSET, EYE_R } from './soldierRig.js';
-import { buildOutfit, buildPerson, personParams, variantCount, mulberry, carryKey } from './soldierKit.js';
+import { buildOutfit, buildPerson, personParams, variantCount, mulberry, carryKey, clearClothes } from './soldierKit.js';
 import './soldierKitUS.js';
 import './soldierKitGE.js';
 import './soldierKitSU.js';
@@ -47,7 +47,7 @@ function outfitFor(faction, cls, variant, role, lod, camo = null, carry = null) 
   let g = OUTFIT_CACHE.get(key);
   if (!g) {
     const { b, info } = buildOutfit(faction, cls, variant, lod, role, { camo, carry });
-    g = lod === 0 ? { b: null, info, geo: b.toGeometry() } : { b: b.pack(), info, geo: null };
+    g = lod === 0 ? { b: null, info, geo: b.toGeometry() } : { b, info, geo: null };
     OUTFIT_CACHE.set(key, g);
   }
   return g;
@@ -58,34 +58,34 @@ function outfitFor(faction, cls, variant, role, lod, camo = null, carry = null) 
 // a copy of the outfit's colors, the rest of the geometry stays shared.
 const TINT_SKIP = new Set([CELL.skin, CELL.face, CELL.eye, CELL.metal, CELL.hand]);
 function tintColors(src, mat, count, seed, out = new Float32Array(src.length)) {
-  const k = new Map();
-  for (let i = 0; i < count; i++) {
-    const c = Math.round(mat[i * 2]);
-    let t = k.get(c);
-    if (!t) {
-      const h = (n) => {
-        const x = Math.sin(seed * 12.9898 + c * 78.233 + n * 37.719) * 43758.5453;
-        return x - Math.floor(x);
-      };
-      const amp = c === CELL.leather || c === CELL.paint ? 0.5 : 1;
-      t = [1 + (h(1) - 0.5) * 0.14 * amp, h(2) * 0.14 * amp];
-      k.set(c, t);
+  // Per material cell, how much of its color and how much of its grey it gets.
+  const k = [];
+  let last = -1,
+    full = 1,
+    grey = 0;
+  for (let i = 0, j = 0; i < count; i++, j += 3) {
+    const c = mat[i * 2];
+    if (c !== last) {
+      last = c;
+      if (!k[c]) {
+        const h = (n) => {
+          const x = Math.sin(seed * 12.9898 + c * 78.233 + n * 37.719) * 43758.5453;
+          return x - Math.floor(x);
+        };
+        const amp = c === CELL.leather || c === CELL.paint ? 0.5 : 1;
+        k[c] = TINT_SKIP.has(c) ? [1, 0] : [1 + (h(1) - 0.5) * 0.14 * amp, h(2) * 0.14 * amp];
+      }
+      [full, grey] = k[c];
     }
-    const r = src[i * 3],
-      g = src[i * 3 + 1],
-      b = src[i * 3 + 2];
-    if (TINT_SKIP.has(c)) {
-      out[i * 3] = r;
-      out[i * 3 + 1] = g;
-      out[i * 3 + 2] = b;
-      continue;
-    }
-    const L = r * 0.3 + g * 0.59 + b * 0.11;
-    out[i * 3] = (r + (L - r) * t[1]) * t[0];
-    out[i * 3 + 1] = (g + (L - g) * t[1]) * t[0];
-    out[i * 3 + 2] = (b + (L - b) * t[1]) * t[0];
+    const r = src[j],
+      g = src[j + 1],
+      b = src[j + 2];
+    const L = (r * 0.3 + g * 0.59 + b * 0.11) * grey;
+    out[j] = (r * (1 - grey) + L) * full;
+    out[j + 1] = (g * (1 - grey) + L) * full;
+    out[j + 2] = (b * (1 - grey) + L) * full;
   }
-  for (let i = count * 3; i < src.length; i++) out[i] = src[i];
+  if (out !== src) for (let i = count * 3; i < src.length; i++) out[i] = src[i];
   return out;
 }
 // The shared outfit geometry with this soldier's own colors (the other
@@ -103,6 +103,7 @@ function tintedGeometry(geo, seed) {
 export function clearOutfitCache() {
   for (const g of OUTFIT_CACHE.values()) g.geo?.dispose();
   OUTFIT_CACHE.clear();
+  clearClothes();
 }
 
 const FACTIONS = new Set(['US', 'GE', 'SU']);
@@ -204,7 +205,7 @@ export class SoldierModel {
         this._tinted = outfit;
         this.meshes[0].push(this._mesh(outfit, this.material), this._mesh(pg, this.material));
       } else {
-        const b = new SkinBuilder(1).append(og.b).append(buildPerson(this.person, lod, og.info));
+        const b = SkinBuilder.join(og.b, buildPerson(this.person, lod, og.info));
         tintColors(b.col, b.mat, og.b.count, this.seed, b.col);
         const geo = b.toGeometry();
         this._geos.push(geo);

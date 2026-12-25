@@ -77,15 +77,24 @@ function sum(folds, phi, s) {
 const jitter = (seed) => (i) => hash1(seed * 31.7 + i * 7.3) * 2 - 1;
 
 function limb(folds, toPhi, extra, gain) {
+  // (The hollow is worked out with the height: kept for shade, which is asked
+  // for the same point right after.)
+  let sAt = NaN,
+    aAt = NaN,
+    hollow = 0;
   const at = (s, a) => {
     const phi = toPhi(a);
-    return (sum(folds, phi, s) + (extra ? extra(phi, s) * HIGH : 0)) * gain(s);
+    const d = sum(folds, phi, s);
+    sAt = s;
+    aAt = a;
+    hollow = _occ;
+    return (d + (extra ? extra(phi, s) * HIGH : 0)) * gain(s);
   };
   return {
     at,
     shade: (s, a) => {
-      sum(folds, toPhi(a), s);
-      return 1 - Math.min(0.42, _occ * gain(s) * 30);
+      if (s !== sAt || a !== aAt) at(s, a);
+      return 1 - Math.min(0.42, hollow * gain(s) * 30);
     },
   };
 }

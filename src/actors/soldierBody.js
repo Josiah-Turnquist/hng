@@ -28,7 +28,20 @@ export function hash1(n) {
   const s = Math.sin(n * 127.1 + 311.7) * 43758.5453;
   return s - Math.floor(s);
 }
+// (What was worked out last for a place is kept: a garment's folds ask for the
+// same few angles row after row.)
+const KEPT = 2048;
+const keptX = new Float64Array(KEPT).fill(NaN),
+  keptSeed = new Float64Array(KEPT),
+  keptN = new Float64Array(KEPT);
 export function noise1(x, seed = 0) {
+  const q = (Math.imul((x * 65536) | 0, 0x9e3779b1) ^ Math.imul((seed * 16) | 0, 0x85ebca6b)) >>> 21;
+  if (keptX[q] === x && keptSeed[q] === seed) return keptN[q];
+  keptX[q] = x;
+  keptSeed[q] = seed;
+  return (keptN[q] = noiseAt(x, seed));
+}
+function noiseAt(x, seed) {
   const i = Math.floor(x),
     f = x - i;
   const a = hash1(i + seed * 57.3),
@@ -124,16 +137,28 @@ const TORSO_EXP = 2 / 2.3;
 
 // Point on the torso surface: theta 0 = right side (+X), -PI/2 = front, +PI/2 = back.
 const _tr = [0, 0, 0, 0];
+let trY = NaN; // the height _tr is for
+// (And how far across and back each angle reaches, for those asked for last.)
+const angle = new Float64Array(1024).fill(NaN),
+  angleC = new Float64Array(1024),
+  angleS = new Float64Array(1024);
 export function torsoPoint(theta, y, out = new THREE.Vector3(), grow = 0, rows = TORSO_ROWS) {
-  interpRows(rows, y, _tr);
+  if (rows !== TORSO_ROWS || y !== trY) {
+    interpRows(rows, y, _tr);
+    trY = rows === TORSO_ROWS ? y : NaN;
+  }
   const a = _tr[1],
     zf = _tr[2],
     zb = _tr[3];
-  const c = Math.cos(theta),
-    s = Math.sin(theta);
+  const q = Math.imul((theta * 65536) | 0, 0x9e3779b1) >>> 22;
+  if (angle[q] !== theta) {
+    angle[q] = theta;
+    angleC[q] = se(Math.cos(theta), TORSO_EXP);
+    angleS[q] = se(Math.sin(theta), TORSO_EXP);
+  }
   const cz = (zf + zb) / 2,
     d = (zb - zf) / 2;
-  out.set(se(c, TORSO_EXP) * (a + grow), y, cz + se(s, TORSO_EXP) * (d + grow));
+  out.set(angleC[q] * (a + grow), y, cz + angleS[q] * (d + grow));
   return out;
 }
 const _p0 = new THREE.Vector3(),
@@ -371,7 +396,7 @@ export function buildTorsoGarment(b, g, lod = 0) {
       }
       garmentPoint(g, th, y, out, e);
     },
-    { center: V(0, 1.1, 0), wrapU: true },
+    { center: V(0, 1.1, 0), wrapU: true, thin: lod === 0 && { gap: 0.034 } },
   );
   // Inside of the hem (the turned-under edge) so the bottom has thickness.
   if (lod < 2) {
@@ -527,14 +552,14 @@ export const chainLength = (points) => points[0].distanceTo(points[1]) + points[
 // A tube along a chain: profile rows [s, rx, rz, dz, dx]; s along the chain.
 // disp(s, a) adds a radial offset at angle a (0 = +X side, PI/2 = back), and
 // shade(s, a) darkens the cloth there (1 = as painted).
-export function limbTube(b, points, profile, { seg = 10, capStart = 0.6, capEnd = 0.6, side = [1, 0, 0], disp = null, shade = null } = {}) {
+export function limbTube(b, points, profile, { seg = 10, capStart = 0.6, capEnd = 0.6, side = [1, 0, 0], disp = null, shade = null, thin = null } = {}) {
   const rings = profile.map(([s, rx, rz, dz = 0, dx = 0]) => {
     const c = chainPoint(points, s, new THREE.Vector3());
     c.z += dz;
     c.x += dx;
     return { c, rx, rz, s };
   });
-  b.tube(rings, { seg, capStart, capEnd, side, disp: disp ? (k, a, ring) => (ring.s === undefined ? 0 : disp(ring.s, a)) : null, shade: shade ? (k, a, ring) => (ring.s === undefined ? 1 : shade(ring.s, a)) : null });
+  b.tube(rings, { seg, capStart, capEnd, side, disp: disp ? (k, a, ring) => (ring.s === undefined ? 0 : disp(ring.s, a)) : null, shade: shade ? (k, a, ring) => (ring.s === undefined ? 1 : shade(ring.s, a)) : null, thin });
 }
 // Angle on a limb tube built with side [1,0,0] and a downward chain: the frame
 // is S = +X, F = T x S. For a chain going down (T ~ -Y), F = (0,0,1)... so
@@ -612,7 +637,7 @@ export function buildSleeve(b, side, { lod = 0, bulk = 0, cuff = 'band', end = 0
   // (Set in toward the neck on either arm.)
   for (const r of prof) r[4] *= side;
   b.under.add(b.primId);
-  limbTube(b, armChain(side), prof, { seg: [20, 8, 5][lod], capStart: 0.25, capEnd: 0, disp: drape && drape.at, shade: drape && drape.shade });
+  limbTube(b, armChain(side), prof, { seg: [20, 8, 5][lod], capStart: 0.25, capEnd: 0, disp: drape && drape.at, shade: drape && drape.shade, thin: lod === 0 && { joint: BIND[B.forearmR].y } });
   // The end: a cuff band, a knit cuff or the rolled-up sleeve.
   const P = armChain(side);
   const ringAt = (s, rx, rz) => {
@@ -807,7 +832,7 @@ export function buildTrouserLeg(b, side, { lod = 0, bulk = 0.004, end = 0.84, st
       }
     : null;
   b.under.add(b.primId);
-  limbTube(b, legChain(side), prof, { seg: [22, 8, 5][lod], capStart: lod < 2 ? 0 : 0.8, capEnd: 0, disp, shade: drape && drape.shade });
+  limbTube(b, legChain(side), prof, { seg: [22, 8, 5][lod], capStart: lod < 2 ? 0 : 0.8, capEnd: 0, disp, shade: drape && drape.shade, thin: lod === 0 && { joint: BIND[B.shinR].y } });
 }
 
 // Cloth sewn onto a trouser leg, following it and its folds: from s0 to s1

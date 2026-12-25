@@ -99,25 +99,15 @@ function cutNormal(rows, side, k, a, out) {
 
 // A skin over the cuts ks at the angles as. lift(k, a) raises it; shade(k, a)
 // darkens it (1 = as painted); closed: the angles go all the way round.
-function skin(b, rows, side, ks, as, { lift = null, shade = null, closed = false } = {}) {
-  const base = b.count;
-  const mid = V(0, 0, 0);
+function skin(b, rows, side, ks, as, { lift = null, shade = null, closed = false, thin = null } = {}) {
+  const x0 = BIND[side < 0 ? B.footL : B.footR].x;
   b.grid(as, ks, (a, k, o) => cutPoint(rows, side, k, a, o, lift ? lift(k, a) : 0), {
     wrapU: closed,
-    normal: (p, o) => {
-      // (Away from the line through the middle of the foot and the leg.)
-      mid.set(BIND[side < 0 ? B.footL : B.footR].x, p.y > 0.11 ? p.y : 0.045, p.y > 0.11 ? 0.02 : Math.min(0.04, Math.max(-0.17, p.z)));
-      return o.copy(p).sub(mid);
-    },
+    // (Away from the line through the middle of the foot and the leg.)
+    normal: (p, o) => (p.y > 0.11 ? o.set(p.x - x0, 0, p.z - 0.02) : o.set(p.x - x0, p.y - 0.045, p.z - Math.min(0.04, Math.max(-0.17, p.z)))),
+    shade: shade && ((i, j) => shade(ks[j], as[i])),
+    thin,
   });
-  if (!shade) return;
-  let n = base;
-  for (const k of ks)
-    for (const a of as) {
-      const f = shade(k, a);
-      for (let q = 0; q < 3; q++) b.col[n * 3 + q] *= f;
-      n++;
-    }
 }
 const around = (n, off = 0) => Array.from({ length: n + 1 }, (_, i) => off + (i / n) * 2 * PI);
 const steps = (a, b, n) => Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n);
@@ -137,7 +127,7 @@ function stud(b, p, n, r, h, seg = 5) {
     m.copy(q).multiplyScalar(0.8).add(n).normalize();
     b.vertex(p.x + q.x * r, p.y + q.y * r, p.z + q.z * r, m.x, m.y, m.z, r, 0);
   }
-  for (let i = 0; i < seg; i++) b.idx.push(top, first + i, first + ((i + 1) % seg));
+  for (let i = 0; i < seg; i++) b.tri(top, first + i, first + ((i + 1) % seg));
 }
 
 // ---------------------------------------------------------------------------
@@ -493,11 +483,11 @@ export function buildBoot(b, side, { lod = 0, upper = 0x3a2a1e, sole = 0x1a1612,
     ks = high > 0.2 ? [0, 2.2, 6, 10, 12.7, 14.4, foot, top] : [0, 2.2, 6, 10, 12.7, 14.4, top];
     as = around(6, -PI / 2);
   }
-  skin(b, rows, side, ks, as, { closed: true, lift: lod ? null : liftAt, shade: lod ? null : shadeAt });
+  skin(b, rows, side, ks, as, { closed: true, lift: lod ? null : liftAt, shade: lod ? null : shadeAt, thin: lod === 0 && { off: 0.0003 } });
   // The turned edge at the top, and the dark inside.
   if (lod < 2) {
     b.paint(up.clone().multiplyScalar(0.45));
-    skin(b, rows, side, [top, top - 0.01, top - 2.2], as, { closed: true, lift: (k) => (k === top ? 0 : -0.0026), shade: (k) => (k === top ? 1.6 : k < top - 1 ? 0.5 : 1) });
+    skin(b, rows, side, lod ? [top, top - 2.2] : [top, top - 0.01, top - 2.2], as, { closed: true, lift: (k) => (k === top ? 0 : -0.0026), shade: (k) => (k === top ? 1.6 : k < top - 1 ? 0.5 : 1) });
     b.paint(up);
   }
   if (lod === 0) {
@@ -628,6 +618,7 @@ function wrapCloth(b, side, k0, { lod, seed, color, fit = 0 }) {
     closed: true,
     lift: (k, a) => fold(k, a) + hem(k),
     shade: lod ? null : (k) => (Math.abs(k - k0 - 0.34) < 0.01 ? 0.72 : k === kEnd ? 0.8 : 1),
+    thin: lod === 0 && { off: 0.0003 },
   });
   if (lod < 2) {
     // The edges turned in: dark inside.

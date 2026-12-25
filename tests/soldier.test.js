@@ -195,15 +195,13 @@ test('levels of detail: 2 skinned meshes up close, 1 in the middle distance and 
   for (const mesh of m.meshes.flat()) assert.equal(mesh.skeleton.bones.length, 39);
 });
 
+// The most triangles any man may have, close up, in the middle distance and far
+// away. (Of the first, 6.7k are the two sculpted hands: handMesh.js.)
+const MOST_TRIANGLES = [46000, 5700, 1400];
+
 test('every army and class builds at every level of detail within its triangle budget', () => {
   // (Full detail, within about 16 m and on the Heroes screen, has finer cloth
-  // for its folds, closest at the elbows and knees where they are deep: up to
-  // 50k triangles; the middle distance, enough points across the face for its
-  // features: up to 5.7k.)
-  // (Of the 50k, 6.7k are the two sculpted hands: handMesh.js; up to 4k are
-  // the field kit of the most loaded men: pack frame, rolls, bags, a belt of
-  // machine gun rounds.)
-  const budget = [50000, 5700, 1450];
+  // for its folds, closest at the elbows and knees where they are deep.)
   for (const f of ['US', 'GE', 'SU']) {
     for (const cls of ['infantry', 'recon', 'paratrooper', 'tanker']) {
       for (const role of ['rifle', 'smg']) {
@@ -212,7 +210,7 @@ test('every army and class builds at every level of detail within its triangle b
         for (let lod = 0; lod < 3; lod++) {
           const { meshes, triangles } = m.stats(lod);
           assert.ok(meshes >= 1 && meshes <= 2, `${f} ${cls} lod ${lod}: ${meshes} meshes`);
-          assert.ok(triangles < budget[lod], `${f} ${cls} ${role} lod ${lod}: ${triangles} triangles`);
+          assert.ok(triangles <= MOST_TRIANGLES[lod], `${f} ${cls} ${role} lod ${lod}: ${triangles} triangles`);
           for (const mesh of m.meshes[lod]) {
             const pos = mesh.geometry.attributes.position.array;
             for (let i = 0; i < pos.length; i += 97) assert.ok(Number.isFinite(pos[i]), `${f} ${cls} lod ${lod}: bad vertex`);
@@ -223,6 +221,66 @@ test('every army and class builds at every level of detail within its triangle b
       }
     }
   }
+});
+
+test('no man is over his triangle budget: every uniform, with every kind of weapon and all he can carry', async () => {
+  const { buildOutfit, buildPerson, personParams, mulberry, variantCount } = await import('../src/actors/soldierKit.js');
+  // (The heaviest that fits a man's slots and equipment points: a knife and a
+  // spade share a slot, and a belt-fed gun leaves no points for grenades.)
+  const everything = (role) => ({ grenades: role !== 'mgBelt', pistol: true, binoculars: true, spade: true });
+  const count = (b) => b.idx.length / 3;
+  for (let lod = 0; lod < 3; lod++) {
+    // The heaviest uniform and gear, and the heaviest head and hands, of each army.
+    for (const f of ['US', 'GE', 'SU']) {
+      let most = 0,
+        who = '',
+        bare = null;
+      for (const cls of ['infantry', 'recon', 'paratrooper', 'tanker']) {
+        for (let v = 0; v < variantCount(f, cls); v++) {
+          for (const role of ['rifle', 'smg', 'mg', 'mgBelt', 'at']) {
+            const { b, info } = buildOutfit(f, cls, v, lod, role, { carry: everything(role) });
+            if (count(b) > most) [most, who] = [count(b), `${cls} ${v} ${role}`];
+            bare ??= info;
+          }
+        }
+      }
+      let person = 0;
+      for (let seed = 1; seed <= 12; seed++) person = Math.max(person, count(buildPerson(personParams(f, mulberry(seed * 977)), lod, bare)));
+      assert.ok(most + person <= MOST_TRIANGLES[lod], `${f} ${who} lod ${lod}: ${most} and ${person} triangles`);
+    }
+  }
+});
+
+test('men in the same uniform share the work on it, whatever they are armed with and carry', async () => {
+  const { buildOutfit, clearClothes, clothesKept } = await import('../src/actors/soldierKit.js');
+  for (const [f, cls, v] of [
+    ['US', 'infantry', 2],
+    ['GE', 'infantry', 0],
+    ['GE', 'paratrooper', 0],
+    ['SU', 'recon', 0],
+    ['SU', 'tanker', 0],
+  ]) {
+    for (const lod of [0, 1, 2]) {
+      const say = `${f} ${cls} lod ${lod}`;
+      const other = () => buildOutfit(f, cls, v, lod, 'mgBelt', { carry: { grenades: true, spade: true } });
+      clearClothes();
+      const fresh = other();
+      clearClothes();
+      const first = buildOutfit(f, cls, v, lod, 'rifle');
+      const kept = clothesKept();
+      const second = other();
+      assert.equal(kept, 1, `${say}: clothes kept`);
+      assert.equal(clothesKept(), 1, `${say}: made again for another weapon`);
+      // The clothes are the first points of both, and the second man looks as
+      // he would have if he had been first.
+      let same = 0;
+      while (same < first.b.pos.length && first.b.pos[same] === second.b.pos[same]) same++;
+      assert.ok(same / 3 > first.b.count * 0.3, `${say}: ${same / 3} of ${first.b.count} points shared`);
+      assert.deepEqual(second.info, fresh.info, `${say}: what the man is told of it`);
+      for (const list of ['pos', 'nor', 'uv', 'col', 'si', 'sw', 'mat', 'idx']) assert.deepEqual(second.b[list], fresh.b[list], `${say}: ${list}`);
+    }
+  }
+  clearClothes();
 });
 
 test('the fingers close round the grip of a held rifle', () => {
@@ -480,5 +538,9 @@ test('a kept outfit, packed small, builds the very same soldier', async () => {
     for (const name of Object.keys(loose.attributes)) assert.deepEqual(packed.attributes[name].array, loose.attributes[name].array, `${faction} lod ${lod}: ${name}`);
     assert.deepEqual(packed.index.array, loose.index.array, `${faction} lod ${lod}: triangles`);
     assert.ok(count > 300, `${count} points`);
+    // (How the game puts the two together.)
+    const joined = SkinBuilder.join(b, buildPerson(person, lod, info)).toGeometry();
+    for (const name of Object.keys(loose.attributes)) assert.deepEqual(joined.attributes[name].array, loose.attributes[name].array, `${faction} lod ${lod}: ${name}, joined`);
+    assert.deepEqual(joined.index.array, loose.index.array, `${faction} lod ${lod}: triangles, joined`);
   }
 });

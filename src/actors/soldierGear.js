@@ -501,26 +501,9 @@ export function starDecal(b, c, n, size) {
     const p = c.clone().addScaledVector(X, Math.sin(a) * rr).addScaledVector(Y, Math.cos(a) * rr);
     b.vertex(p.x, p.y, p.z, n.x, n.y, n.z, 0, 0);
   }
-  for (let i = 1; i <= 10; i++) b.idx.push(base, base + i + 1, base + i);
-  // Wind toward the normal.
-  const P = b.pos,
-    k = b.idx.length - 30;
-  for (let t = k; t < b.idx.length; t += 3) {
-    const [i, j, m] = [b.idx[t], b.idx[t + 1], b.idx[t + 2]];
-    const ax = P[j * 3] - P[i * 3],
-      ay = P[j * 3 + 1] - P[i * 3 + 1],
-      az = P[j * 3 + 2] - P[i * 3 + 2];
-    const bx = P[m * 3] - P[i * 3],
-      by = P[m * 3 + 1] - P[i * 3 + 1],
-      bz = P[m * 3 + 2] - P[i * 3 + 2];
-    const cx = ay * bz - az * by,
-      cy = az * bx - ax * bz,
-      cz = ax * by - ay * bx;
-    if (cx * n.x + cy * n.y + cz * n.z < 0) {
-      b.idx[t + 1] = m;
-      b.idx[t + 2] = j;
-    }
-  }
+  // (Seen from outside X runs to the right and Y up, so round from the top
+  // the points go clockwise.)
+  for (let i = 1; i <= 10; i++) b.tri(base, base + i + 1, base + i);
 }
 
 // Helmet net: a lattice of cords over the dome, its edge tucked under the rim,
@@ -869,7 +852,8 @@ export function filled(b, f, { x = 0, y = 0, z = 0, w, h, d, r = 0.01, rt = 0.00
   if (!lod) rows.push([-lerp(from, h, 0.62), 1, 0]);
   rows.push([rb - h, 1, 0]);
   if (!lod) rows.push([0.29 * rb - h, 1 - (0.29 * rb) / d, 0.29 * rb]);
-  rows.push([-h, (d - rb) / d, rb], [-h, 0, rb]);
+  if (!lod) rows.push([-h, (d - rb) / d, rb]);
+  rows.push([-h, 0, rb]);
   const us = plan.map((_, i) => i),
     vs = rows.map((_, j) => j);
   b.grid(
@@ -1185,6 +1169,7 @@ function spadeBlade(b, f, { w, h, t = 0.014, back = 0.004, v0 = 0.45, tip = 0.12
     {
       center: f.point(0, -h * 0.5, back + t / 2),
       wrapU: true,
+      thin: !lod,
       uv: uv ? (i, j) => [lerp(uv[0], uv[2], 0.5 + 0.5 * se(Math.cos(us[i]), 0.4)), lerp(uv[1], uv[3], vs[j])] : null,
     },
   );
@@ -1490,6 +1475,7 @@ export function softBag(b, f, { w, h, d, neck = 1, boxy = 0.4, sag = 0.35, seed 
     {
       center: f.point(0, -h * 0.55, d * 0.5),
       wrapU: true,
+      thin: !lod && { gap: 0.06 },
       // Unrolled into its painted cloth: from the middle of the wearer's left
       // side round the outside to the middle of his right (the half against
       // his back, never seen, gets the same cloth mirrored).

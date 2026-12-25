@@ -185,56 +185,58 @@ function weaponKit(o, belt, role) {
 function infantry(o, { recon = false } = {}) {
   const lod = o.lod;
   const b = o.b;
-  const jacket = recon ? o.pick(['M41', 'M41', 'M43']) : o.pick(['M41', 'M41', 'M41', 'M41', 'M43', 'shirt', 'shirt']);
-  const rolled = jacket === 'shirt' && o.chance(0.6);
-  o.dirt = 0.3 + 0.5 * o.r();
-  const trouserC = o.shade(US.trousers, 0.06);
-  o.trousers({ color: trouserC, style: 'straight', end: 0.552, blouse: 0.004, seatTop: jacket === 'shirt' ? 1.075 : 1.06, waistband: jacket === 'shirt' });
   const beltY = 1.07;
-  const shirtC = o.shade(US.shirt, 0.05);
-  if (jacket === 'M41') {
-    const c = o.shade(US.jacketM41, 0.05, o.r() * 0.25);
-    o.torso({ hem: 0.785, belt: beltY - 0.03, cinch: 0.007, blouse: 0.008, flare: 0.012, grow: 0.01, placket: true, placketTop: 1.38 }, { color: c, cell: CELL.cotton });
-    o.collar('open', c, { cell: CELL.cotton, open: 1.385, lapel: 0.052, tip: [0.066, 1.435], shirt: shirtC });
-    o.sleeves({ color: c, cell: CELL.cotton, cuff: 'band', bulk: 0.004 });
-    // Slanted hand-warmer pocket flaps and the button flap over the zipper.
-    b.material(CELL.cotton);
-    for (const s of [-1, 1]) o.patch(s * 0.105, 0.94, 0.15, 0.022, { thick: 0.004, bulge: 0.002, color: c, tilt: s * -0.5 });
-    o.buttons([[0.012, 1.19], [0.012, 1.28], [0.012, 1.37]], { color: 0x5c5640, r: 0.0075 });
-    o.shoulderStraps({ color: c, w: 0.044, end: 'point', button: 0x5c5640 });
-  } else if (jacket === 'M43') {
-    const c = o.shade(US.jacketM43, 0.06, o.r() * 0.2);
-    o.torso({ hem: 0.74, belt: beltY - 0.03, cinch: 0.008, blouse: 0.01, flare: 0.016, grow: 0.011, placket: true, folds: 1.2 }, { color: c, cell: CELL.cotton });
-    o.collar('open', c, { cell: CELL.cotton, open: 1.4, lapel: 0.05, tip: [0.066, 1.44], shirt: shirtC });
-    o.sleeves({ color: c, cell: CELL.cotton, cuff: 'band', bulk: 0.005 });
-    b.material(CELL.cotton);
-    for (const s of [-1, 1]) {
-      o.pocket(s * 0.085, 1.4, 0.11, 0.13, { color: c, flapH: 0.045, button: 0x5a553e });
-      o.pocket(s * 0.1, 0.99, 0.15, 0.17, { color: c, flapH: 0.05, button: 0x5a553e });
+  o.clothes(() => {
+    const jacket = recon ? o.pick(['M41', 'M41', 'M43']) : o.pick(['M41', 'M41', 'M41', 'M41', 'M43', 'shirt', 'shirt']);
+    const rolled = jacket === 'shirt' && o.chance(0.6);
+    o.dirt = 0.3 + 0.5 * o.r();
+    const trouserC = o.shade(US.trousers, 0.06);
+    o.trousers({ color: trouserC, style: 'straight', end: 0.552, blouse: 0.004, seatTop: jacket === 'shirt' ? 1.075 : 1.06, waistband: jacket === 'shirt' });
+    const shirtC = o.shade(US.shirt, 0.05);
+    if (jacket === 'M41') {
+      const c = o.shade(US.jacketM41, 0.05, o.r() * 0.25);
+      o.torso({ hem: 0.785, belt: beltY - 0.03, cinch: 0.007, blouse: 0.008, flare: 0.012, grow: 0.01, placket: true, placketTop: 1.38 }, { color: c, cell: CELL.cotton });
+      o.collar('open', c, { cell: CELL.cotton, open: 1.385, lapel: 0.052, tip: [0.066, 1.435], shirt: shirtC });
+      o.sleeves({ color: c, cell: CELL.cotton, cuff: 'band', bulk: 0.004 });
+      // Slanted hand-warmer pocket flaps and the button flap over the zipper.
+      b.material(CELL.cotton);
+      for (const s of [-1, 1]) o.patch(s * 0.105, 0.94, 0.15, 0.022, { thick: 0.004, bulge: 0.002, color: c, tilt: s * -0.5 });
+      o.buttons([[0.012, 1.19], [0.012, 1.28], [0.012, 1.37]], { color: 0x5c5640, r: 0.0075 });
+      o.shoulderStraps({ color: c, w: 0.044, end: 'point', button: 0x5c5640 });
+    } else if (jacket === 'M43') {
+      const c = o.shade(US.jacketM43, 0.06, o.r() * 0.2);
+      o.torso({ hem: 0.74, belt: beltY - 0.03, cinch: 0.008, blouse: 0.01, flare: 0.016, grow: 0.011, placket: true, folds: 1.2 }, { color: c, cell: CELL.cotton });
+      o.collar('open', c, { cell: CELL.cotton, open: 1.4, lapel: 0.05, tip: [0.066, 1.44], shirt: shirtC });
+      o.sleeves({ color: c, cell: CELL.cotton, cuff: 'band', bulk: 0.005 });
+      b.material(CELL.cotton);
+      for (const s of [-1, 1]) {
+        o.pocket(s * 0.085, 1.4, 0.11, 0.13, { color: c, flapH: 0.045, button: 0x5a553e });
+        o.pocket(s * 0.1, 0.99, 0.15, 0.17, { color: c, flapH: 0.05, button: 0x5a553e });
+      }
+      o.buttons([[0.01, 1.12], [0.01, 1.22], [0.01, 1.32], [0.01, 1.41]], { color: 0x5a553e });
+      o.shoulderStraps({ color: c, w: 0.044, end: 'point', button: 0x5a553e });
+    } else {
+      // The OD wool shirt tucked into the trousers.
+      o.torso({ hem: 0.99, belt: beltY - 0.03, cinch: 0.002, blouse: 0.012, flare: 0, grow: 0.006, placket: true, top: 1.49 }, { color: shirtC, cell: CELL.wool });
+      o.collar('fold', shirtC, { cell: CELL.wool });
+      o.sleeves({ color: shirtC, cell: CELL.wool, cuff: 'band', rolled });
+      b.material(CELL.wool);
+      for (const s of [-1, 1]) o.pocket(s * 0.08, 1.4, 0.11, 0.125, { color: shirtC, flapH: 0.04, button: 0x7a6a4e, flapShape: 'point' });
+      o.buttons([[0.0, 1.13], [0.0, 1.21], [0.0, 1.29], [0.0, 1.37], [0.0, 1.44]], { color: 0x7a6a4e, r: 0.006 });
     }
-    o.buttons([[0.01, 1.12], [0.01, 1.22], [0.01, 1.32], [0.01, 1.41]], { color: 0x5a553e });
-    o.shoulderStraps({ color: c, w: 0.044, end: 'point', button: 0x5a553e });
-  } else {
-    // The OD wool shirt tucked into the trousers.
-    o.torso({ hem: 0.99, belt: beltY - 0.03, cinch: 0.002, blouse: 0.012, flare: 0, grow: 0.006, placket: true, top: 1.49 }, { color: shirtC, cell: CELL.wool });
-    o.collar('fold', shirtC, { cell: CELL.wool });
-    o.sleeves({ color: shirtC, cell: CELL.wool, cuff: 'band', rolled });
-    b.material(CELL.wool);
-    for (const s of [-1, 1]) o.pocket(s * 0.08, 1.4, 0.11, 0.125, { color: shirtC, flapH: 0.04, button: 0x7a6a4e, flapShape: 'point' });
-    o.buttons([[0.0, 1.13], [0.0, 1.21], [0.0, 1.29], [0.0, 1.37], [0.0, 1.44]], { color: 0x7a6a4e, r: 0.006 });
-  }
-  // Division patch on the left shoulder (1st, 4th, 29th, 90th divisions).
-  if (o.chance(0.65)) {
-    const div = o.pick(['1st', '29th', '4th', '90th']);
-    divisionPatch(o, div);
-  }
-  // Rank on both sleeves: a sergeant, or by his number a private first class
-  // or a corporal.
-  if (o.chance(0.15)) chevrons(o, 3);
-  else if (!rolled && hash1(o.variant * 5.1 + 2) < 0.4) chevrons(o, hash1(o.variant * 2.7) < 0.7 ? 1 : 2);
-  // Leggings and service shoes.
-  o.leggings({ color: o.shade(US.leggings, 0.06, o.r() * 0.2) });
-  o.shoes({ color: o.shade(US.shoes, 0.08), sole: US.sole, suede: true, toeCap: true, rubber: true, laceTo: 4 });
+    // Division patch on the left shoulder (1st, 4th, 29th, 90th divisions).
+    if (o.chance(0.65)) {
+      const div = o.pick(['1st', '29th', '4th', '90th']);
+      divisionPatch(o, div);
+    }
+    // Rank on both sleeves: a sergeant, or by his number a private first class
+    // or a corporal.
+    if (o.chance(0.15)) chevrons(o, 3);
+    else if (!rolled && hash1(o.variant * 5.1 + 2) < 0.4) chevrons(o, hash1(o.variant * 2.7) < 0.7 ? 1 : 2);
+    // Leggings and service shoes.
+    o.leggings({ color: o.shade(US.leggings, 0.06, o.r() * 0.2) });
+    o.shoes({ color: o.shade(US.shoes, 0.08), sole: US.sole, suede: true, toeCap: true, rubber: true, laceTo: 4 });
+  });
   // Belt.
   const role = o.role;
   const kind = role === 'mg' ? 'BAR' : role === 'rifle' || role === 'at' ? 'cartridge' : 'pistol';
@@ -307,45 +309,47 @@ function infantry(o, { recon = false } = {}) {
 function paratrooper(o) {
   const lod = o.lod;
   const b = o.b;
-  o.dirt = 0.4 + 0.5 * o.r();
-  const jc = o.shade(US.jump, 0.05, o.r() * 0.2);
-  const reinforced = o.chance(0.6);
-  // M1942 jump trousers bloused over the boots, with cargo pockets.
-  o.trousers({ color: jc, cell: CELL.cotton, style: 'jump', end: 0.645, blouse: 0.013, seatTop: 1.06, bulk: 0.008 });
-  o.thighPockets({ color: jc, cell: CELL.cotton, metal: US.metal });
-  // Knee patches of OD 7 canvas.
-  if (reinforced) o.kneePatches({ color: US.reinforce, cell: CELL.duck, s0: 0.345, s1: 0.482, half: 0.8 });
-  o.torso({ hem: 0.8, belt: 1.04, cinch: 0.008, blouse: 0.014, flare: 0.016, grow: 0.012, placket: true, folds: 1.3 }, { color: jc, cell: CELL.cotton });
-  o.collar('fold', jc, { cell: CELL.cotton });
-  o.sleeves({ color: jc, cell: CELL.cotton, cuff: 'band', bulk: 0.006, wide: 0.004 });
-  // Slanted chest and hip pockets with snap flaps.
-  b.material(CELL.cotton);
-  for (const s of [-1, 1]) {
-    o.pocket(s * 0.088, 1.405, 0.125, 0.15, { color: jc, flapH: 0.046, button: US.metal, tilt: s * 0.3, fill: 0.011 });
-    o.pocket(s * 0.105, 1.005, 0.15, 0.17, { color: jc, flapH: 0.05, button: US.metal, tilt: s * 0.18, fill: 0.014 });
-  }
-  if (reinforced) o.elbowPatches({ color: US.reinforce });
-  // Flag on the right shoulder, 101st Airborne eagle on the left.
-  if (lod === 0) {
-    const f = o.sleeveOn(1, 0.085);
-    const bar = (x0, y0, x1, y1, c, lift, thick = false) => o.sew(f, [[x0, y1], [x0, y0]], [[x1, y1], [x1, y0]], c, { lift, thick });
-    // (Printed cotton, 5 x 9 cm.)
-    bar(-0.043, -0.0245, 0.043, 0.0245, 0xb8b2a2, 0.0018, true);
-    for (let k = 0; k < 4; k++) bar(-0.043, 0.0208 - k * 0.0138, 0.043, 0.0245 - k * 0.0138 + 0.002, 0x93302a, 0.0028);
-    bar(-0.043, -0.002, -0.007, 0.0245, 0x2a3558, 0.0036);
-    for (const [x, y] of [[-0.036, 0.018], [-0.025, 0.018], [-0.014, 0.018], [-0.0305, 0.011], [-0.0195, 0.011], [-0.036, 0.004], [-0.025, 0.004], [-0.014, 0.004]]) bar(x - 0.0014, y - 0.0014, x + 0.0014, y + 0.0014, 0xb8b2a2, 0.0044);
-    // The eagle's white head with its yellow beak on a black shield, the
-    // "Airborne" tab over it.
-    const e = o.sleeveOn(-1, 0.08);
-    o.sew(e, [[-0.024, 0.026], [-0.027, 0.0], [-0.022, -0.022], [0, -0.036]], [[0.024, 0.026], [0.027, 0.0], [0.022, -0.022], [0, -0.036]], 0x17171a, { thick: true });
-    o.sew(e, [[-0.008, 0.019], [-0.015, 0.011], [-0.013, 0.0], [-0.006, -0.012], [-0.002, -0.02]], [[0.007, 0.018], [0.012, 0.012], [0.012, 0.004], [0.013, -0.01], [0.004, -0.02]], 0xd2cebf, { lift: 0.0026 });
-    o.sew(e, [[-0.013, 0.0075], [-0.021, 0.002], [-0.019, -0.004]], [[-0.013, 0.0075], [-0.012, 0.0015], [-0.013, -0.001]], 0xc09a38, { lift: 0.003 });
-    o.sew(e, [[-0.026, 0.0375], [-0.026, 0.0285]], [[0.026, 0.0375], [0.026, 0.0285]], 0x17171a, { thick: true });
-    o.sew(e, [[-0.02, 0.0348], [-0.02, 0.0312]], [[0.02, 0.0348], [0.02, 0.0312]], 0xb09040, { lift: 0.0024 });
-  }
-  // Corcoran jump boots: 10 in. russet leather, laced all the way up the
-  // front through twelve pairs of eyelets, toe cap, rubber heel.
-  o.shoes({ color: o.shade(US.jumpBoots, 0.06), sole: US.sole, high: 0.305, gloss: 0.35, laces: 12, laceColor: 0x2a1c12, toeCap: true, rubber: true });
+  o.clothes(() => {
+    o.dirt = 0.4 + 0.5 * o.r();
+    const jc = o.shade(US.jump, 0.05, o.r() * 0.2);
+    const reinforced = o.chance(0.6);
+    // M1942 jump trousers bloused over the boots, with cargo pockets.
+    o.trousers({ color: jc, cell: CELL.cotton, style: 'jump', end: 0.645, blouse: 0.013, seatTop: 1.06, bulk: 0.008 });
+    o.thighPockets({ color: jc, cell: CELL.cotton, metal: US.metal });
+    // Knee patches of OD 7 canvas.
+    if (reinforced) o.kneePatches({ color: US.reinforce, cell: CELL.duck, s0: 0.345, s1: 0.482, half: 0.8 });
+    o.torso({ hem: 0.8, belt: 1.04, cinch: 0.008, blouse: 0.014, flare: 0.016, grow: 0.012, placket: true, folds: 1.3 }, { color: jc, cell: CELL.cotton });
+    o.collar('fold', jc, { cell: CELL.cotton });
+    o.sleeves({ color: jc, cell: CELL.cotton, cuff: 'band', bulk: 0.006, wide: 0.004 });
+    // Slanted chest and hip pockets with snap flaps.
+    b.material(CELL.cotton);
+    for (const s of [-1, 1]) {
+      o.pocket(s * 0.088, 1.405, 0.125, 0.15, { color: jc, flapH: 0.046, button: US.metal, tilt: s * 0.3, fill: 0.011 });
+      o.pocket(s * 0.105, 1.005, 0.15, 0.17, { color: jc, flapH: 0.05, button: US.metal, tilt: s * 0.18, fill: 0.014 });
+    }
+    if (reinforced) o.elbowPatches({ color: US.reinforce });
+    // Flag on the right shoulder, 101st Airborne eagle on the left.
+    if (lod === 0) {
+      const f = o.sleeveOn(1, 0.085);
+      const bar = (x0, y0, x1, y1, c, lift, thick = false) => o.sew(f, [[x0, y1], [x0, y0]], [[x1, y1], [x1, y0]], c, { lift, thick });
+      // (Printed cotton, 5 x 9 cm.)
+      bar(-0.043, -0.0245, 0.043, 0.0245, 0xb8b2a2, 0.0018, true);
+      for (let k = 0; k < 4; k++) bar(-0.043, 0.0208 - k * 0.0138, 0.043, 0.0245 - k * 0.0138 + 0.002, 0x93302a, 0.0028);
+      bar(-0.043, -0.002, -0.007, 0.0245, 0x2a3558, 0.0036);
+      for (const [x, y] of [[-0.036, 0.018], [-0.025, 0.018], [-0.014, 0.018], [-0.0305, 0.011], [-0.0195, 0.011], [-0.036, 0.004], [-0.025, 0.004], [-0.014, 0.004]]) bar(x - 0.0014, y - 0.0014, x + 0.0014, y + 0.0014, 0xb8b2a2, 0.0044);
+      // The eagle's white head with its yellow beak on a black shield, the
+      // "Airborne" tab over it.
+      const e = o.sleeveOn(-1, 0.08);
+      o.sew(e, [[-0.024, 0.026], [-0.027, 0.0], [-0.022, -0.022], [0, -0.036]], [[0.024, 0.026], [0.027, 0.0], [0.022, -0.022], [0, -0.036]], 0x17171a, { thick: true });
+      o.sew(e, [[-0.008, 0.019], [-0.015, 0.011], [-0.013, 0.0], [-0.006, -0.012], [-0.002, -0.02]], [[0.007, 0.018], [0.012, 0.012], [0.012, 0.004], [0.013, -0.01], [0.004, -0.02]], 0xd2cebf, { lift: 0.0026 });
+      o.sew(e, [[-0.013, 0.0075], [-0.021, 0.002], [-0.019, -0.004]], [[-0.013, 0.0075], [-0.012, 0.0015], [-0.013, -0.001]], 0xc09a38, { lift: 0.003 });
+      o.sew(e, [[-0.026, 0.0375], [-0.026, 0.0285]], [[0.026, 0.0375], [0.026, 0.0285]], 0x17171a, { thick: true });
+      o.sew(e, [[-0.02, 0.0348], [-0.02, 0.0312]], [[0.02, 0.0348], [0.02, 0.0312]], 0xb09040, { lift: 0.0024 });
+    }
+    // Corcoran jump boots: 10 in. russet leather, laced all the way up the
+    // front through twelve pairs of eyelets, toe cap, rubber heel.
+    o.shoes({ color: o.shade(US.jumpBoots, 0.06), sole: US.sole, high: 0.305, gloss: 0.35, laces: 12, laceColor: 0x2a1c12, toeCap: true, rubber: true });
+  });
   // Pistol belt, suspenders, pouches, holster, canteen, first aid on the suspenders.
   const beltY = 1.07;
   o.belt(beltY, 0.057, { color: US.web, cell: CELL.webbing });
@@ -372,46 +376,48 @@ function paratrooper(o) {
 function tanker(o) {
   const lod = o.lod;
   const b = o.b;
-  o.dirt = 0.25 + 0.4 * o.r();
-  const coveralls = o.chance(0.4);
-  // Canvas leggings over the trousers on some (laced over them, so the legs are bloused).
-  const leggings = !coveralls && o.chance(0.5);
-  o.info.headgear = 'tank';
-  if (coveralls) {
-    const c = o.shade(US.hbt, 0.06, o.r() * 0.2);
-    o.trousers({ color: c, cell: CELL.hbt, style: 'straight', end: 0.82, seatTop: 1.06, bulk: 0.008 });
-    o.torso({ hem: 0.785, belt: 1.04, cinch: 0.008, blouse: 0.012, flare: 0.004, grow: 0.012, placket: true }, { color: c, cell: CELL.hbt });
-    o.collar('fold', c, { cell: CELL.hbt });
-    o.sleeves({ color: c, cell: CELL.hbt, cuff: 'band', bulk: 0.007 });
-    for (const s of [-1, 1]) o.pocket(s * 0.085, 1.4, 0.12, 0.14, { color: c, flapH: 0.042, button: 0x3a3a30 });
-    o.buttons([[0, 1.12], [0, 1.22], [0, 1.32], [0, 1.42]], { color: 0x3a3a30, r: 0.007 });
-  } else {
-    o.trousers({ color: o.shade(US.trousers, 0.06), style: 'straight', end: leggings ? 0.552 : 0.82, blouse: leggings ? 0.004 : 0, seatTop: 1.06, waistband: true });
-    const c = o.shade(US.tankJacket, 0.05, o.r() * 0.2);
-    // Winter combat jacket: zipped, knit collar, cuffs and waistband.
-    o.torso({ hem: 0.93, belt: 1.0, cinch: 0.0, blouse: 0.012, flare: 0, grow: 0.014, placket: true, folds: 1, loose: true }, { color: c, cell: CELL.cotton });
-    b.material(CELL.knit);
-    b.paint(US.knit);
-    if (lod < 2) {
-      o.b.part();
-      // Knit waistband.
-      o.belt(0.99, 0.065, { color: US.knit, cell: CELL.knit, thick: 0.012 });
+  o.clothes(() => {
+    o.dirt = 0.25 + 0.4 * o.r();
+    const coveralls = o.chance(0.4);
+    // Canvas leggings over the trousers on some (laced over them, so the legs are bloused).
+    const leggings = !coveralls && o.chance(0.5);
+    o.info.headgear = 'tank';
+    if (coveralls) {
+      const c = o.shade(US.hbt, 0.06, o.r() * 0.2);
+      o.trousers({ color: c, cell: CELL.hbt, style: 'straight', end: 0.82, seatTop: 1.06, bulk: 0.008 });
+      o.torso({ hem: 0.785, belt: 1.04, cinch: 0.008, blouse: 0.012, flare: 0.004, grow: 0.012, placket: true }, { color: c, cell: CELL.hbt });
+      o.collar('fold', c, { cell: CELL.hbt });
+      o.sleeves({ color: c, cell: CELL.hbt, cuff: 'band', bulk: 0.007 });
+      for (const s of [-1, 1]) o.pocket(s * 0.085, 1.4, 0.12, 0.14, { color: c, flapH: 0.042, button: 0x3a3a30 });
+      o.buttons([[0, 1.12], [0, 1.22], [0, 1.32], [0, 1.42]], { color: 0x3a3a30, r: 0.007 });
+    } else {
+      o.trousers({ color: o.shade(US.trousers, 0.06), style: 'straight', end: leggings ? 0.552 : 0.82, blouse: leggings ? 0.004 : 0, seatTop: 1.06, waistband: true });
+      const c = o.shade(US.tankJacket, 0.05, o.r() * 0.2);
+      // Winter combat jacket: zipped, knit collar, cuffs and waistband.
+      o.torso({ hem: 0.93, belt: 1.0, cinch: 0.0, blouse: 0.012, flare: 0, grow: 0.014, placket: true, folds: 1, loose: true }, { color: c, cell: CELL.cotton });
+      b.material(CELL.knit);
+      b.paint(US.knit);
+      if (lod < 2) {
+        o.b.part();
+        // Knit waistband.
+        o.belt(0.99, 0.065, { color: US.knit, cell: CELL.knit, thick: 0.012 });
+      }
+      o.collar('knit', US.knit, { cell: CELL.knit });
+      o.sleeves({ color: c, cell: CELL.cotton, cuff: 'knit', bulk: 0.008, cuffColor: US.knit });
+      // The zipper, its slide near the top.
+      o.patch(0, 1.2, 0.011, 0.5, { color: 0x4e4838, cell: CELL.metal, thick: 0.005, bulge: 0.0005, edge: 0.002 });
+      if (lod === 0) {
+        const f = o.onFrame(0, 1.438);
+        b.bones(rigidAt(f));
+        b.paint(0x6a6450);
+        f.box(b, 0, 0, 0.0015, 0.0085, 0.012, 0.004, { r: 0.001 });
+        f.box(b, 0, -0.016, 0.0015, 0.005, 0.022, 0.0015, { r: 0.0005 });
+      }
+      for (const s of [-1, 1]) o.patch(s * 0.11, 1.08, 0.025, 0.15, { color: c, thick: 0.004, bulge: 0.002, tilt: s * 0.35 });
     }
-    o.collar('knit', US.knit, { cell: CELL.knit });
-    o.sleeves({ color: c, cell: CELL.cotton, cuff: 'knit', bulk: 0.008, cuffColor: US.knit });
-    // The zipper, its slide near the top.
-    o.patch(0, 1.2, 0.011, 0.5, { color: 0x4e4838, cell: CELL.metal, thick: 0.005, bulge: 0.0005, edge: 0.002 });
-    if (lod === 0) {
-      const f = o.onFrame(0, 1.438);
-      b.bones(rigidAt(f));
-      b.paint(0x6a6450);
-      f.box(b, 0, 0, 0.0015, 0.0085, 0.012, 0.004, { r: 0.001 });
-      f.box(b, 0, -0.016, 0.0015, 0.005, 0.022, 0.0015, { r: 0.0005 });
-    }
-    for (const s of [-1, 1]) o.patch(s * 0.11, 1.08, 0.025, 0.15, { color: c, thick: 0.004, bulge: 0.002, tilt: s * 0.35 });
-  }
-  o.shoes({ color: o.shade(US.shoes, 0.08), sole: US.sole, suede: true, toeCap: true, rubber: true, laceTo: 4 });
-  if (leggings) o.leggings({ color: o.shade(US.leggings, 0.06) });
+    o.shoes({ color: o.shade(US.shoes, 0.08), sole: US.sole, suede: true, toeCap: true, rubber: true, laceTo: 4 });
+    if (leggings) o.leggings({ color: o.shade(US.leggings, 0.06) });
+  });
   // Pistol: M3 shoulder holster under the left arm, or on a pistol belt.
   // (No pistol, no holster: neither the shoulder rig nor the one on the belt.)
   const pistol = o.carries('pistol', true);

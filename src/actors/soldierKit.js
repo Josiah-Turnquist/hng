@@ -50,7 +50,7 @@ export class Outfit {
     this.lod = lod;
     this.role = role;
     this.rng = rng;
-    this.b = new SkinBuilder(1);
+    this.b = new SkinBuilder(1, true);
     this.b.lowPoly = lod === 2;
     this.b.lod = lod;
     this.g = null;
@@ -99,6 +99,38 @@ export class Outfit {
     // Faded cloth: greyer and a little lighter (a mid grey, so it doesn't wash out).
     if (fade) c.lerp(new THREE.Color(0.3, 0.29, 0.26), fade);
     return c;
+  }
+
+  // The clothes: what every man of his army, class and variant wears, whatever
+  // his weapon and whatever he carries. fn builds them, and returns what the
+  // rest of the kit needs to know of them. It must not ask for either (role,
+  // carry). They are built once: the next man of the same kind gets the same
+  // points, already dirtied, shaded by the body and by each other, and only
+  // the gear put on over them is new (finish).
+  clothes(fn) {
+    if (!this.bakes) return fn();
+    const b = this.b;
+    const kept = CLOTHES.get(this.key);
+    if (!kept) {
+      const value = fn();
+      const state = {};
+      for (const k of CLOTHES_STATE) state[k] = this[k];
+      // (What is put on over them is noted on the garment: these are the notes so far.)
+      if (this.g) state.g = { ...this.g, over: this.g.over?.slice() };
+      const { cell, gloss, weights, primId } = b;
+      this.under = { n: b.count, ni: b.ni, split: [], value, state, info: { ...this.info }, b: { cell, gloss, weights, primId, color: b.color.clone(), noShadow: new Set(b.noShadow), under: new Set(b.under) } };
+      return value;
+    }
+    this.under = kept;
+    b.take(kept);
+    whole(kept.col, b.col);
+    Object.assign(this, kept.state);
+    if (this.g) this.g = { ...this.g, over: this.g.over?.slice() };
+    Object.assign(this.info, kept.info);
+    Object.assign(b, kept.b, { color: kept.b.color.clone(), noShadow: new Set(kept.b.noShadow), under: new Set(kept.b.under) });
+    // (The draws they took, so that what follows draws what it always did.)
+    for (let i = 0; i < this.draws; i++) this.rng();
+    return kept.value;
   }
 
   // ---- torso piece -------------------------------------------------------
@@ -592,7 +624,7 @@ export class Outfit {
       b.paint(hasButton === true ? buttonColor : hasButton);
       b.bones(rigidAt(f));
       b.part(false);
-      if (this.lod) f.box(b, 0, -flapH * 0.24, 0.002, 0.012, 0.012, 0.003);
+      if (this.lod) f.box(b, 0, -flapH * 0.24, 0.002, 0.012, 0.012, 0.003, { r: 0.0003, seg: [4, 3] });
       else button(b, f, 0, -flapH * (flapShape === 'straight' ? 0.18 : 0.26), over * 0.2 + 0.0002, 0.0078, { h: 0.0036, seg: 9 });
     }
   }
@@ -609,7 +641,7 @@ export class Outfit {
       b.bones(rigidAt(f));
       // (Casting none of its own: round so small a thing it would be a blot.)
       b.part(false);
-      if (this.lod === 1) f.box(b, 0, 0, 0, r * 1.8, r * 1.8, 0.004, { r: 0.0015 });
+      if (this.lod === 1) f.box(b, 0, 0, 0, r * 1.8, r * 1.8, 0.004, { r: 0.0004, seg: [4, 3] });
       else button(b, f, 0, 0, -0.0005, r, { h: 0.004, seg: 9 });
     }
   }
@@ -774,73 +806,149 @@ export class Outfit {
   // seat and front from lying prone, faded shoulders; leather scuffed.
   weather(level = 0.5, { mud = new THREE.Color(0.11, 0.085, 0.06), dust = new THREE.Color(0.36, 0.32, 0.25) } = {}) {
     const b = this.b;
-    const c2 = new THREE.Color();
-    const grime = new THREE.Color(0.05, 0.045, 0.035);
+    const { pos: P, nor: N, col: C, mat } = b;
     const seed = this.variant * 3.7;
-    b.recolor((x, y, z, nx, ny, nz, col, cell) => {
-      if (cell === CELL.skin || cell === CELL.face || cell === CELL.metal) return;
-      const n = noise3(x * 40 + seed, y * 40, z * 40); // blotches
+    // One point's color toward another, by k.
+    let i3 = 0;
+    const toward = (r, g, bl, k) => {
+      C[i3] += (r - C[i3]) * k;
+      C[i3 + 1] += (g - C[i3 + 1]) * k;
+      C[i3 + 2] += (bl - C[i3 + 2]) * k;
+    };
+    // (The clothes, if kept, are dirty already.)
+    for (let i = this.under?.col ? this.under.n : 0; i < b.count; i++) {
+      const cell = mat[i * 2];
+      if (cell === CELL.skin || cell === CELL.face || cell === CELL.metal) continue;
+      i3 = i * 3;
+      const x = P[i3],
+        y = P[i3 + 1],
+        z = P[i3 + 2],
+        nx = N[i3],
+        ny = N[i3 + 1],
+        nz = N[i3 + 2];
       const n2 = noise3(x * 9, y * 9 + seed, z * 9); // patches
-      const n3 = noise3(x * 3 + seed, y * 3, z * 3 - seed); // whole panels
+      const n = y < 0.7 ? noise3(x * 40 + seed, y * 40, z * 40) : 0; // blotches (of mud and dust, low down)
       const leather = cell === CELL.leather,
         suede = cell === CELL.suede;
       const cloth = !leather && !suede && cell !== CELL.paint;
       // Mud: wet earth splashed round the soles and up the boots, leggings and
       // trouser bottoms (to ~30 cm).
-      const mudH = 1 - smooth01(0.03, 0.2 + 0.08 * n2, y);
-      const mudAmt = mudH * smooth01(0.42, 0.72, n + (n2 - 0.5) * 0.6) * (0.4 + 0.6 * level);
-      // (Leather less: the material adds caked mud round the welts per pixel.)
-      if (mudAmt > 0) col.lerp(mud, Math.min(0.9, mudAmt) * (leather ? 0.2 : 0.6));
+      if (y < 0.29) {
+        const mudH = 1 - smooth01(0.03, 0.2 + 0.08 * n2, y);
+        const mudAmt = mudH * smooth01(0.42, 0.72, n + (n2 - 0.5) * 0.6) * (0.4 + 0.6 * level);
+        // (Leather less: the material adds caked mud round the welts per pixel.)
+        if (mudAmt > 0) toward(mud.r, mud.g, mud.b, Math.min(0.9, mudAmt) * (leather ? 0.2 : 0.6));
+      }
       // Dry dust from the ground to the knees, thinner higher up (Normandy,
       // June to August); the knees from kneeling, the elbows, the thighs and
       // the belly from lying prone.
-      let d = (1 - smooth01(0.05, 0.62, y + (n2 - 0.5) * 0.12)) * (0.35 + 0.65 * level) * (0.6 + 0.6 * n);
-      d += Math.exp(-(((y - 0.5) / 0.06) ** 2)) * (nz < -0.2 ? 1 : 0.25) * 0.7 * level * (0.6 + 0.6 * n2);
+      let d = 0;
+      if (y < 0.7) {
+        d = (1 - smooth01(0.05, 0.62, y + (n2 - 0.5) * 0.12)) * (0.35 + 0.65 * level) * (0.6 + 0.6 * n);
+        if (y > 0.3) d += Math.exp(-(((y - 0.5) / 0.06) ** 2)) * (nz < -0.2 ? 1 : 0.25) * 0.7 * level * (0.6 + 0.6 * n2);
+      }
       if (nz < -0.3 && y < 1.35 && y > 0.6) d += 0.18 * level * (0.4 + n2);
-      d += Math.exp(-(((y - 1.12) / 0.07) ** 2)) * (Math.abs(x) > 0.16 ? 1 : 0) * 0.45 * level * (0.6 + 0.6 * n2);
+      if (y > 0.88 && y < 1.36 && Math.abs(x) > 0.16) d += Math.exp(-(((y - 1.12) / 0.07) ** 2)) * 0.45 * level * (0.6 + 0.6 * n2);
       d = Math.min(0.8, d);
       // (Linear-space blends: a little dust already greys black leather.)
-      if (d > 0) col.lerp(dust, d * (leather ? 0.12 : suede ? 0.25 : 0.45));
+      if (d > 0) toward(dust.r, dust.g, dust.b, d * (leather ? 0.12 : suede ? 0.25 : 0.45));
       if (cloth) {
         // Sun-faded shoulders and upper back: lighter and greyer.
-        const sun = smooth01(0.2, 0.9, ny) * smooth01(1.15, 1.45, y);
+        const sun = y > 1.15 ? smooth01(0.2, 0.9, ny) * smooth01(1.15, 1.45, y) : 0;
         if (sun > 0) {
-          const L = col.r * 0.3 + col.g * 0.59 + col.b * 0.11;
-          col.lerp(c2.setRGB(L, L, L), 0.15 * sun).multiplyScalar(1 + 0.18 * sun * (0.5 + level));
+          const L = C[i3] * 0.3 + C[i3 + 1] * 0.59 + C[i3 + 2] * 0.11;
+          toward(L, L, L, 0.15 * sun);
+          const f = 1 + 0.18 * sun * (0.5 + level);
+          C[i3] *= f;
+          C[i3 + 1] *= f;
+          C[i3 + 2] *= f;
         }
         // Sweat and grime: under the arms, the collar, the small of the back.
-        const ax = Math.abs(x);
-        const pit = Math.exp(-(((y - 1.3) / 0.06) ** 2)) * smooth01(0.11, 0.15, ax) * (1 - smooth01(0.2, 0.24, ax));
-        const collar = smooth01(1.42, 1.5, y) * (ax < 0.12 ? 1 : 0);
-        const small = nz > 0.3 ? Math.exp(-(((y - 1.12) / 0.1) ** 2)) : 0;
-        const g = Math.min(0.6, (pit * 0.5 + collar * 0.3 + small * 0.25) * (0.5 + level) * (0.6 + 0.6 * n2));
-        if (g > 0) col.lerp(grime, g * 0.35);
-        // Uneven wear and fading across each garment.
-        col.multiplyScalar(0.88 + 0.24 * n3);
+        if (y > 0.75) {
+          const ax = Math.abs(x);
+          const pit = ax > 0.11 && ax < 0.24 ? Math.exp(-(((y - 1.3) / 0.06) ** 2)) * smooth01(0.11, 0.15, ax) * (1 - smooth01(0.2, 0.24, ax)) : 0;
+          const collar = smooth01(1.42, 1.5, y) * (ax < 0.12 ? 1 : 0);
+          const small = nz > 0.3 ? Math.exp(-(((y - 1.12) / 0.1) ** 2)) : 0;
+          const g = Math.min(0.6, (pit * 0.5 + collar * 0.3 + small * 0.25) * (0.5 + level) * (0.6 + 0.6 * n2));
+          if (g > 0) toward(0.05, 0.045, 0.035, g * 0.35);
+        }
+        // Uneven wear and fading across each garment (by whole panels).
+        const f = 0.88 + 0.24 * noise3(x * 3 + seed, y * 3, z * 3 - seed);
+        C[i3] *= f;
+        C[i3 + 1] *= f;
+        C[i3 + 2] *= f;
       }
       // Dusty helmet tops.
-      if (cell === CELL.paint && y > 1.7 && ny > 0.4) col.lerp(dust, 0.25 * level * (0.5 + n2));
-    });
+      if (cell === CELL.paint && y > 1.7 && ny > 0.4) toward(dust.r, dust.g, dust.b, 0.25 * level * (0.5 + n2));
+    }
   }
 
   // Baked shading: the body and the larger kit occlude the sky (armpits, the
   // inside of the arms and thighs, the crotch, under the chin and the helmet
   // brim, round pouches and packs), and close contact darkens creases.
-  // (bakes false: none of it, for the first-person arms, which are not by the
-  // body where the bind pose has them.)
-  finish(bakes = true) {
-    const spheres = [...bodySpheres(this.info.headgear), ...this.b.partSpheres()];
-    this.info.spheres = spheres;
-    if (!bakes) return { b: this.b, info: this.info };
-    // (Not too deep: the finer shadows are painted on top of it.)
-    this.b.bakeSphereAO(spheres, 0.62);
+  finish() {
+    const b = this.b;
+    // (Of the clothes, if they are shared: u.)
+    const u = this.under;
+    const nu = u ? u.n : 0;
+    const known = !!u?.col;
+    const body = bodySpheres(this.info.headgear);
+    const top = b.partSpheres(undefined, undefined, nu);
+    if (u && !known) u.spheres = b.partSpheres(undefined, undefined, 0, nu);
+    this.info.spheres = [...body, ...(u ? u.spheres : []), ...top];
+    if (!this.bakes) return { b: b.pack(), info: this.info };
+    // How much of the sky each point sees. (Not too deep: the finer shadows are
+    // painted on top of it.)
+    const n = b.count;
+    const vis = new Float32Array(n).fill(1);
+    if (u) {
+      // The clothes: what the body and their own parts hide of it is kept with
+      // them; the headgear and the gear, which differ, are added.
+      const plain = bodySpheres();
+      if (!known) {
+        u.col = halved(b.col, nu * 3);
+        b.sphereLight(vis, [...plain, ...u.spheres], 0, nu);
+        u.vis = halved(vis, nu);
+      } else whole(u.vis, vis);
+      b.sphereLight(vis, [...body.slice(plain.length), ...top], 0, nu);
+    }
+    b.sphereLight(vis.subarray(nu), this.info.spheres, nu, n);
+    b.dim(vis, 0.62);
     // (Only the cloth is split for them: straps, leather and metal are fine
     // enough, or too small to show a line.)
     const cut = (cell) => cell !== CELL.webbing && cell !== CELL.leather && cell !== CELL.metal;
-    if (this.lod < 2) this.b.bakeOutfit(this.lod ? { near: 0.032, out: 0.05, splits: 70, minEdge: 0.03, cut } : { splits: 200, cut });
-    return { b: this.b, info: this.info };
+    if (this.lod < 2) b.bakeOutfit({ ...(this.lod ? { near: 0.032, out: 0.05, splits: 70, minEdge: 0.03 } : { splits: 200 }), cut, under: u });
+    b.pack();
+    if (u && !known) {
+      // Kept for the next man of his kind. (Their points are the first of this
+      // outfit's own lists, so all but the colors costs no memory.)
+      u.idx = b.idx.subarray(0, u.ni);
+      for (const [k, w] of [['pos', 3], ['nor', 3], ['uv', 2], ['si', 4], ['sw', 4], ['mat', 2], ['prim', 1]]) u[k] = b[k].subarray(0, nu * w);
+      CLOTHES.set(this.key, u);
+    }
+    return { b, info: this.info };
   }
 }
+
+// The first n of a list of shares (0 to 1), kept in half the room. The
+// list itself is rounded the same, so that the man they were made for looks no
+// different from the next.
+function halved(list, n) {
+  const o = new Uint16Array(n);
+  for (let i = 0; i < n; i++) o[i] = Math.min(65535, list[i] * 65535 + 0.5);
+  whole(o, list);
+  return o;
+}
+function whole(o, list) {
+  for (let i = 0; i < o.length; i++) list[i] = o[i] / 65535;
+}
+
+// The clothes built so far, by army, class, variant, level of detail and print
+// (Outfit.clothes).
+const CLOTHES = new Map();
+const CLOTHES_STATE = ['dirt', 'g', 'legCut', 'legs', 'sleeveCut', 'fallAt', 'fallGap', 'draws'];
+export const clearClothes = () => CLOTHES.clear();
+export const clothesKept = () => CLOTHES.size;
 
 // ---------------------------------------------------------------------------
 // Outfit registry: each army module adds { cls: { variants, build(o) } }.
@@ -868,8 +976,12 @@ export function buildOutfit(faction, cls = 'infantry', variant = 0, lod = 0, rol
   o.carry = carry;
   // camo: the id of a print (soldierCamo.js CAMOS) the uniform is made in.
   o.camo = camo ? camoCell(camo) : null;
+  // (bakes false: no shading, for the first-person arms, which are not by the
+  // body where the bind pose has them.)
+  o.bakes = bakes;
+  o.key = `${faction}|${cls}|${v}|${lod}|${o.camo ?? ''}`;
   def.build(o);
-  const out = o.finish(bakes);
+  const out = o.finish();
   // (How many random draws the kit took: the same at every level of detail,
   // or a man's kit would change as he comes nearer. tests/kits.test.js)
   out.info.draws = o.draws;
