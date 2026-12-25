@@ -584,6 +584,8 @@ export class OnlineBattle {
     b.quaternion.premultiply(q).normalize();
     b.velocity?.applyQuaternion(q);
     b.updateDerived?.();
+    // (A bicycle or motorcycle keeps where it is in numbers of its own: told, or it puts the body back.)
+    this.driving.bodyMoved?.();
     for (const h of this.vhistory) {
       h.p.add(e);
       h.q.premultiply(q).normalize();

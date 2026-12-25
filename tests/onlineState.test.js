@@ -276,7 +276,7 @@ async function connected({ lag = 3, seed = 2 } = {}) {
 
 // Into a vehicle on the server (the browser follows), then drive it from the
 // browser: forward, left, right, forward, then stop.
-async function driveOnline(pick, { lag = +(process.env.LAG || 3), seconds = 4 } = {}) {
+async function driveOnline(pick, { lag = +(process.env.LAG || 3), seconds = 4, rolling = false } = {}) {
   const { srv, cli, pc, me, step, run, tick } = await connected({ lag });
   run(4);
   assert.ok(me.alive);
@@ -312,7 +312,8 @@ async function driveOnline(pick, { lag = +(process.env.LAG || 3), seconds = 4 } 
   const name = v.def.id;
   if (process.env.SHOW) console.log(`${name}: moved here at ${movedHere}, there at ${movedThere}; drove ${at(v).distanceTo(srvFrom).toFixed(1)} m; apart: middle ${offs[offs.length >> 1]?.toFixed(3)} m, 90% ${offs[Math.floor(offs.length * 0.9)]?.toFixed(3)} m, worst ${offs.at(-1)?.toFixed(3)} m, of ${offs.length}`);
   assert.ok(movedHere !== null && movedThere !== null, `${name}: both went`);
-  assert.ok(movedHere <= movedThere - 2, `${name}: moved here at step ${movedHere}, on the server at ${movedThere}`);
+  // (Not where it stands on a slope: it is already rolling when the keys start, so who passes a mark first says nothing.)
+  if (!rolling) assert.ok(movedHere <= movedThere - 2, `${name}: moved here at step ${movedHere}, on the server at ${movedThere}`);
   assert.ok(at(v).distanceTo(srvFrom) > 5, `${name}: drove ${at(v).distanceTo(srvFrom).toFixed(1)} m`);
   // Here and on the server, at the same input: close, all the way (no jumps).
   assert.ok(offs.length > 40);
@@ -324,10 +325,16 @@ async function driveOnline(pick, { lag = +(process.env.LAG || 3), seconds = 4 } 
     const f = new THREE.Vector3(0, 0, -1).applyQuaternion(x.body.quaternion);
     return Math.atan2(f.x, f.z);
   };
-  assert.ok(at(here).distanceTo(at(v)) < 0.5, `${name}: ${at(here).distanceTo(at(v)).toFixed(2)} m apart when stopped`);
-  let turn = Math.abs(heading(here) - heading(v));
-  turn = Math.min(turn, Math.PI * 2 - turn);
-  assert.ok(turn < 0.05, `${name}: pointing ${turn.toFixed(3)} rad apart`);
+  // (On a slope a bicycle let go rolls on, and the server's is a few steps of
+  // that behind the browser's at any one moment: there the measure is the one
+  // above, the two at the same input, and it is held tighter.)
+  if (rolling) assert.ok(offs.at(-1) < 0.5, `${name}: worst ${offs.at(-1).toFixed(2)} m apart at the same input`);
+  else {
+    assert.ok(at(here).distanceTo(at(v)) < 0.5, `${name}: ${at(here).distanceTo(at(v)).toFixed(2)} m apart when stopped`);
+    let turn = Math.abs(heading(here) - heading(v));
+    turn = Math.min(turn, Math.PI * 2 - turn);
+    assert.ok(turn < 0.05, `${name}: pointing ${turn.toFixed(3)} rad apart`);
+  }
   // Out again: a puppet, placed as the server says.
   if (v.exit(pc.soldier)) pc.exitedVehicle(v);
   run(1);
@@ -354,4 +361,22 @@ test('online, driving here: a motorcycle, a bicycle and a tank', async () => {
     return srv.mode.bikes.row('bicycle', 2, hint.x, hint.z, srv.mode._facing(p), { r0: 5, r1: 30 })[0];
   });
   await driveOnline((srv, s) => near(srv, s, 'm4a1_sherman'), { seconds: 6 });
+});
+
+// A bicycle goes by numbers of its own and writes its body from them, so for
+// a long time the server's corrections to a ridden one were undone at the
+// next step and the browser's bicycle went its own way: at these places it
+// ended 0.9 to 2.9 m from the server's (vehicles/bike.js bodyMoved).
+test('online, riding a bicycle here stays with the server on any ground: four more places', async () => {
+  const freeBicycleBy = (x, z) => (srv) =>
+    srv.vehicles
+      .filter((v) => v.isBike && v.pedal && !v.occupants.some(Boolean))
+      .sort((a, b) => Math.hypot(a.body.position.x - x, a.body.position.z - z) - Math.hypot(b.body.position.x - x, b.body.position.z - z))[0];
+  for (const [x, z] of [
+    [-564, -503],
+    [71, 236],
+    [196, 111],
+    [-124, 161],
+  ])
+    await driveOnline(freeBicycleBy(x, z), { rolling: true });
 });

@@ -1,6 +1,6 @@
 // Plays an online battle with two browsers on this computer (for testing):
 // starts the game server with ALLOW_DEV_NAMES=1 (no accounts), opens two
-// players, Able and Baker, chooses "Online battle" in each, has Able walk
+// players, Able and Baker, presses "Ready for battle" in each, has Able walk
 // forward, checks that Baker sees him move, and saves a picture from each.
 // Usage: node tools/online.mjs [outDir]
 import { createRequire } from 'node:module';
@@ -45,15 +45,13 @@ async function player(name) {
   });
   await page.goto(`http://localhost:${port}/?dev=${name}&audio=0`, { waitUntil: 'domcontentloaded', timeout: 180000 });
   try {
-    await page.waitForSelector('.fe .rm-change', { timeout: 400000 });
+    await page.waitForSelector('.fe .ready-btn', { timeout: 400000 });
   } catch (e) {
     await page.screenshot({ path: join(out, `online-${name}-stuck.png`) }).catch(() => {});
     console.log(`[${name}] stuck on:`, await page.evaluate(() => document.body.innerText.slice(0, 600)).catch((x) => x.message));
     throw e;
   }
-  await page.click('.fe .rm-change');
-  await page.click('.mission-card:has-text("Online battle")');
-  await page.click('.hx-win .ok');
+  // (Signed in, the battle offered is the online one: straight in.)
   await page.click('.fe .ready-btn');
   return page;
 }

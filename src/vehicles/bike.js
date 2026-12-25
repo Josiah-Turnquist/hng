@@ -1751,6 +1751,38 @@ export class Bike extends Vehicle {
     return out.copy(p).sub(this.cg).applyQuaternion(this.body.quaternion).add(this.body.position);
   }
 
+  // The body was moved and turned from outside (online, the server putting
+  // right the machine the player rides, net/online.js _moveDriven). The
+  // machine goes by its own numbers (where it is, its heading, lean and pitch,
+  // its speed over the ground) and writes the body from them each step
+  // (_sync), so they are taken from the body again here; without this every
+  // correction was undone at the next step.
+  bodyMoved() {
+    const b = this.body,
+      p = b.position;
+    const was = this.yaw;
+    _e.setFromQuaternion(b.quaternion, 'YXZ');
+    const yaw = (this.yaw = _e.y);
+    this.pitch = _e.x;
+    this.lean = -_e.z;
+    const cyw = Math.cos(yaw),
+      syw = Math.sin(yaw);
+    _v.copy(this.cg).applyQuaternion(b.quaternion);
+    const ox = p.x - _v.x,
+      oz = p.z - _v.z;
+    this.oy = p.y - _v.y;
+    this.px = ox + (this.cx * cyw + this.cz * syw);
+    this.pz = oz + (-this.cx * syw + this.cz * cyw);
+    // (Its speed turns with it.)
+    const d = yaw - was,
+      cd = Math.cos(d),
+      sd = Math.sin(d);
+    const vx = this.vx,
+      vz = this.vz;
+    this.vx = vx * cd + vz * sd;
+    this.vz = -vx * sd + vz * cd;
+  }
+
   // ------------------------------------------------------------------ puppets
   // Online the server rides the machine; the browser hears only where it is and
   // how it is turned (net/online.js). Its speed and turn come from that as for
