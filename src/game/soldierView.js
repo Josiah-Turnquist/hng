@@ -10,6 +10,8 @@ import { buildGun, gunLodForDistance, MODELS } from '../weapons/models/index.js'
 import { makeGunMaterials } from '../weapons/models/kit.js';
 import { throwActionT } from './throwing.js';
 import { meleeActionT } from './melee.js';
+import { setSoldierShade } from '../actors/soldierMaterials.js';
+import { FootShade } from './footShade.js';
 
 const KIND = {
   rifle: 'rifle',
@@ -69,6 +71,7 @@ export function attachSoldierModel(game, s) {
   model.setGround((x, z) => hf.getHeight(x, z));
   game.world.add(model.root);
   s.model = model;
+  footShade(game.world); // (made before the battle starts, with everything else)
   s.view = { gunId: null, gunLod: 1, guns: new Map(), recoil: 0, lod: 0, deathSeen: false, ride: {}, carryT: 0, carryKey: carryKey(model.carry) };
   // He will throw his grenades: the kit without them is built now, not then.
   if (model.carry?.grenades) model.warmCarry(withoutGrenades(model.carry));
@@ -146,6 +149,14 @@ export function viewZoom(game) {
   return Math.max(1, Math.tan((base * DEG) / 2) / Math.tan((game.camera.fov * DEG) / 2));
 }
 
+// The soft dark on the ground under every soldier of a world (footShade.js).
+const shades = new WeakMap();
+function footShade(world) {
+  let f = shades.get(world);
+  if (!f) shades.set(world, (f = new FootShade(world)));
+  return f;
+}
+
 // Per rendered frame.
 export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   const m = s.model;
@@ -158,11 +169,13 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   // A hidden model isn't posed, so its skeleton can't stand in for the soldier's
   // hit zones (hitboxes.js builds them from his body instead).
   m.poseValid = !(hidden && s.alive);
+  if (hidden) footShade(game.world).add(null);
   if (hidden && s.alive) return;
   // The gear on him follows what he carries: looked at twice a second (a
   // thrown grenade, a weapon picked up or put back at a crate).
   if (s.alive && (s.view.carryT -= dt) <= 0) {
     s.view.carryT = 0.5;
+    s.view.wood = game.world.vegetation?.site?.forest?.(b.x, b.z) ?? 0;
     const c = carried(s);
     const k = carryKey(c);
     if (k !== s.view.carryKey) {
@@ -170,6 +183,12 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
       if (m.setCarry(c)) m.setLod(s.view.lod ?? m.lod);
     }
   }
+  // Under the trees of a wood less of the sky reaches him (the sun's shadows
+  // are drawn; this is the light from all round, which has none), easing in and
+  // out as he walks: without it he shone against the dark between the trunks.
+  s.view.shade ??= 0.38 * (s.view.wood || 0);
+  s.view.shade += (0.38 * (s.view.wood || 0) - s.view.shade) * Math.min(1, dt * 1.5);
+  setSoldierShade(m.skeleton, s.view.shade);
   const st = _state;
   const smooth = (t) => t * t * (3 - 2 * t);
   st.stance = b.targetStance;
@@ -269,6 +288,7 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
     m.setLod(lod);
   }
   m.update(dt, st);
+  if (!hidden) footShade(game.world).add(v ? null : s, d);
   // His gun was dropped (it lies on the ground as a pickup): not in the dead hands.
   if (!s.alive && s.gunDropped && m.gun) m.gun.visible = false;
 }

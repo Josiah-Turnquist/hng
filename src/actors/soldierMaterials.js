@@ -846,6 +846,7 @@ const ROWS = Math.ceil(CELLS.length / COLS);
 const VERT_DECL = /* glsl */ `
 attribute vec2 soldierMat;
 flat varying vec4 vSCell; // the texture cell; his own wear; his hair's color; his face (setSoldierWear)
+flat varying float vSShade; // how much of the sky the trees over him keep off (setSoldierShade)
 varying float vSGloss;
 varying vec2 vSUv;
 varying float vSCrease;
@@ -856,6 +857,7 @@ varying vec3 vSBindN;`;
 // bunches. The first-person sleeves, seen from a hand's breadth, get more.
 const vertMain = (base) => /* glsl */ `
 vSCell = vec4( soldierMat.x, 0.0, 0.0, 0.0 );
+vSShade = 0.0;
 vSGloss = soldierMat.y;
 vSUv = uv;
 // The bind pose position and normal: fixed on the body however he moves, so
@@ -867,7 +869,11 @@ vSBindN = normal;
   {
     int sSz = textureSize( boneTexture, 0 ).x;
     int sJ = ${BONE_COUNT * 4};
-    if ( sJ < sSz * sSz ) vSCell.yzw = texelFetch( boneTexture, ivec2( sJ % sSz, sJ / sSz ), 0 ).xyz;
+    if ( sJ < sSz * sSz ) {
+      vec4 sOwn = texelFetch( boneTexture, ivec2( sJ % sSz, sJ / sSz ), 0 );
+      vSCell.yzw = sOwn.xyz;
+      vSShade = sOwn.w;
+    }
   }
   float sMaxW = max( max( skinWeight.x, skinWeight.y ), max( skinWeight.z, skinWeight.w ) );
   vSCrease = ${base.toFixed(2)} + 0.9 * smoothstep( 0.0, 0.3, 1.0 - sMaxW );
@@ -908,6 +914,7 @@ uniform vec4 uSCells[${CELLS.length}];
 uniform sampler2D uSCamo;
 uniform vec4 uSCamoCells[${CAMOS.length}];
 flat varying vec4 vSCell;
+flat varying float vSShade;
 varying float vSGloss;
 varying vec2 vSUv;
 varying float vSCrease;
@@ -928,6 +935,17 @@ float sCrease = 0.0;
 int sCellI = 0;
 float sCav = 1.0; // cavity of the folds and seams (1 = open), darkens the sky light
 float sDust = 0.0; // dust on the surface (a dull, pale sheen)
+float sFine = 1.0; // how much of the fine texture shows (1 close by, 0 far off)
+float sNear = 1.0; // 1 close by, 0 where a pixel covers a finger's width of him
+float sBody = 1.0; // the sky's light kept out by his own limbs and gear (1 = open)
+// How much of a texture still shows when a pixel covers m of its cell and lim is
+// the most a cell can be shrunk by: past that its threads and creases are finer
+// than the pixels and would crawl and sparkle as he moves.
+float sShows( float m, float lim ) { return 1.0 - smoothstep( 0.8, 2.6, m / lim ); }
+// A cell's average (its middle, on the copy of the atlas where it is 2 texels wide).
+vec4 sAverage( sampler2D atlas, vec4 cell, vec2 size ) {
+  return textureLod( atlas, cell.xy + 0.5 * size, log2( float( textureSize( atlas, 0 ).x ) * cell.z * 0.5 ) );
+}
 ${WEATHER_FUNCS}`;
 // First person only: the gun held in the hands darkens the skin and cloth
 // round it (no shadow maps in the view model scene): three capsules in world
@@ -993,7 +1011,13 @@ const WEATHER = /* glsl */ `
   #else
     float sCurv = 0.0;
   #endif
-  float edge = smoothstep( 40.0, 160.0, sCurv );
+  // How much of him a pixel covers (m): what is finer than that fades out.
+  float sPx = length( fwidth( P ) );
+  // (Edges: only close by. Far off, where a pixel spans a whole fold, every
+  // outline counted as one, and he changed color with the level of detail: there
+  // the same little everywhere, as much as edges take up of him on average.)
+  sNear = 1.0 - smoothstep( 0.004, 0.016, sPx );
+  float edge = mix( 0.16, smoothstep( 40.0, 160.0, sCurv ), sNear );
   // Seams: where the surface turns from front to back (trouser outseams and
   // inseams, the side seams of the tunic, the shoulder seams on top, the
   // sleeve seams), and round the armhole. Distance in meters, roughly.
@@ -1008,6 +1032,14 @@ const WEATHER = /* glsl */ `
   float leath = ( sc == 6 || sc == 7 ) ? 1.0 : 0.0;
   float paint = sc == 8 ? 1.0 : 0.0;
   float worn = garment + canvas + leath + paint;
+  // His own body keeps some of the sky off him, whatever the graphics level: the
+  // insides of the legs, the sides of the chest under the arms and the insides of
+  // the arms, the neck under the chin and helmet.
+  float inward = smoothstep( 0.1, 0.9, - N.x * side );
+  float legs = inward * ( 1.0 - smoothstep( 0.78, 0.9, P.y ) ) * smoothstep( 0.2, 0.6, P.y );
+  float arms = max( inward * step( 0.17, ax ), smoothstep( 0.4, 1.0, N.x * side ) * step( ax, 0.19 ) ) * smoothstep( 0.86, 1.0, P.y ) * ( 1.0 - smoothstep( 1.28, 1.4, P.y ) );
+  float neck = ( 1.0 - smoothstep( 0.06, 0.1, length( P.xz - vec2( 0.0, 0.01 ) ) ) ) * smoothstep( 1.4, 1.45, P.y ) * ( 1.0 - smoothstep( 1.5, 1.56, P.y ) );
+  sBody = ( 1.0 - vSShade ) * ( 1.0 - 0.45 * max( legs, arms ) ) * ( 1.0 - 0.4 * neck );
   if ( worn > 0.5 ) {
     float sd = vSCell.y;
     float dirt = sd > 0.0 ? 0.45 + 0.55 * fract( sd * 13.17 ) : 0.65;
@@ -1016,13 +1048,15 @@ const WEATHER = /* glsl */ `
     vec3 so = vec3( 37.1, 11.7, 23.3 ) * fract( sd * 5.3 );
     float n2 = sNoise3( P * 3.0 + so );
     float n1 = sNoise3( P * 8.0 - so );
-    // (The finer noise only where it can show: within 25 m.)
+    // (The finer noise only where it can show, each grain fading out as it nears
+    // the size of a pixel: at 1080 lines about 45, 15 and 8 m off.)
     float nf = 0.5;
     float spl = 0.0;
-    if ( length( vViewPosition ) < 25.0 ) {
-      n1 = n1 * 0.65 + sNoise3( P * 19.0 + so.yzx ) * 0.35;
-      nf = sNoise3( P * 55.0 + so.zxy );
-      spl = sNoise3( P * 110.0 + so );
+    n1 = mix( n1, 0.5, smoothstep( 0.4, 1.0, sPx * 8.0 ) );
+    if ( sPx < 0.0526 ) {
+      n1 = n1 * 0.65 + mix( sNoise3( P * 19.0 + so.yzx ), 0.5, smoothstep( 0.4, 1.0, sPx * 19.0 ) ) * 0.35;
+      if ( sPx < 0.0182 ) nf = mix( sNoise3( P * 55.0 + so.zxy ), 0.5, smoothstep( 0.4, 1.0, sPx * 55.0 ) );
+      if ( sPx < 0.0091 ) spl = sNoise3( P * 110.0 + so ) * ( 1.0 - smoothstep( 0.4, 1.0, sPx * 110.0 ) );
     }
     vec3 c = diffuseColor.rgb;
     float L = dot( c, vec3( 0.3, 0.59, 0.11 ) );
@@ -1078,10 +1112,15 @@ const WEATHER = /* glsl */ `
     lc *= 1.0 - 0.45 * fcr;
     lc = mix( lc, lc * 1.35 + vec3( 0.006, 0.004, 0.002 ), crest * 0.5 );
     c = mix( c, lc, leath );
-    float lr = mix( 0.74, 0.52, oil );
-    lr = mix( lr, 0.3, toe );
+    // (Waxed and rubbed hide: a soft, broad highlight along a boot's shaft.)
+    float lr = mix( 0.6, 0.43, oil );
+    lr = mix( lr, 0.34, toe );
     lr = mix( lr, 0.9, min( 1.0, edge * 0.6 + fcr * 0.5 ) );
     rT = mix( rT, clamp( lr + ( roughnessFactor - 0.65 ) * 0.5, 0.0, 1.0 ), leath );
+    // ---- paint ----
+    // A helmet's dull paint, handled and rained on: a slight sheen on the crown,
+    // in patches, never a shine.
+    rT = mix( rT, rT * mix( 0.68, 0.86, n1 ), paint );
     // ---- the ground ----
     // Mud: a band from the soles with a ragged top, thicker in places, and
     // small splashes above it.
@@ -1199,10 +1238,13 @@ const FRAG_MAP = /* glsl */ `
   if ( m > lim ) { gx *= lim / m; gy *= lim / m; }
   sDx = gx;
   sDy = gy;
+  // (Faces and hands are painted in a fixed layout: they keep their features.)
+  sFine = sFace || sEye || sc == ${CELL.hand} ? 1.0 : sShows( m, lim );
   sSkin = ( ( sc == ${CELL.skin} && ! sEye ) || sFace || sc == ${CELL.hand} ) ? 1.0 : 0.0;
   bool sBag = sc == ${CELL.pack} || sc == ${CELL.sack};
   sCloth = ( sc <= 5 || ( sc >= 12 && sc <= 15 ) || sBag ) ? 1.0 : 0.0;
   vec4 sTexel = textureGrad( map, sAtlasUv, sDx, sDy );
+  if ( sFine < 1.0 ) sTexel = mix( sAverage( map, cr, csz ), sTexel, sFine );
   // Bare skin is dirty too: dust and grease rubbed in, streaked by sweat.
   vec3 sDirtOn = vec3( 1.0 );
   float sDirt = mod( floor( vSCell.w / 1024.0 ), 32.0 ) / 31.0;
@@ -1247,7 +1289,10 @@ ${FRAG_EYE}
     float km = max( length( kx ), length( ky ) );
     float klim = min( ksz.x, ksz.y ) / 20.0;
     if ( km > klim ) { kx *= klim / km; ky *= klim / km; }
-    diffuseColor.rgb *= 2.0 * textureGrad( uSCamo, kr.xy + ksz * pad + fract( kt ) * kspan, kx, ky ).rgb;
+    vec3 kc = textureGrad( uSCamo, kr.xy + ksz * pad + fract( kt ) * kspan, kx, ky ).rgb;
+    float kf = sShows( km, klim );
+    if ( kf < 1.0 ) kc = mix( sAverage( uSCamo, kr, ksz ).rgb, kc, kf );
+    diffuseColor.rgb *= 2.0 * kc;
   }
   // Dyed wool and cotton reflect little light (uniform cloth ~5-15%, est.):
   // the swatch colors are taken down so a soldier reads darker than sunlit grass.
@@ -1271,6 +1316,7 @@ ${FRAG_EYE}
   // (None on skin: hands, arms and faces have their shapes in the mesh and their
   // creases in their own pictures.)
   sCrease = wk * vSCrease;
+  sCrease *= sShows( wm, lim );
   if ( sCrease > 0.001 ) {
     sCav = mix( 1.0, textureGrad( map, sWrUv, sWDx, sWDy ).r * 2.0, min( 1.0, sCrease ) );
     diffuseColor.rgb *= sCav;
@@ -1313,6 +1359,13 @@ export function setSoldierWear(skeleton, seed, person = null) {
     skeleton.boneMatrices[n * 16 + 2] = of(person.stubble, 31) + of(person.age, 31) * 32 + of(person.dirt, 31) * 1024 + of(person.browThick ?? 0.5, 15) * 32768;
   }
   skeleton.boneTexture.needsUpdate = true;
+}
+
+// How much of the sky's light the trees over him keep off (0 to 1), in the same
+// spare texel. (Sent with the bones, every frame he is drawn.)
+export function setSoldierShade(skeleton, shade) {
+  const at = skeleton.bones.length * 16 + 3;
+  if (skeleton.boneMatrices.length > at) skeleton.boneMatrices[at] = shade;
 }
 
 const MATS = new WeakMap();
@@ -1393,12 +1446,30 @@ export function soldierMaterial(textures, { viewmodel = false, cellSize } = {}) 
         '#include <normal_fragment_maps>',
         THREE.ShaderChunk.normal_fragment_maps
           .replaceAll('texture2D( normalMap, vNormalMapUv )', 'textureGrad( normalMap, sAtlasUv, sDx, sDy )')
-          .replace('mapN.xy *= normalScale;', 'mapN.xy *= normalScale;\n\tif ( sCrease > 0.001 ) mapN.xy += ( textureGrad( normalMap, sWrUv, sWDx, sWDy ).xy * 2.0 - 1.0 ) * sCrease;'),
+          .replace('mapN.xy *= normalScale;', 'mapN.xy *= normalScale * sFine;\n\tif ( sCrease > 0.001 ) mapN.xy += ( textureGrad( normalMap, sWrUv, sWDx, sWDy ).xy * 2.0 - 1.0 ) * sCrease;'),
       );
       // Cloth is matte: wool and cotton reflect little and have no glossy rim.
       // Skin: a soft sheen, not a bright edge round the face against the sky.
       // The folds, seams and creases keep out some of the sky light.
       fs = after(fs, '#include <aomap_fragment>', 'reflectedLight.indirectDiffuse *= mix( 1.0, sCav, 0.6 );\nreflectedLight.indirectSpecular *= sCav;');
+      // Out in the world: what his own body keeps off, and the nap of wool and
+      // cotton, which catches the sky along his outline as it does the sun: a
+      // soft edge that lifts him off dark leaves behind him in the shade.
+      // (Fainter far off, where it is thinner than a pixel and would flicker.)
+      if (!viewmodel)
+        fs = after(
+          fs,
+          '#include <aomap_fragment>',
+          `// (And the sky is above: what faces up, the top of each fold, gets more of
+// it, what faces down less. In the shade, with no sun to model him, this is
+// what gives him his shape; less on skin, which light passes through.)
+float sUp = smoothstep( -0.9, 0.9, inverseTransformDirection( normal, viewMatrix ).y );
+sBody *= mix( 0.56 + 0.52 * sUp, 0.8 + 0.22 * sUp, sSkin );
+// (What shines and does not face up shows the ground, not the bright sky: black
+// boots stay black.)
+reflectedLight.indirectSpecular *= sBody * mix( 0.3 + 0.7 * sUp, 1.0, sSkin );
+reflectedLight.indirectDiffuse *= sBody * ( 1.0 + ( 0.3 + 0.4 * sNear ) * sCloth * pow( 1.0 - saturate( dot( normal, normalize( vViewPosition ) ) ), 3.0 ) );`,
+        );
       fs = after(fs, '#include <lights_physical_fragment>', 'material.specularColor *= 1.0 - 0.75 * sCloth - 0.45 * sSkin * ( 1.0 - sGloss );\nmaterial.specularF90 = mix( material.specularF90, 0.15, sCloth );\nmaterial.specularF90 = mix( material.specularF90, 0.12, sSkin * ( 1.0 - sGloss ) );');
       fs = replace(
         fs,

@@ -77,7 +77,7 @@ export function showFrontEnd(app) {
     root.querySelector('.fe-touch').hidden = !matchMedia('(hover: none) and (pointer: coarse)').matches;
     let preview = null;
     try {
-      preview = new SoldierPreview(app.renderer);
+      preview = new SoldierPreview(app.renderer, { quality: () => app.settings?.quality });
       // The backdrop behind him: Mist (the others kept to compare, by
       // ?backdrop=dark|smoke|mist|dusk|pale|night).
       const bd = app.params?.get?.('backdrop') || 'mist';
