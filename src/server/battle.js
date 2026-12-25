@@ -303,6 +303,9 @@ export async function makeBattle({ perSide = 8, minutes = 30, seed = 1, attacker
 // he wears ([{ id, tier, value }]); upgrades: those fitted to his guns
 // ({ gun: { slot: id } }); both as checked by room.js (gear.js).
 export function addPlayer(g, { faction = 'US', cls = 'infantry', loadout = null, team = ATT, name = 'Player', tank = null, badges = [], upgrades = null } = {}) {
+  // (This battle's own dice from here: another battle in the same program may
+  // have stepped last and left its own in use, core/math.js useStream.)
+  useStream(g.rng);
   // A bot on his side makes room: he fights on until he falls, then is gone
   // (game/modes/assault.js). A fallen one goes first, and tank crews last.
   // (Not the battle's own stand-in "player": he always comes back.)

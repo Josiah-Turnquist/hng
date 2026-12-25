@@ -32,6 +32,7 @@ import { SharedLists } from '../net/shared.js';
 import { Sending } from './sending.js';
 import { cleanBadges, cleanUpgrades } from './gear.js';
 import { BotBrain } from '../ai/bot.js';
+import { useStream } from '../core/math.js';
 import { battleReward } from '../game/rewards.js';
 import { cleanChat, chatAllowed } from './social.js';
 import { WEAPONS, DEFAULT_LOADOUT, LOADOUT_SLOTS, CLASS_POINTS, loadoutPoints } from '../weapons/defs.js';
@@ -51,9 +52,10 @@ const SLOW_WARN = 10; // seconds between notes in the log that a battle can't ke
 export const HOLD = 60; // seconds a dropped player's soldier waits for him to come back
 
 export class BattleRoom {
-  constructor({ perSide = 12, minutes = 30, attackers = 'US', defenders = 'GE', seed = (Math.random() * 2 ** 31) | 0, send, record = false, vehicles = true, difficulty = 'easy', war = null, sendAll = false } = {}) {
+  constructor({ perSide = 12, minutes = 30, attackers = 'US', defenders = 'GE', seed = (Math.random() * 2 ** 31) | 0, send, record = false, vehicles = true, difficulty = 'easy', war = null, sendAll = false, clock = null } = {}) {
     this.opts = { perSide, minutes, attackers, defenders, seed, vehicles, difficulty, war, sendAll };
     this.send = send;
+    this.clock = clock;
     this.players = new Map(); // client -> { pc, userId, name, queue, budget }
     this.held = new Map(); // user id -> { client, p, since } (connection dropped; waiting for him)
     this.tick = 0;
@@ -203,7 +205,7 @@ export class BattleRoom {
   input(client, message) {
     const p = this.players.get(client);
     if (!p) return;
-    const now = performance.now();
+    const now = this.clock ? this.clock.now() : performance.now();
     p.budget = Math.min(INPUTS_BURST, p.budget + ((now - (p.budgetAt ?? now)) / 1000) * INPUTS_PER_SECOND);
     p.budgetAt = now;
     if (p.budget < 1) return;
@@ -232,6 +234,8 @@ export class BattleRoom {
   leave(client) {
     const p = this.players.get(client);
     if (!p) return;
+    // (This battle's own dice: another battle here may have stepped last, core/math.js.)
+    useStream(this.g.rng);
     this._reward(client, p, false);
     this.players.delete(client);
     this.lists.forget(client);
@@ -252,15 +256,20 @@ export class BattleRoom {
   // (sign-in, saves, the other battles): a battle that can't keep up on a slow
   // machine runs a little slow rather than leaving the server deaf.
   _start() {
-    let start = performance.now();
+    // (The time it goes by: the computer's, or a clock handed in, { now() } in
+    // thousandths of a second. With one handed in the room does not run by
+    // itself: each call of turn() does what one firing of its timer does, so a
+    // test can say what time it is and see exactly what the room makes of it.)
+    const now = this.clock ? () => this.clock.now() : () => performance.now();
+    let start = now();
     let warned = 0;
     // (How many steps behind the clock: a battle being built waits for it, battle.js breather.)
-    this.lag = () => Math.floor((performance.now() - start) / 1000 / TICK) - this.tick;
+    this.lag = () => Math.floor((now() - start) / 1000 / TICK) - this.tick;
     this.health = { steps: 0, stepMs: 0, worstStep: 0, worstLag: 0, lost: 0 };
     running.add(this);
-    const loop = () => {
+    this.turn = () => {
       if (this.closed) return;
-      let due = Math.floor((performance.now() - start) / 1000 / TICK);
+      let due = Math.floor((now() - start) / 1000 / TICK);
       // (A hiccup, a new battle being built: the steps missed are run now, so
       // the players' soldiers go as far as their screens showed them going.
       // More than CATCH_UP behind: the rest of the lost time is dropped.)
@@ -270,8 +279,8 @@ export class BattleRoom {
         h.lost += (due - this.tick - 1) * TICK * 1000;
         start += (due - this.tick - 1) * TICK * 1000;
         due = this.tick + 1;
-        if (performance.now() - warned > SLOW_WARN * 1000) {
-          warned = performance.now();
+        if (now() - warned > SLOW_WARN * 1000) {
+          warned = now();
           console.warn(`battle ${this.opts.attackers} against ${this.opts.defenders}: the server can't keep up (${this.opts.perSide} a side)`);
         }
       }
@@ -293,9 +302,9 @@ export class BattleRoom {
         }
         this._lastError = performance.now();
       }
-      this._timer = setTimeout(loop, this.tick < due ? 0 : 4);
+      if (!this.clock) this._timer = setTimeout(() => this.turn(), this.tick < due ? 0 : 4);
     };
-    loop();
+    if (!this.clock) this.turn();
   }
 
   _step() {
