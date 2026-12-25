@@ -445,3 +445,105 @@ export class CollisionWorld {
 
 const tmpHit2 = new RayHit();
 const sphereList = [];
+
+// --- Boxes as plain numbers -------------------------------------------------------------
+// The fixed boxes of a map (walls, trunks, hedges...) packed into typed arrays,
+// and made into boxes again: so a game server builds a map's boxes once and
+// gives each battle its own copies (each battle's boxes keep their own query
+// marks), and can hand them to another thread. Every number is kept as it was,
+// not worked out again, so the copies are the boxes exactly.
+//
+//   const pack = packBoxes(collision.boxes)
+//   for (const b of unpackBoxes(pack)) otherCollision.add(b)
+//
+// pack: { count, nums (Float64Array, BOX_NUMS a box), flags (Int32Array),
+// material (Uint8Array, into materials), materials, extra }. extra: for each
+// box its other fields (tree, trunk, dense, village...) or null; copied with
+// structuredClone, so two boxes that shared one object still do.
+const BOX_NUMS = 24;
+const BOX_KNOWN = new Set(['id', 'cx', 'cy', 'cz', 'hx', 'hy', 'hz', 'material', 'flags', 'owner', 'stamp', 'enabled', 'ax', 'ay', 'az', 'yaw', 'pitch', 'roll', 'minX', 'maxX', 'minY', 'maxY', 'minZ', 'maxZ']);
+
+export function packBoxes(boxes, { shared = false } = {}) {
+  const n = boxes.length;
+  const buf = (Type, len) => new Type(shared ? new SharedArrayBuffer(len * Type.BYTES_PER_ELEMENT) : len);
+  const nums = buf(Float64Array, n * BOX_NUMS);
+  const flags = buf(Int32Array, n);
+  const material = buf(Uint8Array, n);
+  const materials = [];
+  const matIndex = new Map();
+  const extra = new Array(n).fill(null);
+  for (let i = 0; i < n; i++) {
+    const b = boxes[i];
+    // (Only the map's own boxes: nothing that belongs to a vehicle or is switched off.)
+    if (b.owner || !b.enabled) throw new Error('packBoxes: only fixed, enabled boxes');
+    const o = i * BOX_NUMS;
+    nums[o] = b.cx;
+    nums[o + 1] = b.cy;
+    nums[o + 2] = b.cz;
+    nums[o + 3] = b.hx;
+    nums[o + 4] = b.hy;
+    nums[o + 5] = b.hz;
+    nums[o + 6] = b.ax[0];
+    nums[o + 7] = b.ax[1];
+    nums[o + 8] = b.ax[2];
+    nums[o + 9] = b.ay[0];
+    nums[o + 10] = b.ay[1];
+    nums[o + 11] = b.ay[2];
+    nums[o + 12] = b.az[0];
+    nums[o + 13] = b.az[1];
+    nums[o + 14] = b.az[2];
+    nums[o + 15] = b.yaw;
+    nums[o + 16] = b.pitch;
+    nums[o + 17] = b.roll;
+    nums[o + 18] = b.minX;
+    nums[o + 19] = b.maxX;
+    nums[o + 20] = b.minY;
+    nums[o + 21] = b.maxY;
+    nums[o + 22] = b.minZ;
+    nums[o + 23] = b.maxZ;
+    flags[i] = b.flags;
+    let m = matIndex.get(b.material);
+    if (m === undefined) {
+      m = materials.length;
+      if (m > 255) throw new Error('packBoxes: too many materials');
+      matIndex.set(b.material, m);
+      materials.push(b.material);
+    }
+    material[i] = m;
+    for (const k of Object.keys(b)) {
+      if (BOX_KNOWN.has(k)) continue;
+      (extra[i] ??= {})[k] = b[k];
+    }
+  }
+  return { count: n, nums, flags, material, materials, extra };
+}
+
+export function unpackBoxes(pack) {
+  const { count, nums, flags, material, materials } = pack;
+  const extra = structuredClone(pack.extra);
+  const out = new Array(count);
+  for (let i = 0; i < count; i++) {
+    const o = i * BOX_NUMS;
+    // (Made by the constructor, as the originals were, so they are the same
+    // kind of object to the engine; then every number set as it was kept.)
+    const b = new Box(nums[o], nums[o + 1], nums[o + 2], nums[o + 3], nums[o + 4], nums[o + 5], nums[o + 15], materials[material[i]], flags[i], nums[o + 16], nums[o + 17]);
+    b.ax[0] = nums[o + 6];
+    b.ax[1] = nums[o + 7];
+    b.ax[2] = nums[o + 8];
+    b.ay[0] = nums[o + 9];
+    b.ay[1] = nums[o + 10];
+    b.ay[2] = nums[o + 11];
+    b.az[0] = nums[o + 12];
+    b.az[1] = nums[o + 13];
+    b.az[2] = nums[o + 14];
+    b.minX = nums[o + 18];
+    b.maxX = nums[o + 19];
+    b.minY = nums[o + 20];
+    b.maxY = nums[o + 21];
+    b.minZ = nums[o + 22];
+    b.maxZ = nums[o + 23];
+    if (extra[i]) Object.assign(b, extra[i]);
+    out[i] = b;
+  }
+  return out;
+}

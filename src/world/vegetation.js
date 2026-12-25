@@ -21,8 +21,8 @@
 // crowns, bushes, hedge banks and hedges) go into `collision` for the battlefield
 // area.
 //
-// Without a texture library that can bake atlases (headless tests) only the plants
-// and their collision are made.
+// With noScreen (a game server), or without a texture library that can bake atlases
+// (headless tests), only the plants and their collision are made.
 import * as THREE from 'three';
 import { RNG } from '../core/math.js';
 import { VegSite } from './vegetation/site.js';
@@ -60,7 +60,7 @@ const TURN = 0.26; // ... or turning this much (rad)
 const ALWAYS = 45; // plants this close are kept whatever the view direction (shadows)
 const GRASS_SHADOW_CLUMPS = 7000; // grass clumps that cast shadows (the nearest)
 
-export function buildVegetation({ terrain, def, collision = null, textures = null, quality = {}, village = null, plan = null, shadows = null, camera = null, renderer = null } = {}) {
+export function buildVegetation({ terrain, def, collision = null, textures = null, quality = {}, village = null, plan = null, shadows = null, camera = null, renderer = null, noScreen = false } = {}) {
   const t0 = performance.now();
   let q = lodFor(quality);
   let taa = !!quality.taa;
@@ -103,7 +103,7 @@ export function buildVegetation({ terrain, def, collision = null, textures = nul
     collisionMs: Math.round(tColl - tPlace),
   };
   const gl = renderer || textures?.renderer;
-  if (!gl || typeof textures?.atlas !== 'function') {
+  if (noScreen || !gl || typeof textures?.atlas !== 'function') {
     for (const s of shapes) s.geometry.dispose();
     stats.buildMs = Math.round(performance.now() - t0);
     return { group, update() {}, setQuality() {}, debug: () => ({ drawCalls: 0, triangles: 0 }), stats, plants: P, hedges: runs, landmarks, site, dispose() {} };

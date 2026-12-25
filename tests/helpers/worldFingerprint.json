@@ -1,0 +1,35 @@
+{
+ "boxes": 36679,
+ "trees": 24301,
+ "trunks": 24301,
+ "villageTagged": 4093,
+ "boxHash": "af330e80a234ed1724198e87",
+ "gridHash": "1cf36df3daa9a7849f621cb1",
+ "heightfield": "1025x1025 2048 m",
+ "heightHash": "b7736d08968350f53e5d5313",
+ "surfaceHash": "21164535c058bc8f80631a88",
+ "heightRange": [
+  -21.366811752319336,
+  74.11663818359375
+ ],
+ "waterHash": "50a95f6b1957d685a371ff30",
+ "nav": {
+  "n": 820,
+  "open": 642370,
+  "costHash": "82c9e91d368ad56c24494fef",
+  "floorHash": "c624e1bb41348f90df4a402f",
+  "areaHash": "9c020bd48f9af1198c6e9edd",
+  "doorHash": "b5f4fece9184c0e12ecdaf83"
+ },
+ "vnav": {
+  "n": 820,
+  "open": 585309,
+  "costHash": "bb0c9d2d7105e5eb21b5d607",
+  "floorHash": "c4167e3a7653356eb625369f",
+  "areaHash": "1ee96aca2b5c1c01118b084e",
+  "doorHash": "4f53cda18c2baa0c0354bb5f"
+ },
+ "village": "73e67fd401c73ff9282b6a46",
+ "points": "8b38aea4395fa18aa1ea1500",
+ "vehicles": "b15e25bee122a7ea8737df05"
+}

@@ -13,7 +13,7 @@
 //   (never on road surfaces or the river bed), cobbles on the square and the streets
 //   of the village core, dirt in farmyards. rng: a core/math.js RNG (or a number seed).
 //
-// buildVillage(plan, { terrain, def, collision, textures, textureSize?, chunkSize? }) ->
+// buildVillage(plan, { terrain, def, collision, textures, textureSize?, chunkSize?, noScreen? }) ->
 //   group        THREE.Group: one merged mesh per material per 100 m chunk, plus
 //                InstancedMeshes (sandbags, crates, barrels, hedgehogs, poles, bales)
 //                and LineSegments (barbed and telegraph wire).
@@ -29,6 +29,8 @@
 //   spawnHints   {O1: [{x, y, z}], O2: [...]}: defender spawn spots at the objectives.
 //   bridges      [{road, kind, x, z, yaw, deckY, waterY, width, length, ends, gap}].
 //   colliders    the Box objects added to `collision`; stats; dispose().
+// noScreen: for a game server, with nothing to draw: everything above but the
+// group is empty (no vertices, no meshes); the colliders and lists are the same.
 import { FLAG_SOLID } from '../../physics/collision.js';
 import { VillageBuilder } from './geom.js';
 import { makeVillageMaterials } from './materials.js';
@@ -45,10 +47,10 @@ import { buildBridges } from './bridges.js';
 
 export { planVillage };
 
-export function buildVillage(plan, { terrain, def, collision, textures, textureSize, chunkSize = 100 } = {}) {
+export function buildVillage(plan, { terrain, def, collision, textures, textureSize, chunkSize = 100, noScreen = false } = {}) {
   const t0 = performance.now();
   const { mats, atlas, atlasTexture } = makeVillageMaterials(textures, { textureSize });
-  const B = new VillageBuilder({ materials: mats, collision, chunkSize });
+  const B = new VillageBuilder({ materials: mats, collision, chunkSize, noScreen });
   B.spawnHints = { O1: [], O2: [] };
   B.hf = terrain.hf;
   const hf = terrain.hf;

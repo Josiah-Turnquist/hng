@@ -93,11 +93,15 @@ function hiddenMaterial() {
 const _uv = [0, 0];
 
 // Collects geometry per (material, chunk) and colliders.
+// (noScreen: for a battle with nothing to draw, a game server's: the colliders,
+// doors and cover only, no vertices and no meshes. Every modeling call still
+// runs, so its colliders and everything else come out the same.)
 export class VillageBuilder {
-  constructor({ materials, collision = null, chunkSize = 80 }) {
+  constructor({ materials, collision = null, chunkSize = 80, noScreen = false }) {
     this.materials = materials; // key -> THREE.Material (userData.texWorld)
     this.collision = collision;
     this.chunkSize = chunkSize;
+    this.noScreen = noScreen;
     this.buckets = new Map();
     this.colliders = [];
     this.coverPoints = [];
@@ -143,6 +147,7 @@ export class VillageBuilder {
   finish(name = 'village') {
     const group = new THREE.Group();
     group.name = name;
+    if (this.noScreen) return group;
     // A material with little of it in the whole village (signs, floor tiles,
     // iron fittings...) is one mesh, not one per 100 m chunk: each chunk's
     // handful of triangles cost a draw of its own, in the picture and again in
@@ -285,7 +290,7 @@ export class Frame {
     const c = this.c,
       s = this.s;
     const uo = this.uvOff;
-    for (let f = 0; f < 6; f++) {
+    for (let f = 0; f < 6 && !this.b.noScreen; f++) {
       const fd = FACE_DEFS[f];
       if (skip && skip.includes(fd.key)) continue;
       let fm = mat;
@@ -400,6 +405,7 @@ export class Frame {
   // uv: 'frame' (planar projection in frame space, default), 'keep' (geometry's own
   // uv * uvScale), 'atlas' (geometry uv mapped into rect [u0,v0,u1,v1]).
   geometry(mat, geo, matrix = null, opts = {}) {
+    if (this.b.noScreen) return;
     const bk = this.b.bucket(mat, this.chunk);
     const ts = this.b.texScale(mat);
     const pos = geo.attributes.position;
@@ -467,6 +473,7 @@ export class Frame {
   // A flat quad (4 corners in frame space, CCW seen from the front) with an atlas
   // rectangle [u0, v0, u1, v1] (for signs and painted lettering).
   quad(mat, p0, p1, p2, p3, rect, opts = {}) {
+    if (this.b.noScreen) return;
     const bk = this.b.bucket(mat, this.chunk);
     const ax = p1[0] - p0[0],
       ay = p1[1] - p0[1],
@@ -507,6 +514,7 @@ export class Frame {
   // Raw triangles: verts = [[x,y,z],...] in frame space, tris = [[a,b,c],...].
   // Flat normals per triangle; planar UVs.
   tris(mat, verts, tris, opts = {}) {
+    if (this.b.noScreen) return;
     const bk = this.b.bucket(mat, this.chunk);
     const ts = this.b.texScale(mat);
     const c = this.c,

@@ -7,12 +7,15 @@
 //
 //   from the main thread: { t: 'join' | 'rejoin' | 'finish', call, ... } (answered),
 //                         { t: 'input' | 'chat' | 'leaving' | 'leave' | 'gone' | 'release' | 'close' | 'saved', ... }
-//   to the main thread:   { t: 'ready' | 'send' | 'state' | 'reward' | 'minute' | 'error' | 'over' | 'closed' | 'answer', ... }
+//   to the main thread:   { t: 'ready' | 'send' | 'state' | 'reward' | 'minute' | 'error' | 'over' | 'closed' | 'answer' | 'town', ... }
 import { parentPort, workerData } from 'node:worker_threads';
 import { BattleRoom } from './room.js';
-import { ATT, DEF } from './battle.js';
+import { ATT, DEF, sharedTown, useTown } from './battle.js';
 
 const post = (m) => parentPort.postMessage(m);
+// The town as an earlier battle's thread built it, when there was one: this
+// battle starts on it instead of building it again (battle.js sharedTown).
+if (workerData.town) useTown(workerData.town);
 const room = new BattleRoom({ ...workerData.opts, send: (cid, text) => post({ t: 'send', cid, text }) });
 
 // Who is in it, for the main thread's choices (which battle a player joins).
@@ -92,3 +95,5 @@ await room.ready;
 setInterval(state, 1000).unref();
 state();
 post({ t: 'ready' });
+// A town built here is handed to the main thread, for the battles after this one.
+if (!workerData.town) post({ t: 'town', town: await sharedTown() });

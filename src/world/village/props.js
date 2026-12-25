@@ -197,25 +197,28 @@ export function buildProps(B, plan, ctx) {
   const hf = ctx.hf;
   const group = new THREE.Group();
   group.name = 'village-props';
+  // (Nothing to draw on a game server: the pieces are placed, and given their
+  // colliders and cover, but no shapes are made for them.)
+  const shape = (make) => (B.noScreen ? null : make());
   const inst = {
-    sandbag: new Instancer('sandbags', sandbagGeometry(), mats.burlap),
-    crate: new Instancer('crates', protoGeometry(mats, 'wood', (f) => {
+    sandbag: new Instancer('sandbags', shape(sandbagGeometry), mats.burlap),
+    crate: new Instancer('crates', shape(() => protoGeometry(mats, 'wood', (f) => {
       f.box('wood', -0.4, 0, -0.3, 0.4, 0.6, 0.3, { color: rgb(0.85, 0.75, 0.6) });
       for (const sx of [-1, 1]) f.box('wood', sx * 0.4 - 0.03, 0.02, -0.31, sx * 0.4 + 0.03, 0.58, 0.31, { color: rgb(0.6, 0.5, 0.38) });
       for (const y of [0.03, 0.57]) f.box('wood', -0.42, y - 0.025, -0.31, 0.42, y + 0.025, 0.31, { color: rgb(0.6, 0.5, 0.38) });
-    }), mats.wood),
-    barrel: new Instancer('barrels', barrelGeometry(), mats.wood),
-    hedgehog: new Instancer('hedgehogs', hedgehogGeometry(), mats.iron),
-    pole: new Instancer('poles', protoGeometry(mats, 'wood', (f) => {
+    })), mats.wood),
+    barrel: new Instancer('barrels', shape(barrelGeometry), mats.wood),
+    hedgehog: new Instancer('hedgehogs', shape(hedgehogGeometry), mats.iron),
+    pole: new Instancer('poles', shape(() => protoGeometry(mats, 'wood', (f) => {
       f.geometry('wood', new THREE.CylinderGeometry(0.09, 0.13, 7.6, 8), mat4(0, 3.6, 0), { color: rgb(0.75, 0.7, 0.62) });
       f.box('wood', -0.8, 6.85, -0.05, 0.8, 6.97, 0.05, { color: rgb(0.7, 0.66, 0.6) });
       for (const x of [-0.65, -0.25, 0.25, 0.65]) f.geometry('wood', new THREE.CylinderGeometry(0.03, 0.04, 0.12, 6), mat4(x, 7.03, 0), { color: rgb(2.2, 2.2, 2.1) });
       f.beam('wood', -0.5, 6.4, 0, -0.05, 6.86, 0, 0.05, 0.05, { color: rgb(0.7, 0.66, 0.6) });
       f.beam('wood', 0.5, 6.4, 0, 0.05, 6.86, 0, 0.05, 0.05, { color: rgb(0.7, 0.66, 0.6) });
-    }), mats.wood),
-    bale: new Instancer('bales', protoGeometry(mats, 'hay', (f) => {
+    })), mats.wood),
+    bale: new Instancer('bales', shape(() => protoGeometry(mats, 'hay', (f) => {
       f.box('hay', -0.48, 0, -0.24, 0.48, 0.42, 0.24);
-    }), mats.hay),
+    })), mats.hay),
   };
   const wire = [];
 
@@ -304,6 +307,7 @@ export function buildProps(B, plan, ctx) {
       }
     }
   }
+  if (B.noScreen) return group;
   for (const key of Object.keys(inst)) {
     const m = inst[key].build();
     if (m) group.add(m);

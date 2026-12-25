@@ -16,6 +16,11 @@
 import { Worker } from 'node:worker_threads';
 import { ATT, DEF } from './battle.js';
 
+// The finished town (its ground, water and boxes in memory the threads share),
+// as the first battle's thread built it: each later battle's thread is given
+// it and does not build it again (battle.js sharedTown, useTown).
+let town = null;
+
 export class RoomProxy {
   constructor({ send, ...opts } = {}) {
     this.opts = { perSide: 12, attackers: 'US', defenders: 'GE', ...opts };
@@ -30,7 +35,7 @@ export class RoomProxy {
     this._calls = new Map();
     this._n = 0;
     this.onClose = this.onReward = this.onMinute = this.onError = this.onOver = null;
-    this.worker = new Worker(new URL('./roomWorker.js', import.meta.url), { workerData: { opts: this.opts } });
+    this.worker = new Worker(new URL('./roomWorker.js', import.meta.url), { workerData: { opts: this.opts, town } });
     this.ready = new Promise((ok, fail) => {
       this._ready = ok;
       this._failed = fail;
@@ -109,6 +114,9 @@ export class RoomProxy {
         return this.onOver?.(m.team);
       case 'ready':
         return this._ready(this);
+      case 'town':
+        town ??= m.town;
+        return;
       case 'closed':
         this._closed();
         this.worker.terminate();

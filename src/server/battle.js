@@ -44,22 +44,114 @@ export async function breather() {
   while (performance.now() < end && [...running].some((r) => r.lag() > 2));
 }
 
-let terrainCache = null;
+// The town, as a battle's rules see it, built once for the whole program: the
+// ground (heights and surfaces), the river's water level, the fixed collision
+// boxes of the village and the countryside (packed into plain numbers:
+// physics/collision.js packBoxes) and the village's lists (doors, spawn spots,
+// cover...). It is the same for every battle: it comes from the map's own seed,
+// not the battle's. Nothing is drawn here, so nothing is built for drawing
+// (noScreen: no vertices, meshes or pictures for the village and the plants),
+// and what was needed only while building it (the terrain generator's road and
+// forest maps, the village's plan) is let go once it is made.
+//
+// Each battle gets its own collision world with its own copies of the boxes
+// (vehicles add theirs as they go, and queries mark the boxes they have seen)
+// and its own copy of the village's lists; the ground and the water, which
+// never change, are shared.
+let townCache = null;
 let textures = null;
-async function buildTown() {
+
+async function makeTown() {
   const { planVillage, buildVillage } = await import('../world/village/index.js');
-  const { PRESETS } = await import('../render/textures.js');
+  const { buildVegetation } = await import('../world/vegetation.js');
+  const { packBoxes } = await import('../physics/collision.js');
   const def = MAPS.town;
-  // The ground and the village's plan (which flattens the ground under it)
-  // once; the village and its collision new for every battle.
-  terrainCache ??= (() => {
-    const terrain = generateTerrain(def);
-    const plan = planVillage(terrain, def, new RNG(def.seed * 7 + 3));
-    terrain.hf.computeRange();
-    return { terrain, plan };
+  const terrain = generateTerrain(def);
+  await breather();
+  // (The village's plan flattens the ground under it.)
+  const plan = planVillage(terrain, def, new RNG(def.seed * 7 + 3));
+  terrain.hf.computeRange();
+  await breather();
+  const hf = terrain.hf;
+  const collision = new CollisionWorld(hf);
+  const village = buildVillage(plan, { terrain, def, collision, textures, noScreen: true });
+  await breather();
+  // Trees, hedges and bushes are solid, as in the game.
+  buildVegetation({ terrain, def, collision, village, plan, noScreen: true });
+  await breather();
+  // (The village's boxes are the first ones in: a battle's copies are found by place.)
+  if (village.colliders.some((b, i) => collision.boxes[i] !== b)) throw new Error('village colliders out of order');
+  const river = terrain.river && { dist: terrain.river.distField.dist, nearest: terrain.river.distField.nearest, level: terrain.river.level, half: terrain.river.half };
+  const waterLevelAt = waterLevel(hf, river);
+  const { doors, spawnHints, coverPoints, navBlockers, footprints, bridges, stats } = village;
+  return {
+    def,
+    hf,
+    river,
+    waterLevelAt,
+    boxes: packBoxes(collision.boxes),
+    villageColliders: village.colliders.length,
+    lists: { doors, spawnHints, coverPoints, navBlockers, footprints, bridges, stats },
+  };
+}
+
+// The water's surface at a place, or null where there is no water. (Made
+// apart from makeTown: a function made in there would keep everything that
+// makeTown had in hand, the whole of its building, alive with it.)
+function waterLevel(hf, river) {
+  return (x, z) => {
+    if (!river) return null;
+    const [gx, gz] = hf.toGrid(x, z);
+    const i = Math.round(gz) * hf.res + Math.round(gx);
+    const d = river.dist[i];
+    if (!(d < river.half)) return null;
+    return river.level[river.nearest[i]] - 0.25;
+  };
+}
+
+// For the game server's threads (roomProxy.js): the finished town, to hand to
+// the threads of later battles so that they need not build it again (the
+// ground alone takes two seconds). Its big arrays (the heights, the surfaces,
+// the river's distances and the packed boxes) are moved into memory the
+// threads share, so every battle reads the one copy; the rest (the boxes'
+// marks such as a trunk's middle, the village's lists) is small and copied.
+// Nothing ever writes to the shared arrays: a battle's boxes are its own
+// copies (buildTown), and the ground and the water never change.
+//
+//   in the thread that built it: post(await sharedTown())
+//   in a new battle's thread, before its makeBattle: useTown(town)
+export async function sharedTown() {
+  const town = await (townCache ??= makeTown());
+  if (!town.forThreads) {
+    const share = (a) => {
+      if (!ArrayBuffer.isView(a)) return a;
+      const s = new a.constructor(new SharedArrayBuffer(a.byteLength));
+      s.set(a);
+      return s;
+    };
+    // (In place: this program's own battles go on with the shared copies, and the first copies are let go.)
+    const { hf, river, boxes } = town;
+    hf.heights = share(hf.heights);
+    hf.surface = share(hf.surface);
+    if (river) for (const k of ['dist', 'nearest', 'level']) river[k] = share(river[k]);
+    for (const k of ['nums', 'flags', 'material']) boxes[k] = share(boxes[k]);
+    const { size, res, cell, half, heights, surface, minH, maxH } = hf;
+    town.forThreads = { map: town.def.id, hf: { size, res, cell, half, heights, surface, waterLevel: hf.waterLevel, minH, maxH }, river, boxes, villageColliders: town.villageColliders, lists: town.lists };
+  }
+  return town.forThreads;
+}
+
+export function useTown(shared) {
+  townCache = (async () => {
+    const { Heightfield } = await import('../world/heightfield.js');
+    const hf = Object.assign(Object.create(Heightfield.prototype), shared.hf);
+    return { def: MAPS[shared.map], hf, river: shared.river, waterLevelAt: waterLevel(hf, shared.river), boxes: shared.boxes, villageColliders: shared.villageColliders, lists: shared.lists, forThreads: shared };
   })();
-  const { terrain, plan } = terrainCache;
-  const collision = new CollisionWorld(terrain.hf);
+}
+
+async function buildTown() {
+  const { PRESETS } = await import('../render/textures.js');
+  const { unpackBoxes } = await import('../physics/collision.js');
   // (One for the whole program: the vehicles' models are kept by it, so each
   // kind is built once, not again for every battle.)
   textures ??= {
@@ -71,25 +163,16 @@ async function buildTown() {
     // No pictures: every texture a model asks for is none.
     get: () => new Proxy({}, { get: () => null }),
   };
-  await breather();
-  const village = buildVillage(plan, { terrain, def, collision, textures });
-  await breather();
-  // Trees, hedges and bushes are solid, as in the game (no graphics here).
-  const { buildVegetation } = await import('../world/vegetation.js');
-  buildVegetation({ terrain, def, collision, village, plan });
-  await breather();
-  const riverData = terrain.river;
-  const hf = terrain.hf;
-  const waterLevelAt = (x, z) => {
-    if (!riverData) return null;
-    const [gx, gz] = hf.toGrid(x, z);
-    const i = Math.round(gz) * hf.res + Math.round(gx);
-    const d = riverData.distField.dist[i];
-    if (!(d < riverData.half)) return null;
-    return riverData.level[riverData.distField.nearest[i]] - 0.25;
-  };
+  // (A promise, so two battles built at once share the one town.)
+  townCache ??= makeTown();
+  const town = await townCache;
+  const { def, hf, waterLevelAt } = town;
+  const collision = new CollisionWorld(hf);
+  const boxes = unpackBoxes(town.boxes);
+  for (const b of boxes) collision.add(b);
   collision.waterLevelAt = waterLevelAt;
-  return { def, terrain, hf, collision, village, waterLevelAt, textures };
+  const village = { ...structuredClone(town.lists), colliders: boxes.slice(0, town.villageColliders) };
+  return { def, hf, collision, village, waterLevelAt, textures };
 }
 
 export async function makeBattle({ perSide = 8, minutes = 30, seed = 1, attackers = 'US', defenders = 'GE', vehicles = false, difficulty = 'normal' } = {}) {
