@@ -10,7 +10,6 @@
 //   game.spotting.trySpot(s, { eye, dir, raised });  // the enemy marked, or null
 //   game.spotting.update(dt);                        // keeps the side's bots aware
 //   game.spotting.marked(team)                       // [{ e, t (seconds left), by }]
-//   game.spotting.changed                            // the sides whose marks changed (the game server tells them)
 //
 // Online, the game server's marks are the ones that count: it keeps them for
 // its battle and tells each side its own (server/room.js, net/protocol.js
@@ -32,7 +31,6 @@ export class Spotting {
   constructor(game) {
     this.game = game;
     this.marks = new Map(); // enemy -> { team, until, by }
-    this.changed = new Set(); // (the sides whose marks changed since the game server last told them)
     this.refreshT = 0;
   }
 
@@ -81,7 +79,6 @@ export class Spotting {
   // Mark e for the side `team` (renewed if already marked); by: who spotted him.
   mark(e, team, by = null) {
     this.marks.set(e, { team, until: this.game.time + SPOT_TIME, by });
-    this.changed.add(team);
     this._tell(e, team);
   }
 
@@ -101,10 +98,8 @@ export class Spotting {
     this.refreshT = REFRESH;
     const now = this.game.time;
     for (const [e, m] of this.marks) {
-      if (m.until <= now || !e.alive) {
-        this.marks.delete(e);
-        this.changed.add(m.team);
-      } else this._tell(e, m.team);
+      if (m.until <= now || !e.alive) this.marks.delete(e);
+      else this._tell(e, m.team);
     }
   }
 

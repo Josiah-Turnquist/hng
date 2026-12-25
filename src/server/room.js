@@ -26,7 +26,8 @@
 // client: any object; send(client, text) sends it a message.
 import { makeBattle, addPlayer, running, ATT, DEF } from './battle.js';
 import { Recorder, TICK, CHECK_EVERY } from './record.js';
-import { snapshot, roster, scores, watchEvents, pickupList, armsOf, spotList, PROTOCOL_VERSION } from '../net/protocol.js';
+import { snapshot, roster, scores, watchEvents, pickupList, armsOf, spotList, spotHint, PROTOCOL_VERSION } from '../net/protocol.js';
+import { SharedLists } from '../net/shared.js';
 import { cleanBadges, cleanUpgrades } from './gear.js';
 import { BotBrain } from '../ai/bot.js';
 import { battleReward } from '../game/rewards.js';
@@ -60,6 +61,11 @@ export class BattleRoom {
     this.onOver = null; // (winning side) when the battle is decided
     this.saving = []; // rewards on their way to the database
     this.rec = record ? new Recorder(this.opts) : null;
+    // The lists every player's browser keeps as the server has them (net/shared.js):
+    // who is in the battle, the scoreboard, the weapons on the ground, and the
+    // enemies his side has marked through binoculars. A new one is one more add
+    // in battleLists below (and one lists.on in net/online.js).
+    this.lists = battleLists(new SharedLists({ send: (client, text) => this.send(client, text), game: () => this.g, audience: () => this._audience() }));
     this.ready = makeBattle(this.opts).then((g) => {
       this.g = g;
       this.events = watchEvents(g);
@@ -103,20 +109,24 @@ export class BattleRoom {
     this.rec?.join(this.tick, who, pc.soldier.id);
     this.players.set(client, { pc, userId, name, soldierId, queue: [], budget: INPUTS_PER_SECOND });
     this._welcome(client, pc, false);
+    // (Everyone else sees him in the roster at once.)
+    this.lists.check(this.tick, true);
     return pc.soldier.id;
+  }
+
+  // The players, and their sides, for the shared lists.
+  *_audience() {
+    for (const [client, p] of this.players) yield [client, p.pc.soldier.team];
   }
 
   _welcome(client, pc, back) {
     const g = this.g;
     this.fullNext = true; // (he sees every vehicle at once)
     this.send(client, JSON.stringify({ k: 'w', v: PROTOCOL_VERSION, you: pc.soldier.id, map: g.mapDef.id ?? 'town', seed: this.opts.seed, side: pc.soldier.team, attackers: this.opts.attackers, defenders: this.opts.defenders, war: this.opts.war, back, tick: this.tick, rate: 1 / TICK }));
-    this._broadcast(JSON.stringify(roster(g)));
-    if (this._scores) this.send(client, this._scores);
-    // The weapons lying on the ground; and back after a dropped connection,
-    // what he carries as the server has it (a pick-up may have been lost on the way).
-    this.send(client, JSON.stringify(pickupList(g)));
-    // The enemies his side has marked through binoculars.
-    this.send(client, JSON.stringify(spotList(g, pc.soldier.team)));
+    // Every shared list (the roster first: his browser waits for it); and back
+    // after a dropped connection, what he carries as the server has it (a
+    // pick-up may have been lost on the way).
+    this.lists.welcome(client, pc.soldier.team);
     if (back) this.send(client, JSON.stringify(armsOf(pc.soldier, { seq: pc.input.seq, all: true })));
   }
 
@@ -130,6 +140,7 @@ export class BattleRoom {
     if (!p) return;
     if (p.rewarded || this.g.mode?.over || this.closed) return this.leave(client);
     this.players.delete(client);
+    this.lists.forget(client);
     p.pc.input.drop();
     p.queue.length = 0;
     this.held.set(p.userId, { client, p, since: this.g.time });
@@ -210,6 +221,7 @@ export class BattleRoom {
     if (!p) return;
     this._reward(client, p, false);
     this.players.delete(client);
+    this.lists.forget(client);
     const g = this.g;
     const s = p.pc.soldier;
     // (Aim that kept turning faster than a person can: in the log, to look into.)
@@ -220,7 +232,7 @@ export class BattleRoom {
     s.retire = false;
     s.name = `${s.name} (bot)`;
     s.brain = new BotBrain(g, s);
-    this._broadcast(JSON.stringify(roster(g)));
+    this.lists.check(this.tick, true);
   }
 
   // A few steps at a time, then the server answers everything else waiting
@@ -299,23 +311,9 @@ export class BattleRoom {
         else this.send(client, JSON.stringify({ k: 'n', g: x.s.weapons[0]?.def.id ?? '', n: x.n }));
       }
     }
-    if (g.pickups.changed) {
-      g.pickups.changed = false;
-      this._broadcast(JSON.stringify(pickupList(g)));
-    }
-    // Enemies marked through binoculars (or their marks gone): each side told its own, and only its own.
-    if (g.spotting.changed.size) {
-      for (const team of g.spotting.changed) {
-        const text = JSON.stringify(spotList(g, team));
-        for (const [client, p] of this.players) if (p.pc.soldier.team === team) this.send(client, text);
-      }
-      g.spotting.changed.clear();
-    }
-    // Someone gone from the battle (a bot that made room for a player): everyone is told.
-    if (g.rosterChanged) {
-      g.rosterChanged = false;
-      this._broadcast(JSON.stringify(roster(g)));
-    }
+    // The shared lists that changed (net/shared.js): the roster, the
+    // scoreboard, the weapons on the ground, each side's marks.
+    this.lists.check(this.tick);
     if (this.rec && this.tick % CHECK_EVERY === 0) this.rec.check(this.tick, g);
     if (this.tick % SNAP_EVERY === 0) {
       const n = this.tick / SNAP_EVERY;
@@ -325,15 +323,6 @@ export class BattleRoom {
       for (const [client, p] of this.players) {
         snap.a = p.pc.input.seq;
         this.send(client, JSON.stringify(snap));
-      }
-    }
-    // The scoreboard, when it changed (once a second at most).
-    if (this.tick % 60 === 30) {
-      const sc = scores(g);
-      const text = JSON.stringify(sc);
-      if (text !== this._scores) {
-        this._scores = text;
-        this._broadcast(text);
       }
     }
     // How the server kept up this minute (the admin page's stats), while anyone plays.
@@ -391,6 +380,16 @@ export class BattleRoom {
     clearTimeout(this._timer);
     this.onClose?.(this);
   }
+}
+
+// The lists a battle shares with every player's browser (net/shared.js), as
+// the rooms declare them (and the tests that stand in for a room).
+export function battleLists(lists) {
+  return lists
+    .add('r', { make: roster, every: 6 }) // who is in the battle, and what each carries
+    .add('c', { make: scores, every: 60 }) // the scoreboard
+    .add('p', { make: pickupList, every: 2 }) // the weapons lying on the ground
+    .add('m', { make: spotList, per: 'team', every: 2, hint: spotHint }); // the enemies each side has marked
 }
 
 // A loadout the player's browser asked for, if it is one his army and class may

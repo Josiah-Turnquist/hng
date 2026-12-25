@@ -12,6 +12,7 @@ import { signInChecker } from '../src/server/auth.js';
 import { makeBattle, addPlayer } from '../src/server/battle.js';
 import { PROTOCOL_VERSION, encodeInput, snapshot, roster, watchEvents, pickupList, readPickups, armsOf, readArms, gunState, setGunState, RemoteInput } from '../src/net/protocol.js';
 import { OnlineBattle } from '../src/net/online.js';
+import { playerLists } from './helpers/sharedLists.js';
 import { Soldier } from '../src/game/soldier.js';
 import { PlayerController } from '../src/game/player.js';
 import { Weapon } from '../src/weapons/weapon.js';
@@ -276,7 +277,6 @@ async function connected({ lag = 3 } = {}) {
   cli.player = new PlayerController(cli, me, { input: cli.input, view: false });
   cli.deploy = { t: 0, index: 0 };
   const outbox = [];
-  cli.online = new OnlineBattle(cli, { ws: { send: (t) => outbox.push(t), readyState: 1 }, welcome: { you: pc.soldier.id }, inbox: [roster(srv), pickupList(srv)] });
   const took = [];
   srv.pickups.onTake = (s, d, slot) => took.push({ s, d, slot });
   const toServer = [];
@@ -284,6 +284,8 @@ async function connected({ lag = 3 } = {}) {
   const sent = new Map();
   let tick = 0;
   const later = (m) => toBrowser.push({ at: tick + lag, m: JSON.parse(JSON.stringify(m)) });
+  const lists = playerLists(srv, pc.soldier.team, later);
+  cli.online = new OnlineBattle(cli, { ws: { send: (t) => outbox.push(t), readyState: 1 }, welcome: { you: pc.soldier.id }, inbox: lists.first() });
   const step = (pressed = []) => {
     tick++;
     cli.update(1 / 120);
@@ -296,14 +298,7 @@ async function connected({ lag = 3 } = {}) {
     while (toServer.length && toServer[0].at <= tick) srv.applyInput(pc.soldier.id, toServer.shift().m);
     srv.update(1 / 60);
     for (const x of took.splice(0)) if (x.s === pc.soldier) later(armsOf(x.s, { seq: pc.input.seq, taken: x.d, slot: x.slot }));
-    if (srv.pickups.changed) {
-      srv.pickups.changed = false;
-      later(pickupList(srv));
-    }
-    if (srv.rosterChanged) {
-      srv.rosterChanged = false;
-      later(roster(srv));
-    }
+    lists.check(tick);
     if (tick % 2 === 0) {
       const snap = snapshot(srv, tick, { events: ev.take(), sent, full: (tick / 2) % 60 === 0 });
       snap.a = pc.input.seq;
@@ -403,7 +398,6 @@ test('the browser: picked up here at once, and the server agrees; or taken by so
   step(['use']);
   assert.equal(me.weapons[0].def.id, d2.w.def.id, 'taken here');
   srv.pickups.list.splice(srv.pickups.list.indexOf(d2), 1);
-  srv.pickups.changed = true;
   run(0.5);
   assert.equal(pc.soldier.weapons[0], d.w, 'the server gave him nothing');
   assert.equal(me.weapons[0], holding, 'undone here: the gun he had');
@@ -431,7 +425,6 @@ test("the browser: a puppet's weapons follow the roster, so others are seen carr
   run(2);
   const bot = srv.soldiers.find((s) => s.brain && s.alive && s !== srv.player.soldier);
   bot.weapons[1] = new Weapon(WEAPONS.p38);
-  srv.rosterChanged = true;
   run(0.5);
   assert.equal(cli.online.puppets.get(bot.id).weapons[1].def.id, 'p38');
 });

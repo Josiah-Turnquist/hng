@@ -445,6 +445,14 @@ export function spotList(game, team) {
   return { k: 'm', l: (game.spotting?.marked(team) || []).map((m) => [m.e.id, Math.max(1, Math.round(m.t * 10)), m.by?.id ?? 0]) };
 }
 
+// What tells one side's marks apart from before, for the shared list
+// (net/shared.js): who, until when and by whom (the time left in the message
+// counts down every step; the marks change only when one is made or goes).
+export function spotHint(game, team) {
+  const now = game.time;
+  return (game.spotting?.marked(team) || []).map((m) => `${m.e.id}:${Math.round((now + m.t) * 100)}:${m.by?.id ?? 0}`).join(',');
+}
+
 // And back: [{ id, t (seconds left), by }] (a row that makes no sense is left out).
 export function readSpots(m) {
   const out = [];

@@ -18,6 +18,7 @@ import { assembleBattle, serverScreen, RULE_PARTS, SCREEN_PARTS } from '../src/g
 import { cleanBadges, cleanUpgrades, keptGear } from '../src/server/gear.js';
 import { PROTOCOL_VERSION, encodeInput, roster, pickupList, armsOf, snapshot, spotList, readSpots, gunState, fitsOf, fittedDef, RemoteInput } from '../src/net/protocol.js';
 import { OnlineBattle } from '../src/net/online.js';
+import { playerLists } from './helpers/sharedLists.js';
 import { Soldier } from '../src/game/soldier.js';
 import { PlayerController } from '../src/game/player.js';
 import { Weapon } from '../src/weapons/weapon.js';
@@ -347,12 +348,13 @@ async function connected({ upgrades = UPGRADES, badges = BADGES, lag = 2 } = {})
   const confirms = [];
   cli.hud = { ...cli.hud, killConfirm: (name, o) => confirms.push({ name, ...o }) };
   const outbox = [];
-  cli.online = new OnlineBattle(cli, { ws: { send: (t) => outbox.push(t), readyState: 1 }, welcome: { you: pc.soldier.id }, inbox: [roster(srv), pickupList(srv), spotList(srv, pc.soldier.team)] });
   const toServer = [];
   const toBrowser = [];
   const sent = new Map();
   let tick = 0;
   const later = (m) => toBrowser.push({ at: tick + lag, m: JSON.parse(JSON.stringify(m)) });
+  const lists = playerLists(srv, pc.soldier.team, later);
+  cli.online = new OnlineBattle(cli, { ws: { send: (t) => outbox.push(t), readyState: 1 }, welcome: { you: pc.soldier.id }, inbox: lists.first() });
   const step = () => {
     tick++;
     cli.update(1 / 120);
@@ -363,16 +365,7 @@ async function connected({ upgrades = UPGRADES, badges = BADGES, lag = 2 } = {})
     for (const t of outbox.splice(0)) toServer.push({ at: tick + lag, m: JSON.parse(t) });
     while (toServer.length && toServer[0].at <= tick) srv.applyInput(pc.soldier.id, toServer.shift().m);
     srv.update(1 / 60);
-    if (srv.pickups.changed) {
-      srv.pickups.changed = false;
-      later(pickupList(srv));
-    }
-    if (srv.rosterChanged) {
-      srv.rosterChanged = false;
-      later(roster(srv));
-    }
-    if (srv.spotting.changed.has(pc.soldier.team)) later(spotList(srv, pc.soldier.team));
-    srv.spotting.changed.clear();
+    lists.check(tick);
     if (tick % 2 === 0) {
       const snap = snapshot(srv, tick, { sent, full: (tick / 2) % 60 === 0 });
       snap.a = pc.input.seq;
@@ -472,11 +465,9 @@ test("another player's browser is told what he carries, as fitted, and arms his 
   assert.ok(MODELS[puppet.weapons[0].def.model], 'drawn with its scope (soldierView.js setSoldierWeapon)');
   // His own back once he picks up another and drops it: the puppet follows.
   pc2.soldier.weapons[0] = new Weapon(WEAPONS.m1_carbine);
-  srv.rosterChanged = true;
   run(0.5);
   assert.equal(puppet.weapons[0].def, WEAPONS.m1_carbine);
   pc2.soldier.weapons[0] = new Weapon(FITTED);
-  srv.rosterChanged = true;
   run(0.5);
   assert.equal(puppet.weapons[0].def, FITTED);
   // The fitted upgrades as a message has them, and back; nonsense reads as the gun as issued.

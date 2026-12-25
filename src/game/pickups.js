@@ -20,7 +20,6 @@ export class Pickups {
   constructor(game) {
     this.game = game;
     this.list = []; // { id, w, x, y, z, yaw, t }
-    this.changed = false; // (the list changed since the game server last told the browsers)
     this.onTake = null; // (s, d, slot): someone picked one up (the game server tells him)
     this.onScavenge = null; // (s, rounds): Scavenger took ammunition (the same)
   }
@@ -32,7 +31,6 @@ export class Pickups {
     const d = { id: ++ids.pickup, w, x, y, z, yaw, t: this.game.time };
     this.list.push(d);
     while (this.list.length > MAX) this.list.shift();
-    this.changed = true;
     return d;
   }
 
@@ -79,7 +77,6 @@ export class Pickups {
     const i = this.list.indexOf(d);
     if (i < 0) return null;
     this.list.splice(i, 1);
-    this.changed = true;
     const slot = this.slotFor(d.w);
     const old = s.weapons[slot];
     if (old) {
@@ -104,7 +101,6 @@ export class Pickups {
     const t = this.game.time;
     if (this.list.length && t - this.list[0].t > LIFE) {
       this.list = this.list.filter((d) => t - d.t <= LIFE);
-      this.changed = true;
     }
     this._scavenge(this.game.player?.soldier);
     // (Each player in a battle on the game server.)

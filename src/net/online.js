@@ -33,6 +33,7 @@ import { ACTION_LIST, encodeInput, readSnapshot, ammoOf, applyVehicleState, read
 import { badgeValue } from '../game/badges.js';
 import { token } from './auth.js';
 import { Shown, MIN_DELAY } from './shown.js';
+import { ListReader } from './shared.js';
 import { Soldier } from '../game/soldier.js';
 import { attachSoldierModel } from '../game/soldierView.js';
 import { WEAPONS } from '../weapons/defs.js';
@@ -145,6 +146,13 @@ export class OnlineBattle {
         return slot;
       };
     }
+    // The lists the server shares with every browser (net/shared.js): a new
+    // one is one more on() here (and one add in server/room.js battleLists).
+    this.lists = new ListReader()
+      .on('r', (m) => this._roster(m.s))
+      .on('c', (m) => this._scores(m.s))
+      .on('p', (m) => this._pickups(m))
+      .on('m', (m) => this._spots(m));
     this._attach(ws, inbox);
   }
 
@@ -199,6 +207,7 @@ export class OnlineBattle {
   }
 
   _message(m) {
+    if (this.lists.take(m)) return;
     if (m.k === 's') {
       const snap = readSnapshot(m);
       this.snaps.push(snap);
@@ -210,12 +219,8 @@ export class OnlineBattle {
       this._driven(snap);
       this._points(snap);
       if (snap.allVehicles) this._dropGone(snap);
-    } else if (m.k === 'r') this._roster(m.s);
-    else if (m.k === 'p') this._pickups(m);
-    else if (m.k === 'a') this._arms(m);
+    } else if (m.k === 'a') this._arms(m);
     else if (m.k === 'n') this._scavenged(m);
-    else if (m.k === 'm') this._spots(m);
-    else if (m.k === 'c') this._scores(m.s);
     else if (m.k === 't') this.onChat?.(m);
     else if (m.k === 'g') {
       // What the battle earned him, worked out and kept by the server.
@@ -227,7 +232,7 @@ export class OnlineBattle {
     else if (m.k === 'o') {
       this.over = m;
       this.game.mode?.serverEnd?.(m.team, m.why);
-    }
+    } else this.lists.keep(m);
   }
 
   // The scoreboard as the server counts it.

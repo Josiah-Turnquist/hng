@@ -59,7 +59,8 @@ test('players join a battle over the network, move, see each other, and leave to
     assert.ok(snaps.length > 60, `${snaps.length} snapshots in 2.5 s`);
     assert.ok(snaps.at(-1).a > 0, 'the server says which input it has used');
     // The scoreboard as the server counts it, everyone on it.
-    const sc = await a.next((m) => m.k === 'c');
+    // (He had it with his welcome too, before Baker came: the one with Baker on it.)
+    const sc = await a.next((m) => m.k === 'c' && m.s.some((x) => x[0] === wb.you));
     assert.ok(sc.s.some((x) => x[0] === wa.you) && sc.s.some((x) => x[0] === wb.you));
     // An army not in this battle gets a battle of its own (the Soviets attack the Germans).
     const d = await connect(srv.port);

@@ -198,6 +198,15 @@ The rule: **a screen's state lives in its own file.** What screens truly share i
 
 `npm run clickthrough` (`tools/clickthrough.mjs [outDir]`) starts the game server, opens the menus in a browser and presses through every screen and window it can reach, failing on any page error or if the menus vanish; with `outDir` it saves a picture of each. Adding a screen or window is a line or two there.
 
+## A list both sides keep (December 2026)
+
+The rule: a fact the server and the browser must agree on is declared once. A list the browser keeps as the server has it (who is in the battle, the scoreboard, the weapons on the ground, the enemies a side has marked) is one `add` on the server and one `on` in the browser, and nothing else (`src/net/shared.js`):
+
+- On the server, `battleLists` in `src/server/room.js`: `lists.add('p', { make: pickupList, every: 2 })`. `make(game, team)` returns the message; `per: 'team'` makes one for each side and sends each side only its own; `every` is how many steps between checks. Each check the list is made and sent to a player only if it differs from what he was last sent, so no "has it changed" flag is needed. A list whose message has a clock in it (the marks' time left) gives a `hint`: a short text that changes only when the list must go again. A player joining or coming back is sent every list with his welcome, the roster first.
+- In the browser, `OnlineBattle` in `src/net/online.js`: `lists.on('p', (m) => this._pickups(m))`. A list that came before anyone asked for it is kept and handed over at once.
+
+The message keeps its own short key (`k`), which no other message may use. Tests: `tests/sharedLists.test.js`.
+
 ## Debug pages
 
 Open these through the dev server:
