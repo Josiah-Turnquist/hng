@@ -388,7 +388,7 @@ export class SoldierModel {
         g.p.copy(this.arms.tHGcur || info.tHG);
       } else if (holder === 'left' && info?.qLG) {
         parent = this.bones[B.handL];
-        g.q.copy(info.qLG);
+        g.q.copy(this.arms.qLGcur || info.qLG);
         g.p.copy(this.arms.tLGcur || info.tLG);
       } else g.copy(this.arms.G);
     }
