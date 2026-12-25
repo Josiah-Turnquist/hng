@@ -4,6 +4,7 @@ import { BADGES, badgeOf, badgeTiers, wearable, wornIds } from '../../game/badge
 import { RIBBONS, tankRequirement, tankUnlocked } from '../../game/ribbons.js';
 import { badgeSvg } from '../badgeArt.js';
 import { variantCount } from '../../actors/soldierKit.js';
+import { picksOf } from '../../game/armory.js';
 import { el, TANKS } from './common.js';
 import { lockLine } from './ribbons.js';
 
@@ -75,7 +76,11 @@ export function vehicleWindow(ctx, s) {
   const W = openWindow('Tank', { sub: 'He goes into battle in it, as its driver' });
   const draw = () => {
     W.body.innerHTML = '';
-    if (!TANKS[s.faction].some((t) => t[0] === s.tank) || !tankUnlocked(s, s.tank)) s.tank = TANKS[s.faction][0][0];
+    // (No tank chosen yet, or one he may not have: his army's first, and kept.)
+    if (!TANKS[s.faction].some((t) => t[0] === s.tank) || !tankUnlocked(s, s.tank)) {
+      s.tank = TANKS[s.faction][0][0];
+      save();
+    }
     for (const [id, name, note] of TANKS[s.faction]) {
       const open = tankUnlocked(s, id);
       const c = el('button', `veh-card${id === s.tank ? ' on' : ''}${open ? '' : ' locked'}`);
@@ -106,7 +111,8 @@ export function uniformWindow(ctx, s) {
       b.addEventListener('click', () => {
         s.variant = v;
         save();
-        preview?.show({ faction: s.faction, cls: s.cls, seed: s.seed, variant: v, primary: s.loadout[0], loadout: s.loadout });
+        // (His main gun with the upgrades fitted to it, as the Heroes screen shows it.)
+        preview?.show({ faction: s.faction, cls: s.cls, seed: s.seed, variant: v, primary: s.loadout[0], picks: picksOf(s, s.loadout[0]), loadout: s.loadout });
         draw();
       });
       grid.appendChild(b);

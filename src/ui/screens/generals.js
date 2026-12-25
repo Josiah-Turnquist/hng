@@ -7,7 +7,6 @@
 // its generals (chosen on the admin page) give orders to the server, and
 // the computer leads an army nobody does.
 import { FACTIONS } from '../../weapons/defs.js';
-import { BattleMap } from '../battleMap.js';
 import { emblem, ICONS } from '../icons.js';
 import { selected, select, rankOf } from '../roster.js';
 import { WarMapView, ARMY_COLORS } from '../warMapView.js';
@@ -505,20 +504,3 @@ function madeText(d) {
     .map(([r, n]) => `${n} ${RESOURCE_NAMES[r]}`)
     .join(', ');
 }
-
-// The battlefield's map, drawn from the map's plan (no terrain yet); drawn
-// again when the window changes size.
-function drawMap(canvas, def, team) {
-  requestAnimationFrame(() => {
-    if (!canvas.isConnected) return;
-    const map = new BattleMap(canvas, def, {});
-    map.draw({ team });
-    const onResize = () => {
-      if (!canvas.isConnected) return window.removeEventListener('resize', onResize);
-      clearTimeout(canvas._resizeT);
-      canvas._resizeT = setTimeout(() => map.resize(), 150);
-    };
-    window.addEventListener('resize', onResize);
-  });
-}
-void drawMap;
