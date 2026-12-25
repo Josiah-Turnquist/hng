@@ -71,9 +71,25 @@ for (const s of ['-1', '1']) {
   range(`hip${s}`, `ankle${s}`, 0.55, 1.0);
   range(`pubis`, `knee${s}`, 0.68, 1.15);
   range(`sacrum`, `knee${s}`, 0.85, 1.3);
+  range('sternum', `knee${s}`, 0.25, 1.2);
 }
 range('knee-1', 'knee1', 0.6, 4);
 range('ankle-1', 'ankle1', 0.5, 6);
+// How far each limit opens as the strength goes out of him and he stretches out
+// (fractions of the rest length; left leg, right leg and back apart, so each
+// man comes to rest his own way). [constraint, least, most, which]
+const SLACK = [];
+{
+  const at = (a, b) => C.findIndex((c) => c[0] === I[a] && c[1] === I[b]);
+  ['-1', '1'].forEach((s, k) => {
+    SLACK.push([at(`hip${s}`, `ankle${s}`), 0.74, 0.985, k], [at('pubis', `knee${s}`), 0.8, 0.96, k], [at('sternum', `knee${s}`), 0.68, 0.95, k]);
+  });
+  SLACK.push([at('pubis', 'sternum'), 0.93, 0.98, 2]);
+}
+const LOOSE_AT = 0.45, // when he begins to go slack (s after he falls), and
+  LOOSE_FOR = 1.3; // how long it takes
+const CALM = 0.35; // for how long at first nothing may fling a limb about (s)
+const EASE_IN = 0.7; // how long a joint held past its limit takes to come back within it (s)
 // Limbs vs torso: [limb particle, body particle].
 const BODY = ['chest', 'sternum', 'spine', 'pelvis', 'pubis'].map((n) => I[n]);
 const LIMBS = ['wrist-1', 'wrist1', 'tip-1', 'tip1', 'elbow-1', 'elbow1', 'knee-1', 'knee1'].map((n) => I[n]);
@@ -96,6 +112,12 @@ export class Ragdoll {
     this.still = 0;
     this.acc = 0;
     this.time = 0;
+    // Each joint limit as it is now, as it starts and as it ends (m).
+    this.lo = C.map((c) => c[2]);
+    this.hi = C.map((c) => c[3]);
+    this.lo0 = [...this.lo];
+    this.hi0 = [...this.hi];
+    this.lo1 = [...this.lo];
     // Dropped weapon: butt, muzzle, top.
     this.gx = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
     this.go = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
@@ -106,11 +128,27 @@ export class Ragdoll {
 
   // Start from the current model pose. vel: model-space velocity of the body,
   // push: model-space impulse direction (hit) or null. gunXf: {q,p} model space.
-  start(mp, vel, push, gunXf, gunPoints) {
+  // own: a number for this man and this death (how he comes to rest).
+  start(mp, vel, push, gunXf, gunPoints, own = 0) {
     for (let i = 0; i < N; i++) {
       mp.point(P[i].bone, P[i].bind, this.x[i]);
       this.o[i].copy(this.x[i]).addScaledVector(vel, -STEP);
     }
+    // (Kneeling or bent double his joints may be past what a loose body takes:
+    // they start from where they are and ease back, so nothing springs apart.)
+    for (let k = 0; k < C.length; k++) {
+      const [a, b, lo, hi] = C[k];
+      const d = this.x[a].distanceTo(this.x[b]);
+      this.lo0[k] = Math.min(lo, d);
+      this.hi0[k] = Math.max(hi, d);
+      this.lo1[k] = lo;
+    }
+    for (const [k, least, most, part] of SLACK) {
+      const r = Math.sin((own + 0.31) * (12.9 + 7.7 * part)) * 437.5;
+      const [a, b, lo] = C[k];
+      this.lo1[k] = Math.max(lo, P[a].bind.distanceTo(P[b].bind) * (least + (most - least) * (r - Math.floor(r))));
+    }
+    this.speed = vel.length() + (push ? 2.6 : 1);
     // Knees give way, the upper body goes with the hit.
     const kick = (name, v) => this.o[I[name]].addScaledVector(v, -STEP);
     if (push) {
@@ -164,7 +202,19 @@ export class Ragdoll {
     this.time += STEP;
     const x = this.x,
       o = this.o;
-    const damp = 0.992;
+    // (Once he is down the last small movements die away, and he lies still.)
+    const damp = 0.992 - 0.09 * Math.min(1, Math.max(0, (this.time - 2) / 1.5));
+    if (this.time < LOOSE_AT + LOOSE_FOR + 0.1) {
+      const e = 1 - Math.min(1, this.time / EASE_IN);
+      const u = Math.min(1, Math.max(0, (this.time - LOOSE_AT) / LOOSE_FOR)),
+        open = u * u * (3 - 2 * u);
+      for (let k = 0; k < C.length; k++) {
+        const lo = C[k][2],
+          hi = C[k][3];
+        this.lo[k] = Math.max(lo + (this.lo0[k] - lo) * e, this.lo0[k] + (this.lo1[k] - this.lo0[k]) * open);
+        this.hi[k] = hi + (this.hi0[k] - hi) * e;
+      }
+    }
     let moved = 0;
     for (let i = 0; i < N; i++) {
       const p = x[i],
@@ -178,7 +228,11 @@ export class Ragdoll {
       p.z += vz;
     }
     for (let it = 0; it < 10; it++) {
-      for (const [a, b, lo, hi] of C) {
+      for (let k = 0; k < C.length; k++) {
+        const a = C[k][0],
+          b = C[k][1],
+          lo = this.lo[k],
+          hi = this.hi[k];
         const pa = x[a],
           pb = x[b];
         _a.subVectors(pb, pa);
@@ -218,6 +272,15 @@ export class Ragdoll {
         }
       }
     }
+    if (this.time < CALM) {
+      // (A joint put right in the first moment moves there, it is not thrown.)
+      const top = (this.speed + 12 * this.time) * STEP;
+      for (let i = 0; i < N; i++) {
+        _a.subVectors(x[i], o[i]);
+        const v = _a.length();
+        if (v > top) o[i].copy(x[i]).addScaledVector(_a, -top / v);
+      }
+    }
     for (let i = 0; i < N; i++) moved = Math.max(moved, x[i].distanceToSquared(o[i]));
     if (this.hasGun) this._gunStep(ground);
     if (moved < 1e-7 && this.time > 1.2) {
@@ -254,7 +317,7 @@ export class Ragdoll {
     const off = _b.subVectors(b, a).addScaledVector(_a, -t); // joint offset from the line
     const side = off.dot(dir) * sign;
     if (side < 0) {
-      const corr = _c.copy(dir).multiplyScalar(-side * sign * 1.05);
+      const corr = _c.copy(dir).multiplyScalar(-side * sign * (this.time < CALM ? 0.02 + 0.5 * (this.time / CALM) ** 2 : 1.05));
       b.add(corr);
     }
   }

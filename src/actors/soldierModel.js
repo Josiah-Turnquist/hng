@@ -140,6 +140,7 @@ export class SoldierModel {
       const b = new THREE.Bone();
       b.name = n;
       b.position.copy(OFFSET[i]);
+      b.quaternion._onChange(() => {}); // (its angles about x, y and z, which nothing reads, are not worked out)
       return b;
     });
     for (let i = 1; i < this.bones.length; i++) this.bones[PARENT[i]].add(this.bones[i]);
@@ -294,6 +295,7 @@ export class SoldierModel {
     }
     root.updateWorldMatrix(true, false);
     let holder = 'right';
+    this.arms.far = this.lod === LODS - 1;
     if (!alive) {
       if (!this.ragdoll.active) this._startRagdoll(s);
       const steps = this._pending || 0;
@@ -361,7 +363,7 @@ export class SoldierModel {
       const a = info.anchors;
       pts = [a.shoulder ? a.shoulder.clone() : a.gripR.clone().add(new THREE.Vector3(0, 0, 0.1)), a.muzzle.clone(), a.gripR.clone().add(new THREE.Vector3(0, 0.07, 0))];
     }
-    this.ragdoll.start(this.mp, vel, push, gunXf, pts);
+    this.ragdoll.start(this.mp, vel, push, gunXf, pts, (this.seed % 97) * 0.137);
     // A soldier who died before we started animating him: settle at once.
     const behind = clamp(s.deathT || 0, 0, 4);
     this._pending = Math.floor(behind * 60);

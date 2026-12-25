@@ -183,12 +183,17 @@ const SPREAD = { index: 0.1, middle: 0.02, ring: -0.06, pinky: -0.14 };
 // the cylinder crosses the hand (from the wrist; -0.083 at the finger roots, as
 // a grip is held, about -0.06 for a fore-end lying in the palm); cup: how far it
 // sinks into the palm's flesh.
-const WRAP = {};
+const WRAP = { thumb: new Map(), index: new Map(), middle: new Map(), ring: new Map(), pinky: new Map() };
+const FINGER_R = { thumb: 0.0095, index: 0.0088, middle: 0.009, ring: 0.0086, pinky: 0.0078 };
 function wrapAngles(name, r, cy = -0.083, cup = 0) {
-  const key = `${name}${Math.round(r * 2000)}|${Math.round(cy * 2000)}|${Math.round(cup * 2000)}`;
-  if (WRAP[key]) return WRAP[key];
+  // (Kept once worked out, by its three sizes to half a millimetre, packed in one number.)
+  const known = WRAP[name];
+  const key = (Math.round(r * 2000) << 20) | ((Math.round(cy * 2000) & 1023) << 10) | (Math.round(cup * 2000) & 1023);
+  const was = known.get(key);
+  if (was) return was;
+  const keep = (a) => (known.set(key, a), a);
   const J = HAND_JOINTS[name];
-  const fr = { thumb: 0.0095, index: 0.0088, middle: 0.009, ring: 0.0086, pinky: 0.0078 }[name];
+  const fr = FINGER_R[name];
   // 2D: x toward the back of the hand, y along the hand.
   const M = [J[0][0], J[0][1]],
     Pj = [J[1][0], J[1][1]],
@@ -220,13 +225,13 @@ function wrapAngles(name, r, cy = -0.083, cup = 0) {
     const a0 = Math.atan2(-(Pj[0] - M[0]), -(Pj[1] - M[1]));
     const p1 = reach(M, L1, a0);
     const p2 = reach(p1.p, L2, p1.a - 0.4);
-    return (WRAP[key] = [Math.min(1.2, p1.a - a0), Math.max(-0.3, Math.min(0.9, p2.a - p1.a))]);
+    return keep([Math.min(1.2, p1.a - a0), Math.max(-0.3, Math.min(0.9, p2.a - p1.a))]);
   }
   const p1 = reach(M, L1, 0);
   const p2 = reach(p1.p, L2, p1.a);
   // The rigid middle + last phalanx is built straight: aim its tip at the
   // contact point, a little short of a full wrap.
-  return (WRAP[key] = [Math.min(1.75, p1.a), Math.min(2.3, p2.a - p1.a)]);
+  return keep([Math.min(1.75, p1.a), Math.min(2.3, p2.a - p1.a)]);
 }
 
 // A finger's two bones bent a1 at the base knuckle and a2 at the middle one
@@ -244,23 +249,32 @@ export function fingerRotations(side, a1, a2, sp, q1, q2) {
 // palm): cy and cup (see wrapAngles), tilt: the slope of the cylinder across the
 // hand (dy/dz: a fore-end runs from the heel of the hand to the index's root),
 // thumbAlong: the thumb lies along the cylinder's near side, pointing forward.
-export function poseHand(pose, side, curl = 0.3, index = curl, thumb = curl, spread = 0, wrap = 0, { cy = -0.083, cup = 0, tilt = 0, thumbAlong = false } = {}) {
+const FOUR = ['index', 'middle', 'ring', 'pinky'];
+const PLAIN = {};
+export function poseHand(pose, side, curl = 0.3, index = curl, thumb = curl, spread = 0, wrap = 0, { cy = -0.083, cup = 0, tilt = 0, thumbAlong = false } = PLAIN) {
   const fb = FINGER_BONES[side < 0 ? -1 : 1];
-  for (const name of ['index', 'middle', 'ring', 'pinky']) {
+  const kept = (pose.fingers ||= { index: [0, 0, 0], middle: [0, 0, 0], ring: [0, 0, 0], pinky: [0, 0, 0] });
+  for (let i = 0; i < 4; i++) {
+    const name = FOUR[i];
     const c = name === 'index' ? index : curl;
     // Little and ring fingers close a touch more than the index in a grip.
     const k = name === 'pinky' ? 1.06 : name === 'ring' ? 1.03 : 1;
-    let [a1, a2] = FIST[name];
+    let a = FIST[name];
     let cc = Math.min(1, c * k);
     if (wrap > 0 && !(name === 'index' && index < curl - 0.1)) {
-      [a1, a2] = wrapAngles(name, wrap, cy + HAND_JOINTS[name][0][2] * tilt, cup);
+      a = wrapAngles(name, wrap, cy + HAND_JOINTS[name][0][2] * tilt, cup);
       cc = Math.min(1, c);
     }
-    const [b1, b2] = fb[name];
+    const b = fb[name],
+      a1 = a[0],
+      a2 = a[1];
     const sp = SPREAD[name] * (spread + 0.3 * (1 - cc));
-    fingerRotations(side, cc * a1, cc * a2, sp, pose.q[b1], pose.q[b2]);
+    fingerRotations(side, cc * a1, cc * a2, sp, pose.q[b[0]], pose.q[b[1]]);
     // (Kept for closing the fingers on a gun's real outline: soldierFP.js.)
-    (pose.fingers ||= {})[name] = [cc * a1, cc * a2, sp];
+    const F = kept[name];
+    F[0] = cc * a1;
+    F[1] = cc * a2;
+    F[2] = sp;
   }
   // Thumb: reaches its tip by a small two-bone solve to a point over the
   // fingers' middle joints on the far side of the grip (or of the fist).
@@ -296,7 +310,7 @@ function thumbIK(T, q1, q2) {
   const E = _hv3.copy(A).addScaledVector(d, along).addScaledVector(perp, h);
   q1.setFromUnitVectors(_hv4.copy(TH[1]).sub(A).normalize(), _hv2.copy(E).sub(A).normalize());
   // Second bone: its rest direction carried by the first, onto E -> T.
-  const tip = A.clone().addScaledVector(d, dist);
+  const tip = _hv.multiplyScalar(dist).add(A); // (d itself: not needed any more)
   const r0 = _hv4.copy(TH[3]).sub(TH[1]).applyQuaternion(q1).normalize();
   _hq3.setFromUnitVectors(r0, _hv2.copy(tip).sub(E).normalize());
   // Local to the first bone: q1^-1 * (qd * q1).
@@ -319,8 +333,10 @@ export class Pose {
     this.q = BONE_NAMES.map(() => new THREE.Quaternion());
     this.hips = BIND[0].clone();
   }
+  // (The fingers are left as they are: they are posed on their own, and only
+  // when they move: SoldierArms.applyFingers.)
   reset() {
-    for (const q of this.q) q.identity();
+    for (let i = 0; i < BODY_BONES; i++) this.q[i].identity();
     this.hips.copy(BIND[0]);
     return this;
   }
@@ -329,26 +345,27 @@ export class Pose {
     this.hips.copy(p.hips);
     return this;
   }
-  // this = a blended toward b by w (per-bone slerp, linear hips).
+  // this = a blended toward b by w (per-bone slerp, linear hips; not the fingers).
   blend(a, b, w) {
-    if (w <= 0) return this.copy(a);
-    if (w >= 1) return this.copy(b);
-    for (let i = 0; i < BONE_COUNT; i++) this.q[i].slerpQuaternions(a.q[i], b.q[i], w);
+    w = Math.min(1, Math.max(0, w));
+    for (let i = 0; i < BODY_BONES; i++) this.q[i].slerpQuaternions(a.q[i], b.q[i], w);
     this.hips.lerpVectors(a.hips, b.hips, w);
     return this;
   }
 }
 
-// Model-space transforms of every bone for a pose.
+// Model-space transforms of the body's bones for a pose (not the fingers':
+// nothing asks where they are, and they are half of all the bones).
 export class ModelPose {
   constructor() {
     this.q = BONE_NAMES.map(() => new THREE.Quaternion());
     this.p = BONE_NAMES.map(() => new THREE.Vector3());
   }
-  fk(pose) {
+  // from, to: only these bones, when nothing above them has moved.
+  fk(pose, from = 0, to = BODY_BONES - 1) {
     const q = this.q,
       p = this.p;
-    for (let i = 0; i < BONE_COUNT; i++) {
+    for (let i = from; i <= to; i++) {
       const par = PARENT[i];
       if (par < 0) {
         q[i].copy(pose.q[i]);
@@ -429,6 +446,13 @@ function chainInfo(a, b, c, bindPole) {
     d2: T.clone().sub(E).normalize(),
     n,
   };
+  // The frames of its two bones at rest, turned round (see turnTo).
+  const back = (d) => {
+    const y = n.clone().addScaledVector(d, -d.dot(n)).normalize();
+    return new THREE.Matrix4().makeBasis(d, y, new THREE.Vector3().crossVectors(d, y)).transpose();
+  };
+  info.r1 = back(info.d1);
+  info.r2 = back(info.d2);
   CHAINS[key] = info;
   return info;
 }
@@ -450,6 +474,15 @@ const _u = new THREE.Vector3(),
   _dd = new THREE.Vector3(),
   _q1 = new THREE.Quaternion(),
   _q2 = new THREE.Quaternion();
+// (As frameRotation, from a chain's own frame at rest, worked out once.)
+const _f0 = new THREE.Vector3(),
+  _f1 = new THREE.Vector3();
+function turnTo(rest, d1, n1, out) {
+  _f0.copy(d1).normalize();
+  _f1.copy(n1).addScaledVector(_f0, -_f0.dot(n1)).normalize();
+  _m1.makeBasis(_f0, _f1, _f.crossVectors(_f0, _f1)).multiply(rest);
+  return out.setFromRotationMatrix(_m1);
+}
 export function solveTwoBone(pose, mp, a, b, target, pole, maxStretch = 0.999) {
   const info = CHAINS[`${a}`];
   const A = mp.p[a];
@@ -472,8 +505,8 @@ export function solveTwoBone(pose, mp, a, b, target, pole, maxStretch = 0.999) {
   _E.copy(A).addScaledVector(_u, along).addScaledVector(_perp, h);
   _T.copy(A).addScaledVector(_u, dist);
   _n.crossVectors(_u, _perp).normalize();
-  frameRotation(info.d1, info.n, _dd.copy(_E).sub(A), _n, _q1);
-  frameRotation(info.d2, info.n, _dd.copy(_T).sub(_E), _n, _q2);
+  turnTo(info.r1, _dd.copy(_E).sub(A), _n, _q1);
+  turnTo(info.r2, _dd.copy(_T).sub(_E), _n, _q2);
   setModelRotation(pose, mp, a, _q1);
   pose.q[b].copy(_q1).invert().multiply(_q2);
   // Keep the model pose in step for the bones we changed (and the end joint).

@@ -4,7 +4,7 @@
 // reload / bolt / throw / bandage / use gestures.
 import * as THREE from 'three';
 import { B, BIND, LEN, PALM_X, solveTwoBone, setModelRotation, quatFromAxes, poseHand, gripCenter } from './soldierRig.js';
-import { clamp, lerp, smooth, yawOf, AX, AY, AZ, qAxis, outward, TAU } from './soldierAnim.js';
+import { clamp, lerp, smooth, ease, track, liftJoint, yawOf, AX, AY, AZ, qAxis, TAU } from './soldierAnim.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const _q = new THREE.Quaternion(),
@@ -187,7 +187,7 @@ function supportHolds(an, leftGrip, foreRadius, parts, kind) {
         r = 0.026,
         a = 50 * D;
       const m = box.getCenter(new THREE.Vector3());
-      return { hold: { c: V(m.x, m.y - Math.cos(a) * (R - r), m.z - Math.sin(a) * (R - r)), r, axis: V(0, Math.sin(a), -Math.cos(a)), n0: V(0, Math.cos(a), Math.sin(a)), th: [0, 40 * D, 20 * D], al: [0, 36 * D, 20 * D], slide: 0 }, front: null };
+      return { hold: { c: V(m.x, m.y - Math.cos(a) * (R - r), m.z - Math.sin(a) * (R - r)), r, axis: V(0, Math.sin(a), -Math.cos(a)), n0: V(0, Math.cos(a), Math.sin(a)), th: [0, 40 * D, 20 * D], al: [0, 36 * D, 20 * D], slide: 0, flat: true }, front: null };
     }
     // A box magazine or its housing: the palm against its left side, the
     // fingers round its front, the thumb up along it.
@@ -243,19 +243,29 @@ function keys(t, ks, out) {
   return out.copy(ks[ks.length - 1][1]);
 }
 
+// A number through five keys with smoothstep between them.
+function keys1(t, t0, t1, t2, t3, t4, a, b, c, d, e) {
+  if (t <= t1) return lerp(a, b, smooth(t0, t1, t));
+  if (t <= t2) return lerp(b, c, smooth(t1, t2, t));
+  if (t <= t3) return lerp(c, d, smooth(t2, t3, t));
+  return lerp(d, e, smooth(t3, t4, t));
+}
+
 // A close-combat weapon in the right hand, chest frame (m; rad: pitch raising
 // the point, yaw turning it left, roll): carried low with the point up and
 // forward; a thrust drawn back (cock) and driven out (out); a swing raised over
 // the shoulder (raise), brought down in front (strike) and followed through low
 // to the left (follow). The blow lands at the action's `hit` fraction.
 const MELEE_KEYS = {
-  carry: { stab: [0.2, -0.27, -0.24, 0.85, 0.2, -0.3], swing: [0.2, -0.27, -0.2, 1.1, 0.1, -0.2] },
-  cock: [0.23, -0.17, -0.06, 0.25, 0.1, -0.1],
-  out: [0.06, 0.0, -0.5, 0.0, 0.05, 0],
-  raise: [0.25, 0.3, 0.04, 1.95, -0.3, -0.4],
-  strike: [0.05, 0.04, -0.48, 0.1, 0.4, 0.7],
-  follow: [-0.12, -0.3, -0.34, -0.8, 0.6, 0.9],
+  carry: { stab: [0.21, -0.14, -0.27, 0.42, 0.28, -0.2], swing: [0.33, -0.04, -0.2, 1.3, -0.35, -0.25] },
+  cock: [0.29, -0.13, -0.02, 0.12, 0.3, -0.2],
+  out: [0.27, 0.04, -0.52, 0.04, -0.38, 0.1],
+  raise: [0.33, 0.33, 0.06, 2.35, -0.15, -0.25],
+  strike: [0.22, 0.12, -0.5, 0.25, 0.0, 0.35],
+  follow: [0.02, -0.3, -0.36, -0.75, 0.35, 0.7],
 };
+// The turn of the chest in a blow (rad, + to the left): drawn back, landing, after.
+const MELEE_TWIST = { stab: [-0.4, 0.42, 0.42], swing: [-0.5, 0.25, 0.55] };
 const _mk = [new Xf(), new Xf()];
 
 // How a long gun is carried when it is not aimed (see _gunPose): turn and rise
@@ -278,6 +288,14 @@ const CARRY = {
     port: { turn: 1.05, rise: 0.5, roll: 0, x: 0.13, y: -0.14, z: -0.22 },
     hip: { turn: 0.05, rise: 0, roll: 0, x: 0.16, y: -0.1, z: -0.18 },
   },
+  tube: {
+    ready: { turn: 0.85, rise: 0.12, roll: 0, x: 0.13, y: -0.18, z: -0.24 },
+    crouch: { turn: 0.7, rise: 0.12, roll: 0, x: 0.12, y: -0.1, z: -0.26 },
+    easy: { turn: 1.1, rise: 0.4, roll: 0, x: 0.12, y: -0.24, z: -0.22 },
+    easy2: { turn: 1.0, rise: 0.05, roll: 0, x: 0.13, y: -0.21, z: -0.23 },
+    port: { turn: 1.1, rise: 0.5, roll: 0, x: 0.13, y: -0.16, z: -0.23 },
+    hip: { turn: 0.1, rise: 0, roll: 0, x: 0.17, y: -0.1, z: -0.2 },
+  },
   lmg: {
     ready: { turn: 0.7, rise: -0.12, roll: 0, x: 0.18, y: -0.2, z: -0.12 },
     crouch: { turn: 0.5, rise: 0, roll: 0, x: 0.17, y: -0.15, z: -0.16 },
@@ -287,15 +305,59 @@ const CARRY = {
     hip: { turn: 0.05, rise: 0, roll: 0, x: 0.18, y: -0.16, z: -0.12 },
   },
 };
+// The hands in a throw. Per key: the action's share, then the wrist, the way
+// the fingers point, the way the palm faces and the side the elbow is on, all
+// in front of the chest (x right, y up, z behind). The arm comes back with the
+// elbow out at the shoulder's height, the elbow leads it forward, the hand
+// lets go ahead of the eye (0.5) and swings on down across the body.
+const THROW_R = [
+  [0, 0.14, -0.05, -0.27, -0.35, 0.35, -0.85, -0.9, -0.1, 0.35, 0.6, -0.8, 0.3],
+  [0.18, 0.36, 0.1, -0.05, 0.1, 0.85, -0.45, -0.6, 0.2, -0.7, 0.85, -0.6, 0.25],
+  [0.36, 0.44, 0.38, 0.17, 0.05, 0.85, 0.5, -0.3, 0.45, -0.85, 0.8, -0.35, 0.4],
+  [0.43, 0.36, 0.49, -0.04, -0.05, 1, 0.05, -0.2, 0.0, -1, 0.85, -0.25, -0.1],
+  [0.5, 0.17, 0.46, -0.38, -0.12, 0.5, -0.85, -0.1, -0.85, -0.5, 0.75, -0.45, 0],
+  [0.62, -0.06, 0.04, -0.47, -0.35, -0.55, -0.75, -0.35, -0.65, 0.6, 0.75, -0.2, 0.1],
+  [0.78, -0.13, -0.24, -0.29, -0.5, -0.75, -0.35, -0.6, 0.1, 0.8, 0.75, -0.4, 0.2],
+  [1, 0.14, -0.05, -0.27, -0.35, 0.35, -0.85, -0.9, -0.1, 0.35, 0.6, -0.8, 0.3],
+];
+// The left arm of a man with nothing in it: out at the target, then drawn in
+// and back as the shoulders come round.
+const THROW_L = [
+  [0, -0.02, -0.08, -0.3, 0.45, 0.2, -0.85, 0.8, 0.1, 0.45, -0.6, -0.8, 0.3],
+  [0.2, -0.14, 0.12, -0.44, 0.1, 0.35, -0.95, 0.5, -0.8, -0.2, -0.6, -0.8, 0.1],
+  [0.36, -0.14, 0.24, -0.52, 0.05, 0.25, -1, 0.35, -0.9, -0.15, -0.6, -0.8, 0],
+  [0.5, -0.27, 0.02, -0.3, 0.15, 0.1, -1, 0.8, -0.5, 0.1, -0.8, -0.6, 0.4],
+  [0.66, -0.3, -0.16, -0.05, 0.1, -0.35, -0.9, 0.95, 0, 0.2, -0.7, -0.5, 0.8],
+  [1, -0.02, -0.08, -0.3, 0.45, 0.2, -0.85, 0.8, 0.1, 0.45, -0.6, -0.8, 0.3],
+];
+const _tk = new Array(12).fill(0);
+// The rim of a small lorry's or jeep's steering wheel from the driver's seat
+// (the hip point, m; measured on the game's own: they differ by a few cm): its
+// middle, its radius, the way its face looks, and how far round from the top
+// the hands are.
+const WHEEL = { y: 0.31, z: -0.37, r: 0.205, ny: 0.565, nz: 0.825, at: 1.05 };
+
 function carryMix(out, k, w) {
-  for (const n in k) out[n] = w >= 1 ? k[n] : (out[n] || 0) + (k[n] - (out[n] || 0)) * w;
+  if (w <= 0) return out;
+  if (w > 1) w = 1;
+  out.turn += (k.turn - out.turn) * w;
+  out.rise += (k.rise - out.rise) * w;
+  out.roll += (k.roll - out.roll) * w;
+  out.x += (k.x - out.x) * w;
+  out.y += (k.y - out.y) * w;
+  out.z += (k.z - out.z) * w;
   return out;
 }
 
+// Places to work out the best hold of a grip: the hand's nine turns round it,
+// the elbow's nine swings, and what each costs (see _bestGrip).
+const TRY = Array.from({ length: 9 }, () => ({ wrist: new THREE.Vector3(), knuckles: new THREE.Vector3(), elbow: new THREE.Vector3(), roll: 0, swing: 0, cr: 0, cs: 0 }));
+
 const ARM_R = [B.upperArmR, B.forearmR, B.handR],
   ARM_L = [B.upperArmL, B.forearmL, B.handL];
-const ELBOW_UP = 0.055, // the elbow's middle above the ground when it rests on it (m)
-  ELBOW_STEP = 0.1;
+const FORE_R = BIND[B.handR].clone().sub(BIND[B.forearmR]).normalize(); // the way the right forearm runs at rest
+const KNEEL_REACH = 0.38; // from the left shoulder to the hand under the rifle, kneeling to shoot (m)
+const ELBOW_UP = 0.062; // the elbow's middle above the ground when it rests on it (m)
 
 export class SoldierArms {
   constructor(anim) {
@@ -307,6 +369,7 @@ export class SoldierArms {
     this.handL = new Xf();
     this.gripRoll = null; // the shooting hand's turn round the grip (rad), eased
     this.gripSwing = 0; // and the elbow's swing round the shoulder-wrist line
+    this._gripN = this._holdN = Math.floor(3 * anim.habit); // (the men take turns at the search for the best hold, a third of them each frame)
     this._gripBest = { roll: 0, swing: 0 };
     this._qHG = new THREE.Quaternion();
     this._tHG = new THREE.Vector3();
@@ -326,10 +389,19 @@ export class SoldierArms {
     this.holder = 'right';
     this.sight = { p: new THREE.Vector3(), d: new THREE.Vector3() };
     this.weld = 0;
+    this.weldK = 1; // how much of the cheek's place on the stock he keeps while he works the action
+    this.port = 0;
+    this.v = {}; // how fast the eased values are moving
+    this.dt = 0;
+    // Which way each elbow is out from its arm: last frame, this one.
+    this.elbowTurn = {};
+    for (const k of [1, -1]) this.elbowTurn[k] = { was: new THREE.Vector3(), now: new THREE.Vector3(), dt: 0 };
     this.gunVisible = true;
     this.released = false; // grenade left the hand during a throw
     // Finger curls per hand (current and target): fingers, index, thumb.
     this.fingers = { [1]: [0.35, 0.3, 0.25, 0], [-1]: [0.35, 0.3, 0.25, 0] };
+    this.fingersAt = { [1]: [9, 9, 9, 9, 9], [-1]: [9, 9, 9, 9, 9] }; // as they were last posed
+    this.far = false; // drawn at the lowest detail (set by the model)
     this.fingerT = { [1]: [0.35, 0.3, 0.25, 0], [-1]: [0.35, 0.3, 0.25, 0] };
   }
 
@@ -342,6 +414,17 @@ export class SoldierArms {
     g[2] = t;
     g[3] = wrap;
   }
+  // The fingers at a bandage, at some work, or round a steering wheel.
+  _workGrip(act) {
+    if (this.steering) for (const k of [1, -1]) this.grip(k, 1, 1, 0.7, 0.0125);
+    else if (act === 'bandage') {
+      this.grip(1, 0.62, 0.55, 0.7);
+      this.grip(-1, 0.45, 0.4, 0.4);
+    } else {
+      this.grip(1, 0.72, 0.62, 0.7);
+      this.grip(-1, 0.42, 0.36, 0.4);
+    }
+  }
   // Ease the fingers toward their targets and write them to the pose.
   applyFingers(pose, dt) {
     const k = dt > 0 ? 1 - Math.exp(-18 * Math.min(dt, 0.1)) : 1;
@@ -350,7 +433,18 @@ export class SoldierArms {
         g = this.fingerT[side];
       for (let n = 0; n < 3; n++) f[n] += (g[n] - f[n]) * k;
       f[3] = g[3];
-      poseHand(pose, side, f[0], f[1], f[2], 0, f[3], side < 0 && f[3] > 0 && this.cupped ? this._cup : undefined);
+      if (this.far) continue; // (at the lowest detail his hands have no fingers)
+      // Posed again only when they have moved enough to see (a tenth of a degree or so).
+      const cup = side < 0 && f[3] > 0 && this.cupped ? this._cup : undefined,
+        tilt = cup ? cup.tilt : 9;
+      const was = this.fingersAt[side];
+      if (Math.abs(f[0] - was[0]) + Math.abs(f[1] - was[1]) + Math.abs(f[2] - was[2]) < 0.002 && f[3] === was[3] && Math.abs(tilt - was[4]) < 0.004) continue;
+      was[0] = f[0];
+      was[1] = f[1];
+      was[2] = f[2];
+      was[3] = f[3];
+      was[4] = tilt;
+      poseHand(pose, side, f[0], f[1], f[2], 0, f[3], cup);
     }
   }
 
@@ -363,6 +457,117 @@ export class SoldierArms {
       this.info.boltPart.quaternion.copy(this.info.boltRest.q);
     }
     this.info = info;
+  }
+
+  // The frame the hands work in: the chest's, or lying down (when the chest
+  // faces the ground) one that faces the way he does.
+  _workFrame() {
+    const F = this._frame || (this._frame = new Xf());
+    const mp = this.anim.mp,
+      prone = this.anim.info.prone;
+    F.p.copy(mp.p[B.chest]);
+    F.q.copy(mp.q[B.chest]);
+    if (prone > 0) {
+      F.q.slerp(qAxis(_q, AY, this.chestYaw()), prone);
+      F.p.y += 0.06 * prone;
+    }
+    return F;
+  }
+  // A hand in that frame: the wrist at x, y, z, the fingers pointing along f
+  // and the palm facing along n (never below the ground).
+  _place(side, x, y, z, f, n, out) {
+    const F = this._workFrame();
+    out.p.set(x, y, z).applyQuaternion(F.q).add(F.p);
+    if (out.p.y < 0.05) out.p.y = 0.05;
+    const Y = _ra.copy(f).normalize().negate();
+    const X = _rd.copy(n).multiplyScalar(side > 0 ? -1 : 1);
+    X.addScaledVector(Y, -X.dot(Y)).normalize();
+    quatFromAxes(X, Y, _rh.crossVectors(X, Y), out.q);
+    out.q.premultiply(F.q);
+    return out;
+  }
+  // One arm at a moment of a throw; the elbow's side goes into pole.
+  _throwHand(side, t, keysOf, out, pole) {
+    const K = track(t, keysOf, _tk);
+    this._place(side, K[0], K[1], K[2], _rc.set(K[3], K[4], K[5]), _rf.set(K[6], K[7], K[8]), out);
+    pole.set(K[9], K[10], K[11]).applyQuaternion(this._workFrame().q);
+    return out;
+  }
+  // The turn of the shoulders in a throw or a blow, before the hands are placed.
+  _twist(pose, s, t) {
+    const anim = this.anim;
+    let x = 0,
+      bend = 0;
+    if (s.action === 'throw') {
+      x = keys1(t, 0, 0.36, 0.52, 0.66, 1, 0, -0.75, 0.42, 0.6, 0);
+      bend = keys1(t, 0, 0.36, 0.52, 0.66, 1, 0, 0.2, -0.16, -0.26, 0);
+    } else {
+      const h = clamp(s.meleeHit ?? 0.4, 0.1, 0.9);
+      const [a, b, c] = MELEE_TWIST[s.meleeStyle === 'swing' ? 'swing' : 'stab'];
+      x = keys1(t, 0, h * 0.5, h, h + (1 - h) * 0.3, 1, 0, a, b, c, 0);
+      bend = s.meleeStyle === 'swing' ? keys1(t, 0, h * 0.5, h, h + (1 - h) * 0.3, 1, 0, 0.12, -0.12, -0.25, 0) : 0;
+    }
+    // (Lying down there is little of it to have.)
+    const k = 1 - 0.6 * anim.info.prone;
+    anim._rotateModel(pose, B.spine, qAxis(_q3, AY, x * 0.4 * k));
+    anim._rotateModel(pose, B.chest, qAxis(_q3, AY, x * 0.6 * k));
+    _v.set(Math.cos(anim.sm.yaw), 0, -Math.sin(anim.sm.yaw));
+    anim._rotateModel(pose, B.chest, _q3.setFromAxisAngle(_v, bend * k));
+  }
+  // Binding a wound on his own left forearm: the arm held across him, the right
+  // hand passing the bandage over it and under it, turn after turn, and pulling
+  // it tight at the end.
+  _bandageHands(t, R, L, poleR, poleL) {
+    const e = smooth(0.12, 0.24, t) * (1 - smooth(0.74, 0.84, t));
+    const a = TAU * 4.2 * clamp((t - 0.14) / 0.64, 0, 1);
+    const tug = 0.07 * smooth(0.76, 0.8, t) * (1 - smooth(0.84, 0.9, t));
+    const give = 0.012 * Math.sin(a + 1);
+    // (Lying down, on his elbows, his hands are further ahead of him.)
+    const far = -0.29 - 0.13 * this.anim.info.prone;
+    this._place(-1, 0.05, -0.07 + give, far, _rc.set(0.95, 0.12, -0.25), _rf.set(0, 0.35, 0.95), L);
+    // Round the forearm, a hand's breadth above the wrist.
+    const c = Math.cos(a) * e,
+      d = Math.sin(a) * e;
+    const y = 0.085 * c + 0.03 * (1 - e),
+      z = -0.075 * d - 0.03 * (1 - e);
+    this._place(1, 0.075 + tug, -0.075 + y + tug, far + z, _rc.set(-0.85, -0.55 * c, 0.55 * d), _rf.set(-0.35, -c - 0.25, d + 0.1), R);
+    const q = this._workFrame().q;
+    poleR.set(0.75, -0.55 + 0.25 * c, 0.3).applyQuaternion(q);
+    poleL.set(-0.75, -0.6, 0.25).applyQuaternion(q);
+  }
+  // Working at something in front of him: the left hand holds it, the right
+  // hand turns and pushes, short strokes from the shoulder.
+  _useHands(t, R, L, poleR, poleL) {
+    const w = Math.sin(t * TAU * 4),
+      w2 = Math.sin(t * TAU * 4 - 0.9);
+    const far = -0.4 - 0.05 * this.anim.info.prone;
+    this._place(-1, -0.12, -0.13 + 0.006 * w2, far, _rc.set(0.45, 0.1, -0.9), _rf.set(0.75, -0.55, 0.3), L);
+    this._place(1, 0.13 - 0.03 * w, -0.1 + 0.055 * w, far + 0.01 - 0.03 * w2, _rc.set(-0.35, -0.15 + 0.4 * w2, -0.9), _rf.set(-0.75, -0.6, 0.2), R);
+    const q = this._workFrame().q;
+    poleR.set(0.7, -0.75, 0.3).applyQuaternion(q);
+    poleL.set(-0.6, -0.85, 0.25).applyQuaternion(q);
+  }
+  // Both hands on the steering wheel, at ten to two.
+  _wheelHands(R, L, poleR, poleL) {
+    const W = WHEEL;
+    const sway = 0.05 * Math.sin(this.anim.time * 0.7) + 0.03 * Math.sin(this.anim.time * 1.9);
+    for (const side of [1, -1]) {
+      const H = side > 0 ? R : L;
+      const c = Math.cos(W.at + side * sway),
+        sn2 = Math.sin(W.at + side * sway);
+      // The rim there, the way it runs (thumb end up) and the way out from the middle.
+      const out = _ra.set(side * sn2, c * W.nz, -c * W.ny);
+      const along = _rf.set(side * c, -sn2 * W.nz, sn2 * W.ny).negate(); // toward the top
+      const X = _rd.copy(out).multiplyScalar(0.75).add(_rh.set(0, W.ny * 0.66, W.nz * 0.66)).normalize(); // the back of the hand
+      if (side < 0) X.negate();
+      const Z = _gu.copy(along).negate(); // (the thumb is at -Z)
+      const Y = _gp.crossVectors(Z, X).normalize();
+      quatFromAxes(X, Y, Z.crossVectors(X, Y), H.q);
+      gripCenter(side, 0.0125, _v).applyQuaternion(H.q);
+      H.p.set(out.x * W.r, W.y + out.y * W.r, W.z + out.z * W.r).sub(_v);
+    }
+    poleR.set(0.75, -0.7, 0.25);
+    poleL.set(-0.75, -0.7, 0.25);
   }
 
   // chest-frame point -> model
@@ -387,17 +592,18 @@ export class SoldierArms {
     dt = Math.min(dt, 0.1);
     const g = anim.g;
     const up = 1 - anim.info.prone;
-    this.port = up * (1 - anim.info.crouch) * Math.max(g ? g.run : 0, sm.sprint) * sm.moving;
+    ease(this, this.v, 'port', up * (1 - anim.info.crouch) * Math.max(g ? g.run : 0, sm.sprint) * sm.moving, 5.5, dt);
     this.hotT = s.recoil > 0.3 ? 1.5 : Math.max(0, (this.hotT || 0) - dt);
     this.hot += ((this.hotT > 0 ? 1 : 0) - this.hot) * (1 - Math.exp(-(this.hotT > 0 ? 20 : 4) * dt));
     this.easy = (sm.relax || 0) * up;
     // (He looks down at a reload or a bandage, and up again before it is done.)
     const a = s.action;
-    anim.lookDown = a === 'reload' || a === 'bandage' ? env(clamp(s.actionT || 0, 0, 1), 0.16, 0.7) : 0;
+    anim.lookDown = a === 'reload' || a === 'bandage' || (a === 'use' && !anim.info.seated) ? env(clamp(s.actionT || 0, 0, 1), 0.16, 0.7) : 0;
     // Running flat out, some men trail the rifle in the right hand at its
     // balance, the other arm pumping (from the bare man's swing: _swingArm).
+    ease(this, this.v, 'weldK', a === 'bolt' ? 0.4 : a ? 0 : 1, 7, dt);
     const trail = this.info.kind === 'rifle' && this.info.anchors.gripL && anim.habit < 0.45 && !a && this.hotT <= 0 && !s.aiming ? sm.sprint * up * (1 - anim.info.crouch) : 0;
-    this.trail += (smooth(0.35, 0.95, trail) - this.trail) * (1 - Math.exp(-7 * dt));
+    ease(this, this.v, 'trail', smooth(0.35, 0.95, trail), 7, dt);
     if (this.trail < 0.002) this.trail = 0;
     this.frontK += ((anim.info.prone > 0.5 && !(sm.crawl > 0.5) ? 0 : 1) - this.frontK) * (1 - Math.exp(-6 * dt));
     if (Math.abs(this.frontK - Math.round(this.frontK)) < 0.002) this.frontK = Math.round(this.frontK);
@@ -421,9 +627,9 @@ export class SoldierArms {
     const t = anim.time;
     A.q.multiply(qAxis(_q, AX, Math.sin(t * 1.3) * 0.004)).multiply(qAxis(_q, AY, Math.sin(t * 0.9 + 1) * 0.004));
     if (info.kind === 'pistol') {
-      const eye = this.cp(0.035, 0.4, -0.06, _v3);
+      const eye = anim.eyeAt(_v3);
       _v.set(0, 0, -1).applyQuaternion(A.q);
-      _v2.copy(eye).addScaledVector(_v, 0.56).add(_v3.set(0.01, -0.07, 0));
+      _v2.copy(eye).addScaledVector(_v, 0.54).add(_v3.set(0.0, -0.07, 0));
       A.placeAnchor(an.gripR, _v2);
       L.q.setFromAxisAngle(AY, cy + 0.15).multiply(qAxis(_q, AX, -0.85));
       L.placeAnchor(an.gripR, this.cp(0.09, -0.06, -0.3, _v));
@@ -433,7 +639,7 @@ export class SoldierArms {
     } else if (info.kind === 'binoculars') {
       // In use (aiming): up at the eyes, looking where he looks. Otherwise in
       // both hands in front of the chest, tipped down a little.
-      const eye = this.cp(0, 0.42, -0.1, _v3);
+      const eye = anim.eyeAt(_v3, 0);
       _v.set(0, 0, -1).applyQuaternion(A.q);
       A.placeAnchor(an.eyepiece || an.gripR, _v2.copy(eye).addScaledVector(_v, 0.015));
       L.q.setFromAxisAngle(AY, cy).multiply(qAxis(_q, AX, -0.35));
@@ -445,11 +651,12 @@ export class SoldierArms {
       L.placeAnchor(an.gripR, this.cp(0.15, -0.04, -0.24, _v));
     } else {
       const launcher = info.kind === 'launcher',
+        low = launcher && an.muzzle.z > -0.4, // (a Panzerfaust: short enough to carry in front of him)
         lmg = info.kind === 'lmg';
       // (Aimed: the butt in the pocket of the shoulder, inside the joint.)
       const pocket = launcher ? this.cp(0.15, 0.29, 0.0, _v) : this.cp(0.105, 0.168, -0.1, _v);
       A.placeAnchor(an.shoulder, pocket);
-      if (launcher) {
+      if (launcher && !low) {
         L.q.setFromAxisAngle(AY, cy + 0.1).multiply(qAxis(_q, AX, -0.12));
         L.placeAnchor(an.shoulder, this.cp(0.17, 0.27, 0.02, _v));
       } else {
@@ -459,13 +666,21 @@ export class SoldierArms {
         // right elbow; standing easy, the rifle across the belly; running, at
         // port arms, the barrel up past the left shoulder; just fired, at the
         // hip, pointing where he looks.
-        const C = this._carry || (this._carry = { turn: 0, rise: 0, x: 0, y: 0, z: 0 });
-        const K = lmg ? CARRY.lmg : info.kind === 'smg' ? CARRY.smg : CARRY.rifle;
+        const C = this._carry || (this._carry = { turn: 0, rise: 0, roll: 0, x: 0, y: 0, z: 0 });
+        const K = low ? CARRY.tube : lmg ? CARRY.lmg : info.kind === 'smg' ? CARRY.smg : CARRY.rifle;
         carryMix(C, K.ready, 1);
         carryMix(C, K.crouch, anim.info.crouch);
         carryMix(C, anim.habit < 0.5 ? K.easy : K.easy2, this.easy);
         carryMix(C, K.port, this.port || 0);
         carryMix(C, K.hip, this.hot);
+        // (A drum hangs low under the gun: higher and squarer, so that his left
+        // hand reaches it.)
+        if (info.hold?.flat) {
+          C.y += 0.075;
+          C.z += 0.03;
+          C.rise += 0.12;
+          C.turn += 0.1;
+        }
         // The stride in it: it rides up and down and swings a little with each
         // step, a moment after the body.
         const g = anim.g || { run: 0, sprint: 0 };
@@ -484,9 +699,16 @@ export class SoldierArms {
       const P = this.tmp4 || (this.tmp4 = new Xf());
       const fy = cy;
       P.q.setFromAxisAngle(AY, fy + 0.15).multiply(qAxis(_q, AX, -0.04));
-      const cw = Math.sin(anim.crawlPhase * TAU) * anim.sm.crawl;
-      _v2.set(0.12, 0.13, -0.45 + 0.08 * cw).applyAxisAngle(AY, fy);
+      _v2.set(0.12, 0.13, -0.45).applyAxisAngle(AY, fy);
       P.placeAnchor(an.gripR, _v2);
+      if (sm.crawl > 0.01 && an.gripL && info.shouldered) {
+        // Crawling: the weapon across in front of him, each end going forward
+        // in turn as that elbow does.
+        const k = sm.crawl;
+        P.q.slerp(_q2.setFromAxisAngle(AY, fy + 1.1 - 0.3 * Math.sin(anim.crawlPhase * TAU)).multiply(qAxis(_q, AX, 0.05)), k);
+        _v2.set(0.12 + 0.05 * k, 0.13 + 0.03 * k, -0.45 + 0.1 * k - 0.07 * k * Math.sin(anim.crawlPhase * TAU)).applyAxisAngle(AY, fy);
+        P.placeAnchor(an.gripR, _v2);
+      }
       L.lerp(P, prone);
     }
     // Seated, not aiming: across the lap.
@@ -532,7 +754,7 @@ export class SoldierArms {
       return out.copy(a).lerp(b, ease(u));
     };
     const sm = (u) => u * u * (3 - 2 * u),
-      inQ = (u) => u * u,
+      inQ = (u) => u * u * (2.2 - 1.2 * u),
       outQ = (u) => 1 - (1 - u) * (1 - u);
     if (style === 'stab') {
       const tc = h * 0.45,
@@ -577,11 +799,12 @@ export class SoldierArms {
         continue;
       }
       _v.copy(t).sub(mp.p[sh + 1]).applyQuaternion(_q.copy(mp.q[B.chest]).invert());
-      const e = clamp(_v.y * 0.9 + 0.08, 0, 0.32);
+      // (Kneeling to shoot, the left shoulder hangs, that elbow on the knee.)
+      const e = clamp(_v.y * 0.9 + 0.08, 0, 0.32 + (side < 0 ? 0.3 * this.anim.info.prone : 0)) - (side < 0 ? 0.12 * this.anim.sm.aim * (this.anim.info.kneel || 0) : 0);
       const p = clamp(-_v.z * 0.35, -0.05, 0.22);
       pose.q[sh].setFromAxisAngle(AZ, side * e).multiply(qAxis(_q, AY, side * p));
     }
-    mp.fk(pose);
+    mp.fk(pose, B.shoulderL, B.handR);
   }
 
   // Turn a hand holding the grip (H, from gun G) round the grip's axis by a (rad).
@@ -602,9 +825,9 @@ export class SoldierArms {
   _bestGrip(G, H0, pole, out) {
     const mp = this.anim.mp;
     const sh = mp.p[B.upperArmR];
-    const l1 = BIND[B.forearmR].distanceTo(BIND[B.upperArmR]),
-      l2 = BIND[B.handR].distanceTo(BIND[B.forearmR]);
-    const fore = _rf.copy(BIND[B.handR]).sub(BIND[B.forearmR]).normalize();
+    const l1 = LEN.upperArm,
+      l2 = LEN.forearm;
+    const fore = FORE_R;
     const aim = this.anim.sm.aim;
     // Where the elbow is for each swing (the wrist taken where the unturned hand puts it).
     const u = _gu.copy(H0.p).sub(sh);
@@ -615,58 +838,110 @@ export class SoldierArms {
     const h = Math.sqrt(Math.max(0, l1 * l1 - along * along));
     const perp0 = _gp.copy(pole).addScaledVector(u, -u.dot(pole)).normalize();
     const H = this._rollH || (this._rollH = new Xf());
-    const cost = (roll, swing) => {
-      const perp = _gq.copy(perp0).applyAxisAngle(u, swing);
-      const elbow = _ge.copy(sh).addScaledVector(u, along).addScaledVector(perp, h);
-      H.p.copy(H0.p);
-      H.q.copy(H0.q);
-      this._rollAboutGrip(H, G, roll);
-      const d = _rh.copy(H.p).sub(elbow).normalize();
-      const f = _gf.copy(fore).applyQuaternion(H.q);
-      // (An elbow held up costs: at rest it hangs well below the shoulder;
-      // aiming, it comes up to about the shoulder's height, no higher.)
-      const high = Math.max(0, elbow.y - (sh.y - lerp(0.24, 0.1, aim)));
-      return Math.acos(clamp(d.dot(f), -1, 1)) + 0.1 * Math.abs(roll) + 0.35 * Math.abs(swing) + 6 * high;
-    };
+    // (An elbow held up costs: at rest it hangs well below the shoulder;
+    // aiming, it comes up to about the shoulder's height, no higher.)
+    const top = sh.y - lerp(0.24, 0.055, aim);
+    // Turns round r0 and swings round s0, n steps of dr and ds either way: each
+    // turn of the hand and each place of the elbow worked out once, then every
+    // pair of them compared.
     let br = 0,
       bs = 0,
       bc = Infinity;
+    const search = (r0, s0, n, dr, ds) => {
+      for (let i = 0; i <= 2 * n; i++) {
+        const T = TRY[i];
+        T.roll = clamp(r0 + (i - n) * dr, -0.5, 0.5);
+        T.swing = clamp(s0 + (i - n) * ds, -1, 1);
+        const perp = _gq.copy(perp0).applyAxisAngle(u, T.swing);
+        T.elbow.copy(sh).addScaledVector(u, along).addScaledVector(perp, h);
+        T.cs = 0.35 * Math.abs(T.swing) + 6 * Math.max(0, T.elbow.y - top);
+        H.p.copy(H0.p);
+        H.q.copy(H0.q);
+        this._rollAboutGrip(H, G, T.roll);
+        T.wrist.copy(H.p);
+        T.knuckles.copy(fore).applyQuaternion(H.q);
+        T.cr = 0.1 * Math.abs(T.roll);
+      }
+      for (let i = 0; i <= 2 * n; i++) {
+        const R = TRY[i],
+          w = R.wrist,
+          f = R.knuckles;
+        for (let j = 0; j <= 2 * n; j++) {
+          const S = TRY[j],
+            e = S.elbow;
+          const c0 = R.cr + S.cs;
+          if (c0 >= bc) continue;
+          const x = w.x - e.x,
+            y = w.y - e.y,
+            z = w.z - e.z;
+          const c = c0 + Math.acos(clamp((x * f.x + y * f.y + z * f.z) / (Math.sqrt(x * x + y * y + z * z) || 1), -1, 1));
+          if (c < bc) {
+            bc = c;
+            br = R.roll;
+            bs = S.swing;
+          }
+        }
+      }
+    };
     // (The hand shifts only a little round a rifle's wrist, about 30 degrees
     // either way; beyond that the fingers come off the trigger and over the top.)
-    for (let i = -4; i <= 4; i++)
-      for (let j = -4; j <= 4; j++) {
-        const c = cost(i * 0.125, j * 0.25);
-        if (c < bc) [bc, br, bs] = [c, i * 0.125, j * 0.25];
-      }
+    search(0, 0, 4, 0.125, 0.25);
     // A finer look round the best.
-    const r0 = br,
-      s0 = bs;
-    for (let i = -2; i <= 2; i++)
-      for (let j = -2; j <= 2; j++) {
-        const r = clamp(r0 + i * 0.0625, -0.5, 0.5),
-          sw = clamp(s0 + j * 0.0625, -1, 1);
-        const c = cost(r, sw);
-        if (c < bc) [bc, br, bs] = [c, r, sw];
-      }
+    search(br, bs, 2, 0.0625, 0.0625);
     out.roll = br;
     out.swing = bs;
     return out;
   }
 
+  // The shooting hand on the grip as it holds it now, turned to suit the wrist:
+  // where a gesture starts from and comes back to.
+  _gripHand(G) {
+    return this._rollAboutGrip(handFromGun(G, this.info.qHG, this.info.tHG, this._gripXf || (this._gripXf = new Xf())), G, this.gripRoll ?? 0);
+  }
+
   _solveArm(pose, side, target, pole) {
     const mp = this.anim.mp;
     const ua = side > 0 ? B.upperArmR : B.upperArmL;
-    solveTwoBone(pose, mp, ua, ua + 1, target.p, pole);
-    if (this.anim.info.prone > 0.5) {
-      // Lying down, the elbow rests on the ground, not in it: it swings out
-      // from the body round the line from shoulder to hand until it is clear.
-      const p = (this._ep || (this._ep = new THREE.Vector3())).copy(pole);
-      const u = (this._eu || (this._eu = new THREE.Vector3())).copy(target.p).sub(mp.p[ua]).normalize();
-      const step = ELBOW_STEP * outward(u, p, side);
-      for (let i = 0; i < 16 && mp.p[ua + 1].y < ELBOW_UP; i++) solveTwoBone(pose, mp, ua, ua + 1, target.p, p.applyAxisAngle(u, step));
+    // An elbow rests on the ground, not in it: it swings out from the body
+    // round the line from shoulder to hand until it is clear. Down there the
+    // hand works close under the shoulder, where a small move of it would flick
+    // the elbow right over, so it goes round to its new place at an arm's pace.
+    const S = mp.p[ua];
+    const p = (this._ep || (this._ep = new THREE.Vector3())).copy(pole);
+    const u = this._eu || (this._eu = new THREE.Vector3());
+    const E = this.elbowTurn[side];
+    const turn = S.y > 0.8 ? 0 : liftJoint(S, target.p, LEN.upperArm, LEN.forearm, p, ELBOW_UP, side, u);
+    u.copy(target.p).sub(S).normalize();
+    if (Math.abs(turn) > 1e-3) p.applyAxisAngle(u, turn);
+    p.addScaledVector(u, -p.dot(u));
+    if (p.lengthSq() < 1e-8) p.copy(pole);
+    p.normalize();
+    if (S.y < 0.8 && E.dt > 0 && E.was.lengthSq() > 0.5) {
+      const q = _v2.copy(E.was).addScaledVector(u, -E.was.dot(u));
+      if (q.lengthSq() > 1e-4) {
+        q.normalize();
+        const left = Math.atan2(_v3.crossVectors(q, p).dot(u), q.dot(p));
+        const step = left * (1 - Math.exp(-13 * E.dt));
+        p.copy(q).applyAxisAngle(u, clamp(step, -11 * E.dt, 11 * E.dt));
+      }
     }
+    E.now.copy(p);
+    solveTwoBone(pose, mp, ua, ua + 1, target.p, p);
     setModelRotation(pose, mp, ua + 2, target.q);
-    mp.fk(pose);
+    mp.fk(pose, ua, ua + 2);
+  }
+
+  // Close combat: the free arm bent up in front of him to ward off a blow; it
+  // comes back to his side as he strikes (out: how far he is into the blow).
+  _guardArm(pose, w, out) {
+    const keep = this._keepL || (this._keepL = ARM_L.map(() => new THREE.Quaternion()));
+    ARM_L.forEach((b, i) => keep[i].copy(pose.q[b]));
+    const o = clamp(out, 0, 1),
+      L = this.handLwork || (this.handLwork = new Xf());
+    this._place(-1, lerp(-0.13, -0.27, o), lerp(0.02, -0.1, o), lerp(-0.36, -0.12, o), _rc.set(0.3, 0.8, -0.55), _rf.set(0.8, -0.1, -0.45), L);
+    this._solveArm(pose, -1, L, _v.set(-0.7, -0.75, 0.2).applyQuaternion(this._workFrame().q));
+    ARM_L.forEach((b, i) => pose.q[b].slerp(keep[i], 1 - w));
+    this.anim.mp.fk(pose, B.shoulderL, B.handR);
   }
 
   // Free arm swinging with the gait (no weapon / free hand).
@@ -692,7 +967,7 @@ export class SoldierArms {
     pose.q[ua + 2].setFromAxisAngle(AX, 0.06).multiply(qAxis(_q, AZ, side * -0.06));
     if (prone > 0.01) {
       // Hands on the ground in front.
-      anim.mp.fk(pose);
+      anim.mp.fk(pose, B.shoulderL, B.handR);
       const t = this.tmp;
       t.p.set(side * 0.24, 0.05, -0.32).applyAxisAngle(AY, this.chestYaw());
       t.q.setFromAxisAngle(AY, this.chestYaw()).multiply(qAxis(_q, AX, -1.4));
@@ -703,7 +978,7 @@ export class SoldierArms {
       pose.q[ua].slerp(q0, 1 - prone);
       pose.q[ua + 1].slerp(q1, 1 - prone);
     }
-    anim.mp.fk(pose);
+    anim.mp.fk(pose, B.shoulderL, B.handR);
   }
 
   update(dt, s, pose) {
@@ -712,6 +987,12 @@ export class SoldierArms {
     const info = this.info;
     this.weld = 0;
     this.released = false;
+    this.dt = Math.min(Math.max(dt, 0), 0.1);
+    for (const k of [1, -1]) {
+      this.elbowTurn[k].was.copy(this.elbowTurn[k].now);
+      this.elbowTurn[k].dt = this.dt;
+    }
+    anim.fighting = info?.kind === 'melee';
     if (s.ride && (s.ride.handL || s.ride.handR)) {
       this._ride(dt, s, pose, s.ride);
       return;
@@ -728,8 +1009,8 @@ export class SoldierArms {
         this.grip(1, tt < 0.5 ? 0.85 : 0.2, tt < 0.5 ? 0.8 : 0.15, tt < 0.5 ? 0.8 : 0.2);
         this.grip(-1, 0.15, 0.05, 0.2);
       } else if (a === 'bandage' || a === 'use') {
-        this.grip(1, 0.55, 0.45, 0.5);
-        this.grip(-1, 0.55, 0.45, 0.5);
+        this.steering = a === 'use' && anim.info.seated > 0.5;
+        this._workGrip(a);
       } else {
         this.grip(1, 0.38, 0.3, 0.25);
         this.grip(-1, 0.38, 0.3, 0.25);
@@ -743,21 +1024,11 @@ export class SoldierArms {
       return;
     }
     this.gunVisible = true;
+    this.steering = false;
     const act = s.action || null;
     const t = clamp(s.actionT || 0, 0, 1);
-    // Body twist for a throw happens before the hands are placed.
-    if (act === 'throw') {
-      const tw = keys(t, [
-        [0, _v.set(0, 0, 0)],
-        [0.35, _v2.set(-0.7, 0.18, 0)],
-        [0.52, _v3.set(0.55, -0.3, 0)],
-        [1, new THREE.Vector3(0, 0, 0)],
-      ], new THREE.Vector3());
-      anim._rotateModel(pose, B.spine, qAxis(_q3, AY, tw.x * 0.4));
-      anim._rotateModel(pose, B.chest, qAxis(_q3, AY, tw.x * 0.6));
-      _v.set(Math.cos(anim.sm.yaw), 0, -Math.sin(anim.sm.yaw));
-      anim._rotateModel(pose, B.chest, _q3.setFromAxisAngle(_v, tw.y));
-    }
+    // The body turns for a throw or a blow before the hands are placed.
+    if (act === 'throw' || act === 'melee') this._twist(pose, s, t);
     this._carryState(dt, s);
     const G = this._gunPose(s, this.Gt);
     let holder = 'right';
@@ -769,6 +1040,8 @@ export class SoldierArms {
     const poleR = this.poleR || (this.poleR = new THREE.Vector3()),
       poleL = this.poleL || (this.poleL = new THREE.Vector3());
     this._poles(anim.sm.aim, poleR, poleL);
+    const restR = (this._restR || (this._restR = new THREE.Vector3())).copy(poleR),
+      restL = (this._restL || (this._restL = new THREE.Vector3())).copy(poleL);
     this.gunVisible = true;
 
     if (act === 'reload' || act === 'bolt') {
@@ -853,7 +1126,7 @@ export class SoldierArms {
         G.point(pt, _v);
         handRT.p.copy(_v).sub(_v3.set(-0.038, -0.098, -0.012).applyQuaternion(handRT.q));
         // Blend the grip pose into the gesture.
-        const gripH = handFromGun(G, info.qHG, info.tHG, new Xf());
+        const gripH = this._gripHand(G);
         wR = smooth(0.0, 0.1, t) * (1 - smooth(0.9, 0.97, t));
         handRT = gripH.lerp(handRT, wR);
         if (holder !== 'left') holder = 'right-free';
@@ -911,18 +1184,8 @@ export class SoldierArms {
       }
     } else if (act === 'throw') {
       const grenadeInHand = info.kind === 'grenade';
-      const path = [
-        [0.0, this.cp(0.18, -0.02, -0.22, new THREE.Vector3())],
-        [0.35, this.cp(0.28, 0.3, 0.2, new THREE.Vector3())],
-        [0.5, this.cp(0.12, 0.42, -0.38, new THREE.Vector3())],
-        [0.66, this.cp(-0.12, -0.05, -0.4, new THREE.Vector3())],
-        [1.0, this.cp(0.18, -0.02, -0.22, new THREE.Vector3())],
-      ];
-      const pt = keys(t, path, new THREE.Vector3());
-      handRT = this.handR;
-      handRT.q.copy(anim.mp.q[B.chest]).multiply(qAxis(_q, AX, t < 0.42 ? 2.2 : 1.2)).multiply(qAxis(_q, AY, 0.3));
-      handRT.p.copy(pt);
-      wR = env(t, 0.08, 0.85);
+      handRT = this._throwHand(1, t, THROW_R, this.handR, poleR);
+      wR = smooth(0, 0.14, t) * (1 - smooth(0.74, 1, t));
       this.released = t >= 0.5;
       if (grenadeInHand) {
         holder = 'right';
@@ -932,24 +1195,23 @@ export class SoldierArms {
         handRT = null;
         wR = 0;
         // The left arm lets go, reaches out at the target and comes in again.
-        const path2 = [
-          [0.0, this.cp(-0.02, -0.12, -0.28, new THREE.Vector3())],
-          [0.33, this.cp(-0.14, 0.24, -0.5, new THREE.Vector3())],
-          [0.6, this.cp(-0.27, -0.12, -0.12, new THREE.Vector3())],
-          [1.0, this.cp(-0.02, -0.12, -0.28, new THREE.Vector3())],
-        ];
-        handLT = this.handLwork || (this.handLwork = new Xf());
-        keys(t, path2, handLT.p);
-        handLT.q.copy(anim.mp.q[B.chest]).multiply(qAxis(_q, AX, lerp(1.5, 0.7, smooth(0.4, 0.6, t)))).multiply(qAxis(_q, AY, 0.4));
-        wL = smooth(0.06, 0.2, t) * (1 - smooth(0.85, 1, t));
+        handLT = this._throwHand(-1, t, THROW_L, this.handLwork || (this.handLwork = new Xf()), poleL);
+        wL = smooth(0.02, 0.2, t) * (1 - smooth(0.78, 1, t));
       } else {
-        holder = t > 0.05 && t < 0.95 ? 'left' : 'right';
+        holder = t < 0.97 && info.qLG ? 'left' : 'right'; // (a knife or spade has no hold for the left hand)
         const R = this.tmp3 || (this.tmp3 = new Xf());
-        R.q.setFromAxisAngle(AY, this.chestYaw() + 0.15).multiply(qAxis(_q, AX, 1.15)).multiply(qAxis(_q, AY, -0.3));
-        if (info.qLG) R.placeAnchor(an.gripL, this.cp(-0.27, -0.14, -0.2, _v));
-        else R.placeAnchor(an.gripR, this.cp(-0.27, -0.14, -0.2, _v));
-        G.lerp(R, env(t, 0.06, 0.9));
-        const gripH = handFromGun(G, info.qHG, info.tHG, new Xf());
+        // The rifle in the left hand at its balance, muzzle ahead and up: held
+        // out as he draws back, drawn in to his side as he throws.
+        const back = smooth(0.38, 0.6, t);
+        R.q.setFromAxisAngle(AY, anim.sm.yaw + lerp(-0.05, 0.12, back)).multiply(qAxis(_q, AX, lerp(0.62, 0.3, back)));
+        if (anim.info.prone > 0) R.q.slerp(qAxis(_q, AY, anim.sm.yaw + 0.3), anim.info.prone);
+        this._workFrame();
+        const at = _v.set(-0.3, lerp(-0.1, -0.24, back), lerp(-0.34, -0.1, back)).applyQuaternion(this._frame.q).add(this._frame.p);
+        if (at.y < 0.1) at.y = 0.1;
+        R.placeAnchor(info.qLG ? an.gripL : an.gripR, at);
+        poleL.set(-0.8, -0.6, 0.35).applyQuaternion(this._frame.q);
+        G.lerp(R, smooth(0, 0.18, t) * (1 - smooth(0.76, 1, t)));
+        const gripH = this._gripHand(G);
         handRT = gripH.lerp(handRT, wR);
         holder = holder === 'left' ? 'left' : 'right-free';
       }
@@ -958,38 +1220,36 @@ export class SoldierArms {
       // tool (meta.handheld) is what they work with: it stays in the hand.
       const handheld = !!info.meta.handheld;
       const S = this._sling(this.tmp3 || (this.tmp3 = new Xf()));
-      const e = env(t, 0.15, 0.85);
+      const drive = act === 'use' && anim.info.seated > 0.5;
+      const e = drive ? 1 : env(t, 0.15, 0.85);
       if (!handheld) {
         G.lerp(S, e);
         // (Over the shoulder on his right, not through his face.)
-        G.p.add(_v.set(0.3 * Math.sin(Math.PI * e), 0, 0).applyQuaternion(anim.mp.q[B.chest]));
+        G.p.add(_v.set(0.3 * Math.sin(Math.PI * e) * (1 - anim.info.prone), 0, 0).applyQuaternion(anim.mp.q[B.chest]));
       }
       holder = e > 0.5 && !handheld ? 'sling' : 'right';
-      const wob = Math.sin(t * TAU * 4);
       handRT = this.handR;
       handLT = this.handL;
-      if (act === 'bandage') {
-        const c = this.cp(-0.12, -0.04, -0.27, new THREE.Vector3());
-        handLT.p.copy(this.cp(-0.06, -0.08, -0.33, _v));
-        handLT.q.copy(anim.mp.q[B.chest]).multiply(qAxis(_q, AX, 1.4)).multiply(qAxis(_q, AY, 0.9));
-        const a = t * TAU * 5;
-        handRT.p.copy(c).add(_v.set(0.05 * Math.cos(a), 0.05 * Math.sin(a), 0.02 * Math.sin(a)).applyQuaternion(anim.mp.q[B.chest]));
-        handRT.q.copy(anim.mp.q[B.chest]).multiply(qAxis(_q, AX, 1.3)).multiply(qAxis(_q, AY, -0.8));
-      } else {
-        const drive = anim.info.seated > 0.5;
-        handRT.p.copy(this.cp(0.15, drive ? -0.06 : -0.16, -0.38 + 0.02 * wob, _v));
-        handLT.p.copy(this.cp(-0.15, drive ? -0.06 : -0.16, -0.38 - 0.02 * wob, _v));
-        handRT.q.copy(anim.mp.q[B.chest]).multiply(qAxis(_q, AX, 1.45)).multiply(qAxis(_q, AY, -0.3));
-        handLT.q.copy(anim.mp.q[B.chest]).multiply(qAxis(_q, AX, 1.45)).multiply(qAxis(_q, AY, 0.3));
-      }
+      if (act === 'bandage') this._bandageHands(t, handRT, handLT, poleR, poleL);
+      else if (drive) this._wheelHands(handRT, handLT, poleR, poleL);
+      else this._useHands(t, handRT, handLT, poleR, poleL);
+      this.steering = drive;
       wR = wL = e;
-      const gripH = handFromGun(G, info.qHG, info.tHG, new Xf());
+      const gripH = this._gripHand(G);
       handRT = gripH.lerp(handRT, wR);
       if (info.qLG) handLT = this._reachGrip(G, new Xf()).lerp(handLT, wL);
       if (handheld) G.copy(gunFromHand(handRT, info.qHG, info.tHG, new Xf()));
       holder = holder === 'sling' ? 'sling' : 'right-free';
     } else if (info.magPart) info.magPart.visible = true;
     if (act !== 'reload' && act !== 'bolt') this._bolt(0, null);
+
+    // The elbows go over to where a gesture has them as the hands do.
+    if (act && act !== 'melee') {
+      if (handRT && handRT !== this.handR && this.gripSwing) restR.applyAxisAngle(_ra.copy(handRT.p).sub(mp.p[B.upperArmR]).normalize(), this.gripSwing);
+      const kR = act === 'throw' ? smooth(0, 0.14, t) * (1 - smooth(0.74, 1, t)) : wR;
+      poleR.lerpVectors(restR, poleR, kR);
+      poleL.lerpVectors(restL, poleL, act === 'throw' ? kR : wL);
+    }
 
     // Place the hands.
     const tR = holder === 'right' ? handFromGun(G, info.qHG, info.tHG, this.handR) : handRT || handFromGun(G, info.qHG, info.tHG, this.handR);
@@ -1015,7 +1275,7 @@ export class SoldierArms {
         // (And the elbow swings in or out round the shoulder-wrist line, as a
         // person's does to keep the wrist easy. Searched every third frame,
         // eased between.)
-        if (this.gripRoll == null || (this._gripN = (this._gripN || 0) + 1) % 3 === 0) this._bestGrip(G, tR, poleR, this._gripBest);
+        if (this.gripRoll == null || (this._gripN = this._gripN + 1) % 3 === 0) this._bestGrip(G, tR, poleR, this._gripBest);
         const k = this.gripRoll == null ? 1 : Math.min(1, dt * 10);
         this.gripRoll = (this.gripRoll ?? 0) + (this._gripBest.roll - (this.gripRoll ?? 0)) * k;
         this.gripSwing = (this.gripSwing ?? 0) + (this._gripBest.swing - (this.gripSwing ?? 0)) * k;
@@ -1044,7 +1304,7 @@ export class SoldierArms {
         const rise = Math.asin(clamp(_v.set(0, 0, -1).applyQuaternion(mp.q[B.handR]).y, -1, 1));
         pose.q[B.handR].multiply(qAxis(_q, AX, clamp((0.08 - rise) * 0.8, -0.6, 0.4)));
         ARM_R.forEach((b, i) => pose.q[b].slerp(keep[i], 1 - w));
-        mp.fk(pose);
+        mp.fk(pose, B.shoulderL, B.handR);
         const z = lerp(an.gripR.z, an.gripL.z, 0.55);
         qHG = this._qHG.copy(qHG).slerp(qAxis(_q, AX, 0.05), w);
         tHG = this._tHG.copy(tHG).lerp(gripCenter(1, 0.02, _v).sub(_v2.set(0, an.gripL.y + 0.012, z)), w);
@@ -1057,14 +1317,18 @@ export class SoldierArms {
       } else this.G.copy(G);
       if (tL) this._solveArm(pose, -1, tL, poleL);
       else if (info.qLG) this._solveArm(pose, -1, this._reachGrip(this.G, this.handL, dt), poleL);
-      else this._swingArm(pose, -1);
+      else {
+        this._swingArm(pose, -1);
+        const w = (anim.sm.fight || 0) * (1 - (anim.g ? anim.g.run : 0)) * (1 - anim.info.prone);
+        if (info.kind === 'melee' && w > 0.01) this._guardArm(pose, w, act === 'melee' ? anim.act[0] / 0.2 : 0);
+      }
       if (this.trail > 0 && holder === 'right' && !tL) {
         // (The left hand lets go and swings.)
         const keep = this._keepL || (this._keepL = ARM_L.map(() => new THREE.Quaternion()));
         ARM_L.forEach((b, i) => keep[i].copy(pose.q[b]));
         this._swingArm(pose, -1);
         ARM_L.forEach((b, i) => pose.q[b].slerp(keep[i], 1 - smooth(0, 0.5, this.trail)));
-        mp.fk(pose);
+        mp.fk(pose, B.shoulderL, B.handR);
       }
     }
     this.holderOut = holder;
@@ -1086,9 +1350,17 @@ export class SoldierArms {
     else if (this.cupped) this.grip(-1, 0.97, 0.95, 1, this.cupR);
     else if (info.qLG) this.grip(-1, vertical ? 1 : 0.95, vertical ? 1 : 0.9, vertical ? 0.75 : 0.45, vertical ? info.vertRadius : info.foreRadius);
     else this.grip(-1, 0.38, 0.3, 0.25);
+    if ((act === 'bandage' || act === 'use') && wR > 0.5) {
+      const held = info.meta.handheld;
+      const g = held ? [...this.fingerT[1]] : null;
+      this._workGrip(act);
+      if (held) this.fingerT[1] = g;
+    }
+    // (The left hand up in front as a guard, half open.)
+    if (info.kind === 'melee') this.grip(-1, 0.5, 0.35, 0.4);
     this.applyFingers(pose, dt);
     // Sight line for the head (cheek weld).
-    if (info.shouldered && holder === 'right') {
+    if (info.shouldered && (holder === 'right' || holder === 'left')) {
       const rs = an.rearSight,
         fs = an.frontSight;
       if (rs && fs) {
@@ -1099,7 +1371,7 @@ export class SoldierArms {
         this.G.point(V(0, 0.03, 0), this.sight.p);
         this.sight.d.set(0, 0, -1).applyQuaternion(this.G.q);
       }
-      this.weld = anim.sm.aim * (act ? 0.4 : 1);
+      this.weld = anim.sm.aim * this.weldK;
     }
   }
 
@@ -1114,6 +1386,16 @@ export class SoldierArms {
     _m.makeBasis(new THREE.Vector3().crossVectors(yg, zg), yg, zg);
     S.q.setFromRotationMatrix(_m).premultiply(this.anim.mp.q[B.chest]);
     S.placeAnchor(an.trigger, this.cp(0.03, -0.02, 0.2, _v));
+    const prone = this.anim.info.prone;
+    if (prone > 0.01) {
+      // Lying down he lays it on the ground beside him instead, on its side.
+      const D = this._down || (this._down = new Xf());
+      const y = this.chestYaw();
+      D.q.setFromAxisAngle(AY, y - 0.12).multiply(qAxis(_q, AZ, -1.45));
+      const c = this.anim.mp.p[B.chest];
+      D.placeAnchor(an.trigger, _v.set(0.5, 0, -0.12).applyAxisAngle(AY, y).add(_v2.set(c.x, 0.07, c.z)));
+      S.lerp(D, prone);
+    }
     return S;
   }
 
@@ -1191,54 +1473,28 @@ export class SoldierArms {
   // gesture to play.
   _freeHands(pose, act, t) {
     if (act !== 'throw' && act !== 'bandage' && act !== 'use') return false;
-    const anim = this.anim,
-      cq = anim.mp.q[B.chest];
+    const anim = this.anim;
     const R = this.handR,
       L = this.handL;
+    const poleR = this.poleR || (this.poleR = new THREE.Vector3()),
+      poleL = this.poleL || (this.poleL = new THREE.Vector3());
     let w;
+    this.steering = false;
     if (act === 'throw') {
-      // Twist and throw overhand; the left arm points at the target.
-      const tw = keys(t, [
-        [0, _v.set(0, 0, 0)],
-        [0.35, _v2.set(-0.7, 0.18, 0)],
-        [0.52, _v3.set(0.55, -0.3, 0)],
-        [1, new THREE.Vector3(0, 0, 0)],
-      ], new THREE.Vector3());
-      anim._rotateModel(pose, B.spine, qAxis(_q3, AY, tw.x * 0.4));
-      anim._rotateModel(pose, B.chest, qAxis(_q3, AY, tw.x * 0.6));
-      keys(t, [
-        [0.0, this.cp(0.18, -0.12, -0.18, new THREE.Vector3())],
-        [0.35, this.cp(0.28, 0.3, 0.2, new THREE.Vector3())],
-        [0.5, this.cp(0.12, 0.42, -0.38, new THREE.Vector3())],
-        [0.66, this.cp(-0.12, -0.05, -0.4, new THREE.Vector3())],
-        [1.0, this.cp(0.18, -0.12, -0.18, new THREE.Vector3())],
-      ], R.p);
-      R.q.copy(cq).multiply(qAxis(_q, AX, t < 0.42 ? 2.2 : 1.2)).multiply(qAxis(_q, AY, 0.3));
-      keys(t, [
-        [0.0, this.cp(-0.2, -0.2, -0.2, new THREE.Vector3())],
-        [0.35, this.cp(-0.12, 0.25, -0.48, new THREE.Vector3())],
-        [0.6, this.cp(-0.25, -0.15, -0.1, new THREE.Vector3())],
-        [1.0, this.cp(-0.2, -0.2, -0.2, new THREE.Vector3())],
-      ], L.p);
-      L.q.copy(cq).multiply(qAxis(_q, AX, 1.3));
-      w = env(t, 0.08, 0.85);
+      this._twist(pose, { action: act }, t);
+      this._throwHand(1, t, THROW_R, R, poleR);
+      this._throwHand(-1, t, THROW_L, L, poleL);
+      w = smooth(0, 0.14, t) * (1 - smooth(0.74, 1, t));
       this.released = t >= 0.5;
+    } else if (act === 'bandage') {
+      this._bandageHands(t, R, L, poleR, poleL);
+      w = env(t, 0.15, 0.85);
+    } else if (anim.info.seated > 0.5) {
+      this._wheelHands(R, L, poleR, poleL);
+      this.steering = true;
+      w = 1;
     } else {
-      const wob = Math.sin(t * TAU * 4);
-      if (act === 'bandage') {
-        const c = this.cp(-0.12, -0.04, -0.27, new THREE.Vector3());
-        L.p.copy(this.cp(-0.06, -0.08, -0.33, _v));
-        L.q.copy(cq).multiply(qAxis(_q, AX, 1.4)).multiply(qAxis(_q, AY, 0.9));
-        const a = t * TAU * 5;
-        R.p.copy(c).add(_v.set(0.05 * Math.cos(a), 0.05 * Math.sin(a), 0.02 * Math.sin(a)).applyQuaternion(cq));
-        R.q.copy(cq).multiply(qAxis(_q, AX, 1.3)).multiply(qAxis(_q, AY, -0.8));
-      } else {
-        const drive = anim.info.seated > 0.5;
-        R.p.copy(this.cp(0.15, drive ? -0.06 : -0.16, -0.38 + 0.02 * wob, _v));
-        L.p.copy(this.cp(-0.15, drive ? -0.06 : -0.16, -0.38 - 0.02 * wob, _v));
-        R.q.copy(cq).multiply(qAxis(_q, AX, 1.45)).multiply(qAxis(_q, AY, -0.3));
-        L.q.copy(cq).multiply(qAxis(_q, AX, 1.45)).multiply(qAxis(_q, AY, 0.3));
-      }
+      this._useHands(t, R, L, poleR, poleL);
       w = env(t, 0.15, 0.85);
     }
     // Blend from the hanging arms into the gesture.
@@ -1247,12 +1503,12 @@ export class SoldierArms {
     this._swingArm(pose, -1);
     const hang = [pose.q[B.upperArmR].clone(), pose.q[B.forearmR].clone(), pose.q[B.handR].clone(), pose.q[B.upperArmL].clone(), pose.q[B.forearmL].clone(), pose.q[B.handL].clone()];
     this._clavicles(pose, R.p, L.p);
-    this._solveArm(pose, 1, R, _v.set(0.6, -0.8, 0.3).applyQuaternion(cq));
-    this._solveArm(pose, -1, L, _v.set(-0.6, -0.8, 0.3).applyQuaternion(cq));
+    this._solveArm(pose, 1, R, poleR);
+    this._solveArm(pose, -1, L, poleL);
     const bones = [B.upperArmR, B.forearmR, B.handR, B.upperArmL, B.forearmL, B.handL];
     bones.forEach((b, i) => pose.q[b].slerp(hang[i], 1 - w));
     for (const sh of [B.shoulderR, B.shoulderL]) pose.q[sh].slerp(_q.identity(), 1 - w);
-    anim.mp.fk(pose);
+    anim.mp.fk(pose, B.shoulderL, B.handR);
     return true;
   }
 
@@ -1288,31 +1544,46 @@ export class SoldierArms {
     const sh = this.anim.mp.p[B.upperArmL];
     const l1 = LEN.upperArm,
       l2 = LEN.forearm;
-    const X = this._hx || (this._hx = new Xf());
-    let bc = Infinity;
-    for (let i = 0; i <= 4; i++)
-      for (let j = 0; j <= 4; j++) {
-        const th = lerp(h.th[0], h.th[1], i / 4),
-          al = lerp(h.al[0], h.al[1], j / 4);
-        this._holdXf(h, th, al, 0, X);
-        // The knuckles' way, then the wrist, in model space.
-        const f = _gf.set(0, -1, 0).applyQuaternion(X.q).applyQuaternion(G.q);
-        const w = _ge.copy(X.p).applyQuaternion(G.q).add(G.p);
-        const u = _gp.copy(w).sub(sh);
-        const len = u.length() || 1e-6;
-        u.divideScalar(len);
-        const d = Math.min((l1 + l2) * 0.93, len);
-        const along = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
-        const e = _gq.copy(pole).addScaledVector(u, -u.dot(pole)).normalize();
-        // (The forearm's way, from the elbow to the wrist.)
-        const fa = e.multiplyScalar(-Math.sqrt(Math.max(0, l1 * l1 - along * along))).addScaledVector(u, d - along).normalize();
-        const c = Math.acos(clamp(fa.dot(f), -1, 1)) + 0.4 * Math.abs(th - h.th[2]) + 0.2 * Math.abs(al - h.al[2]);
-        if (c < bc) {
-          bc = c;
-          out.th = th;
-          out.al = al;
-        }
+    // (The wrist and the knuckles' way at each turn, in the gun's own space: the
+    // same for good for a part that is held one way. A mix of two is not kept.)
+    let tries = h === this._holdMix ? null : h.tries;
+    if (!tries) {
+      tries = this._holdTries || (this._holdTries = Array.from({ length: 25 }, () => ({ th: 0, al: 0, w: new THREE.Vector3(), f: new THREE.Vector3() })));
+      if (h !== this._holdMix) {
+        h.tries = tries;
+        this._holdTries = null;
       }
+      const X = this._hx || (this._hx = new Xf());
+      for (let i = 0; i < 25; i++) {
+        const T = tries[i];
+        T.th = lerp(h.th[0], h.th[1], Math.floor(i / 5) / 4);
+        T.al = lerp(h.al[0], h.al[1], (i % 5) / 4);
+        this._holdXf(h, T.th, T.al, 0, X);
+        T.w.copy(X.p);
+        T.f.set(0, -1, 0).applyQuaternion(X.q);
+      }
+    }
+    let bc = Infinity;
+    for (let i = 0; i < 25; i++) {
+      const { th, al, w: w0, f: f0 } = tries[i];
+      // The knuckles' way, then the wrist, in model space.
+      const f = _gf.copy(f0).applyQuaternion(G.q);
+      const w = _ge.copy(w0).applyQuaternion(G.q).add(G.p);
+      const u = _gp.copy(w).sub(sh);
+      const len = u.length() || 1e-6;
+      u.divideScalar(len);
+      const d = Math.min((l1 + l2) * 0.93, len);
+      const along = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
+      const e = _gq.copy(pole).addScaledVector(u, -u.dot(pole)).normalize();
+      // (The forearm's way, from the elbow to the wrist.)
+      const fa = e.multiplyScalar(-Math.sqrt(Math.max(0, l1 * l1 - along * along))).addScaledVector(u, d - along).normalize();
+      const c = Math.acos(clamp(fa.dot(f), -1, 1)) + 0.4 * Math.abs(th - h.th[2]) + 0.2 * Math.abs(al - h.al[2]);
+      if (c < bc) {
+        bc = c;
+        out.th = th;
+        out.al = al;
+      }
+    }
     return out;
   }
 
@@ -1329,7 +1600,7 @@ export class SoldierArms {
       return handFromGun(G, info.qLG, info.tLG, out);
     }
     const first = this.holdTh === null;
-    if (first || (dt > 0 && (this._holdN = (this._holdN || 0) + 1) % 3 === 0)) this._bestHold(G, h, this.poleL, this._holdBest);
+    if (first || (dt > 0 && (this._holdN = this._holdN + 1) % 3 === 0)) this._bestHold(G, h, this.poleL, this._holdBest);
     const k = first ? 1 : Math.min(1, dt * 7);
     this.holdTh = (this.holdTh ?? 0) + (this._holdBest.th - (this.holdTh ?? 0)) * k;
     this.holdAl += (this._holdBest.al - this.holdAl) * k;
@@ -1341,16 +1612,20 @@ export class SoldierArms {
     if (h.slide > 0) {
       const p0 = _v.copy(X.p).applyQuaternion(G.q).add(G.p).sub(this.anim.mp.p[B.upperArmL]);
       const d = _v2.copy(h.axis).negate().applyQuaternion(G.q);
-      const reach = lerp(0.52, 0.47, this.anim.sm.aim * (1 - this.anim.info.prone));
+      // (Kneeling to shoot, his hand comes back to just ahead of the action, so
+      // the forearm stands upright under the rifle, the elbow down on the knee.)
+      const am = this.anim.sm.aim * (1 - this.anim.info.prone);
+      const kn = am * (this.anim.info.kneel || 0);
+      const reach = lerp(lerp(0.52, 0.47, am), KNEEL_REACH, kn);
       const b = p0.dot(d),
         disc = b * b - p0.lengthSq() + reach * reach;
-      X.p.addScaledVector(h.axis, -clamp(disc > 0 ? -b - Math.sqrt(disc) : -b, 0, h.slide));
+      X.p.addScaledVector(h.axis, -clamp(disc > 0 ? -b - Math.sqrt(disc) : -b, 0, h.slide + 0.03 * kn));
     }
     this.qLGcur.copy(X.q).invert();
     this.tLGcur.copy(X.p).applyQuaternion(this.qLGcur).negate();
     // (The slope of the part across the hand, for the fingers.)
     const C = this._cup || (this._cup = { cy: FORE_Y, cup: FORE_CUP, tilt: 0, thumbAlong: true });
-    C.tilt = Math.tan(this.holdAl);
+    C.tilt = h.flat ? 0 : Math.tan(this.holdAl); // (on a drum's flat face the fingers lie side by side)
     this.cupR = h.r;
     return handFromGun(G, this.qLGcur, this.tLGcur, out);
   }
