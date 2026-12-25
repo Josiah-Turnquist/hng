@@ -4,8 +4,10 @@
 // them to and from the server (src/server/progress.js).
 //
 // - Signing in: the server's copy is loaded into the browser. A new account
-//   takes the progress already in this browser, if no other account has
-//   claimed it; otherwise it starts fresh.
+//   takes the soldiers already in this browser (their names and choices), if
+//   no other account has claimed them; otherwise it starts fresh. What they
+//   are said to have earned does not go with them: earnings begin on the
+//   server (src/server/progress.js keepEarned).
 // - After each save: sent to the server a moment later (several saves in a
 //   row go as one), and at once when the page is closed.
 // - Saved meanwhile from another computer: that copy wins, and the page
@@ -61,7 +63,7 @@ export async function syncProgress(account) {
     store.set(KEYS.roster, null);
     store.set(KEYS.war, null);
   } else {
-    // His first time saving: what he has played in this browser goes up.
+    // His first time saving: the soldiers in this browser go up.
     for (const what of Object.keys(KEYS)) if (store.get(KEYS[what])) s.dirty.add(what);
   }
   s.rev = data.rev;

@@ -12,7 +12,9 @@
 // What is earned in battle (experience, ribbon points, records, credits) only
 // grows here, on the server: awardStored adds an online battle's rewards, and
 // keepEarned takes a save from the browser as a change of choices and
-// purchases, never of earnings. A save it had to correct is answered with the
+// purchases, never of earnings. That holds from an account's very first save:
+// with nothing kept yet, its soldiers are new recruits and its credits none,
+// whatever the browser sends. A save it had to correct is answered with the
 // roster as kept: { rev, roster }.
 import { awardBattle } from '../ui/roster.js';
 import { WEAPONS, DEFAULT_LOADOUT } from '../weapons/defs.js';
@@ -57,7 +59,7 @@ export function progressHandler({ store, check, log = console.log }) {
       if (roster) {
         const row = await store.get(who.id);
         if (row && row.rev !== body.rev) return send(409, { roster: row.roster ?? null, war: row.war ?? null, rev: row.rev });
-        if (row?.roster) ({ roster, fixed } = keepEarned(row.roster, roster));
+        ({ roster, fixed } = keepEarned(row?.roster || NOTHING, roster));
       }
       const r = await store.put(who.id, who.name, { roster, war: body.war ?? null }, body.rev);
       if (r.conflict) return send(409, { roster: r.conflict?.roster ?? null, war: r.conflict?.war ?? null, rev: r.conflict?.rev ?? 0 });
@@ -102,6 +104,10 @@ export async function awardStored(store, userId, name, soldierId, reward) {
 }
 
 const NO_STATS = { battles: 0, wins: 0, kills: 0, deaths: 0, captures: 0 };
+// What the server keeps for an account that has never saved.
+const NOTHING = { soldiers: [], credits: 0 };
+const NAME_MAX = 40; // letters of a soldier's name kept (the browser cuts it there too, roster.js)
+const ID_MAX = 64; // letters of a soldier's id (a battle knows him by no more, server/main.mjs)
 
 // A roster saved by the browser, made honest against the one kept here (kept):
 // names, loadouts, worn badges, recruits and soldiers sent home are the
@@ -110,7 +116,7 @@ const NO_STATS = { battles: 0, wins: 0, kills: 0, deaths: 0, captures: 0 };
 // cost. Purchases he can't pay for, or of things not opened to him, are undone.
 // Returns { roster, fixed } (fixed: something had to be put right).
 export function keepEarned(kept, sent) {
-  if (!kept || !Array.isArray(kept.soldiers)) return { roster: sent, fixed: false };
+  if (!kept || !Array.isArray(kept.soldiers)) kept = NOTHING;
   const out = structuredClone(sent);
   let fixed = false;
   const put = (o, k, v) => {
@@ -121,7 +127,9 @@ export function keepEarned(kept, sent) {
   const n = out.soldiers.length;
   // (A new recruit must be of a real army and class: one that is neither is left out.)
   const known = (s) => typeof s.faction === 'string' && typeof s.cls === 'string' && Object.hasOwn(DEFAULT_LOADOUT, s.faction) && Object.hasOwn(DEFAULT_LOADOUT[s.faction], s.cls);
-  out.soldiers = out.soldiers.filter((s) => s && typeof s === 'object' && typeof s.id === 'string' && (was.has(s.id) || known(s)));
+  // (And each soldier once: a second with the same id would be a copy of all he has earned.)
+  const seen = new Set();
+  out.soldiers = out.soldiers.filter((s) => s && typeof s === 'object' && !Array.isArray(s) && typeof s.id === 'string' && s.id && s.id.length <= ID_MAX && (was.has(s.id) || known(s)) && !seen.has(s.id) && seen.add(s.id));
   if (out.soldiers.length !== n) fixed = true;
   let cost = 0;
   for (const s of out.soldiers) {
@@ -134,7 +142,11 @@ export function keepEarned(kept, sent) {
     put(s, 'xp', Math.max(0, Number(old?.xp) || 0));
     put(s, 'ribbons', structuredClone(old?.ribbons || {}));
     put(s, 'stats', { ...NO_STATS, ...structuredClone(old?.stats || {}) });
-    put(s, 'general', !!old?.general || (!!s.general && !!old && canPromote(old)));
+    const general = !!old?.general || (!!s.general && !!old && canPromote(old));
+    if (general !== !!s.general) fixed = true;
+    s.general = general;
+    if (typeof s.name === 'string' && s.name.length > NAME_MAX) put(s, 'name', s.name.slice(0, NAME_MAX));
+    else if (s.name !== undefined && typeof s.name !== 'string') put(s, 'name', undefined);
     const a = armoryCost(old?.armory || {}, s);
     cost += a.cost;
     fixed ||= a.dropped;
@@ -152,7 +164,10 @@ export function keepEarned(kept, sent) {
   if (hired || 'generalHired' in out) out.generalHired = hired;
   put(out, 'credits', cost > credits ? credits : Math.min(Math.max(0, Number(sent.credits) || 0), credits - cost));
   // Badges: only ones he has earned.
-  for (const s of out.soldiers) if (Array.isArray(s.badges)) put(s, 'badges', s.badges.map((id) => (id && wearable(s).includes(id) ? id : null)));
+  for (const s of out.soldiers) {
+    if (Array.isArray(s.badges)) put(s, 'badges', s.badges.map((id) => (typeof id === 'string' && wearable(s).includes(id) ? id : null)));
+    else if (s.badges !== undefined) put(s, 'badges', undefined);
+  }
   return { roster: out, fixed };
 }
 
@@ -167,9 +182,12 @@ function same(a, b) {
 function armoryCost(had, s) {
   let cost = 0;
   let dropped = false;
-  if (!s.armory || typeof s.armory !== 'object' || Array.isArray(s.armory)) s.armory = {};
+  if (!s.armory || typeof s.armory !== 'object' || Array.isArray(s.armory)) {
+    if (s.armory !== undefined && s.armory !== null) dropped = true;
+    s.armory = {};
+  }
   for (const [gun, a] of Object.entries(s.armory)) {
-    if (!WEAPONS[gun] || !a || typeof a !== 'object') {
+    if (!Object.hasOwn(WEAPONS, gun) || !a || typeof a !== 'object' || Array.isArray(a)) {
       delete s.armory[gun];
       dropped = true;
       continue;
@@ -185,7 +203,10 @@ function armoryCost(had, s) {
     }
     const prev = new Set(before?.bought || []);
     const bought = Array.isArray(a.bought) ? a.bought : [];
+    const once = new Set();
     a.bought = bought.filter((up) => {
+      if (typeof up !== 'string' || once.has(up)) return false;
+      once.add(up);
       if (prev.has(up)) return true;
       const u = upgradesOf(gun).find((x) => x.id === up);
       if (!u || !upgradeOpen(s, gun, up)) return false;

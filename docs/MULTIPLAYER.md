@@ -263,8 +263,15 @@ battle is still a real fight.
   down, by the price of what he bought (purchases he can't pay for, or of
   things not opened to him, are undone, and the browser is sent the corrected
   roster). Signed in, a battle on your own computer is practice: no
-  experience or credits. The one way round it left: progress already in a
-  browser is taken as it is the first time an account saves.
+  experience or credits. An account's first save is checked the same way,
+  against nothing kept: the soldiers already in a browser go up with their
+  names and choices, but as new recruits with no credits, whatever the
+  browser says they earned (until December 2026 that first save was taken as
+  it was, so a new account could give itself any rank, any credits and a
+  General's seat in the shared war). The checks also drop a soldier sent
+  twice, soldiers and guns under names that are not real ones, and names
+  longer than the game shows (`tests/progress.test.js`, "the save checks hold
+  against a browser that lies").
 - Kick, ban and report tools, and logs to check reports against.
 
 ## Hosting on Railway

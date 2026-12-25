@@ -57,6 +57,10 @@ test('the server keeps each player\'s progress, for him alone, and refuses a sta
     const first = await as('Able', 'PUT', { rev: 0, roster: roster(10), war: { v: 1, t: 5 } });
     assert.equal(first.status, 200);
     assert.equal(first.body.rev, 1);
+    // (A new account's first save brings his soldiers, never earnings: put
+    // right and sent back. What he has here from now on is earned in battle.)
+    assert.deepEqual([first.body.roster.soldiers[0].name, first.body.roster.soldiers[0].xp, first.body.roster.credits], ['Hale', 0, 0]);
+    Object.assign(store.rows.get('dev:Able').roster, { credits: 10 }).soldiers[0].xp = 10;
     // Only the roster changes: the war stays.
     assert.equal((await as('Able', 'PUT', { rev: 1, roster: roster(10, 'Joe') })).body.rev, 2);
     const back = (await as('Able')).body;
@@ -120,7 +124,10 @@ test('the browser loads the server\'s copy, sends each save, and hands this brow
     const b = fakeBrowser(srv.port);
     b.data.set('hng.roster.v1', JSON.stringify(roster(7)));
     assert.equal(await syncProgress(account('Able')), true);
-    assert.equal(store.rows.get('dev:Able').roster.soldiers[0].xp, 7, 'uploaded on first sign-in');
+    // (His soldiers go up; what they are said to have earned does not, and
+    // the browser takes the roster as the server kept it.)
+    assert.deepEqual([store.rows.get('dev:Able').roster.soldiers[0].name, store.rows.get('dev:Able').roster.soldiers[0].xp], ['Hale', 0], 'uploaded on first sign-in');
+    assert.equal(JSON.parse(b.data.get('hng.roster.v1')).soldiers[0].xp, 0);
     // A save goes up a moment later.
     b.data.set('hng.roster.v1', JSON.stringify(roster(7, 'Joe')));
     saved('roster');
@@ -162,6 +169,62 @@ test('the browser loads the server\'s copy, sends each save, and hands this brow
 
 // A soldier as the browser keeps him (roster.js), for the earnings checks.
 const full = (o = {}) => ({ id: 's1', name: 'Hale', faction: 'US', cls: 'infantry', xp: 5000, ribbons: { infantryAssault: 600 }, stats: { battles: 3, wins: 1, kills: 9, deaths: 4, captures: 1 }, general: false, armory: {}, badges: [null, null], loadout: ['m1_garand', null, null, null, null, null, null], ...o });
+
+test('the save checks hold against a browser that lies', async () => {
+  const { newRoster } = await import('../src/ui/roster.js');
+  const { WEAPONS } = await import('../src/weapons/defs.js');
+  const { priceOf, isFree } = await import('../src/game/armory.js');
+  const { unlocked } = await import('../src/game/ribbons.js');
+  const honest = newRoster(() => 0.5);
+  for (const s of honest.soldiers) s.general = false; // (as the browser has it once loaded)
+  // A new account's own first roster, as the browser makes it: taken as it is.
+  assert.deepEqual(keepEarned(null, structuredClone(honest)), { roster: honest, fixed: false });
+  // And the same again once kept: nothing to put right.
+  assert.equal(keepEarned(honest, structuredClone(honest)).fixed, false);
+
+  // A first save dressed up with earnings: every soldier a new recruit, no credits, no General.
+  const forged = structuredClone(honest);
+  const dear = Object.keys(WEAPONS).filter((g) => !isFree(forged.soldiers[0], g) && unlocked(forged.soldiers[0], g) && priceOf(g) > 0)[0];
+  const shut = Object.keys(WEAPONS).filter((g) => !isFree(forged.soldiers[0], g) && !unlocked(forged.soldiers[0], g))[0];
+  Object.assign(forged, { credits: 5e6, generalHired: true });
+  Object.assign(forged.soldiers[0], { xp: 9e6, ribbons: { infantryAssault: 9e6 }, general: true, stats: { battles: 9, wins: 9, kills: 999, deaths: 0, captures: 9 }, armory: { [dear]: { bought: [] }, [shut]: { bought: [] } } });
+  const first = keepEarned(null, forged);
+  const f = first.roster.soldiers[0];
+  assert.equal(first.fixed, true);
+  assert.deepEqual([first.roster.credits, first.roster.generalHired, f.xp, f.ribbons, f.general, f.stats.kills, f.armory], [0, false, 0, {}, false, 0, {}]);
+
+  const kept = { ...structuredClone(honest), credits: 100 };
+  const lie = (change) => {
+    const sent = structuredClone(kept);
+    change(sent);
+    return keepEarned(kept, sent);
+  };
+  // One soldier sent twice (or two hundred times) is one soldier.
+  assert.equal(lie((r) => r.soldiers.push(structuredClone(r.soldiers[0]))).roster.soldiers.length, 3);
+  assert.equal(lie((r) => (r.soldiers = Array.from({ length: 200 }, () => structuredClone(r.soldiers[0])))).roster.soldiers.length, 1);
+  // Soldiers that are no soldiers, of no real army or class, or with an id a battle could not know them by: left out.
+  const odd = lie((r) => r.soldiers.push(null, 3, 'x', [], { id: 7 }, { id: '' }, { id: 'a', faction: 'US', cls: 'constructor' }, JSON.parse('{"id":"b","faction":"__proto__","cls":"infantry"}'), { id: 'y'.repeat(65), faction: 'US', cls: 'infantry' }));
+  assert.deepEqual([odd.fixed, odd.roster.soldiers.length], [true, 3]);
+  // A name of any length is cut to what the game shows; one that is no text goes.
+  assert.equal(lie((r) => (r.soldiers[0].name = 'x'.repeat(900000))).roster.soldiers[0].name.length, 40);
+  assert.equal(lie((r) => (r.soldiers[0].name = { toString: 1 })).roster.soldiers[0].name, undefined);
+  // Guns under names every object has (constructor, __proto__, toString) are not guns: dropped, and they hide no purchase.
+  for (const key of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+    const r = lie((r) => (r.soldiers[0].armory = JSON.parse(`{"${key}":{"bought":[]},"${dear}":{"bought":[]}}`)));
+    assert.deepEqual([r.fixed, Object.keys(r.roster.soldiers[0].armory), r.roster.credits], [true, [], 100], key);
+  }
+  // Armories, upgrade lists and badges of the wrong kind: put right.
+  assert.deepEqual(lie((r) => (r.soldiers[0].armory = [1, 2])).roster.soldiers[0].armory, {});
+  const gun = kept.soldiers[0].loadout[0];
+  assert.deepEqual(lie((r) => (r.soldiers[0].armory = { [gun]: { bought: 'all' } })).roster.soldiers[0].armory[gun].bought, []);
+  assert.deepEqual(lie((r) => (r.soldiers[0].armory = { [gun]: { bought: [null, {}, 7, '__proto__'] } })).roster.soldiers[0].armory[gun].bought, []);
+  assert.equal(lie((r) => (r.soldiers[0].badges = { length: 2, 0: 'x' })).roster.soldiers[0].badges, undefined);
+  assert.deepEqual(lie((r) => (r.soldiers[0].badges = [{}, 7])).roster.soldiers[0].badges, [null, null]);
+  // Credits that are no number, or below nothing.
+  assert.equal(lie((r) => (r.credits = 'lots')).roster.credits, 0);
+  assert.equal(lie((r) => (r.credits = -5)).roster.credits, 0);
+  assert.equal(lie((r) => (r.credits = Infinity)).roster.credits, 100);
+});
 
 test('a save can change choices and spend credits, never raise what is earned', () => {
   const kept = { soldiers: [full()], selectedId: 's1', credits: 60000 };
