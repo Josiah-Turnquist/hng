@@ -26,8 +26,9 @@
 // client: any object; send(client, text) sends it a message.
 import { makeBattle, addPlayer, running, ATT, DEF } from './battle.js';
 import { Recorder, TICK, CHECK_EVERY } from './record.js';
-import { snapshot, roster, scores, watchEvents, pickupList, armsOf, spotList, spotHint, PROTOCOL_VERSION } from '../net/protocol.js';
+import { roster, scores, watchEvents, pickupList, armsOf, spotList, spotHint, PROTOCOL_VERSION } from '../net/protocol.js';
 import { SharedLists } from '../net/shared.js';
+import { Sending } from './sending.js';
 import { cleanBadges, cleanUpgrades } from './gear.js';
 import { BotBrain } from '../ai/bot.js';
 import { battleReward } from '../game/rewards.js';
@@ -69,6 +70,7 @@ export class BattleRoom {
     this.ready = makeBattle(this.opts).then((g) => {
       this.g = g;
       this.events = watchEvents(g);
+      this.sending = new Sending(g);
       // Weapons on the ground: a player who picks one up is told what he
       // carries now, and one Scavenger took rounds for is told how many (each
       // after the step: _step).
@@ -122,6 +124,7 @@ export class BattleRoom {
   _welcome(client, pc, back) {
     const g = this.g;
     this.fullNext = true; // (he sees every vehicle at once)
+    this.players.get(client).seen = { rows: null }; // (and every soldier: server/sending.js)
     this.send(client, JSON.stringify({ k: 'w', v: PROTOCOL_VERSION, you: pc.soldier.id, map: g.mapDef.id ?? 'town', seed: this.opts.seed, side: pc.soldier.team, attackers: this.opts.attackers, defenders: this.opts.defenders, war: this.opts.war, back, tick: this.tick, rate: 1 / TICK }));
     // Every shared list (the roster first: his browser waits for it); and back
     // after a dropped connection, what he carries as the server has it (a
@@ -319,11 +322,9 @@ export class BattleRoom {
       const n = this.tick / SNAP_EVERY;
       const full = this.fullNext || n % FULL_EVERY === 0;
       this.fullNext = false;
-      const snap = snapshot(g, this.tick, { events: this.events.take(), sent: (this.sentVehicles ??= new Map()), full });
-      for (const [client, p] of this.players) {
-        snap.a = p.pc.input.seq;
-        this.send(client, JSON.stringify(snap));
-      }
+      // Each player his own: only the soldiers that changed since his last (server/sending.js).
+      this.sending.begin(this.tick, { events: this.events.take(), sent: (this.sentVehicles ??= new Map()), full });
+      for (const [client, p] of this.players) this.send(client, this.sending.textFor((p.seen ??= { rows: null }), p.pc.soldier, p.pc.input.seq));
     }
     // How the server kept up this minute (the admin page's stats), while anyone plays.
     if (this.tick % 3600 === 0) {

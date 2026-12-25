@@ -657,6 +657,20 @@ battles, the browser's and the server's, are now put together by one builder
 (`src/game/assemble.js`), so a part of the game's rules added there exists
 in both. Tests: `tests/serverGear.test.js`, `tests/battleThreads.test.js`.
 
+**One way to share a list, and only what changed (December 2026).** The
+lists a browser keeps as the server has them (who is in the battle, the
+scoreboard, the weapons on the ground, each side's binocular marks) are each
+declared once, on the server and in the browser, and one piece of code
+(`src/net/shared.js`) sends each player a list when it differs from what he
+was last sent, and every list when he joins or comes back (docs/DESIGN.md,
+"A list both sides keep"). The snapshots are now made for each player
+(`src/server/sending.js`): the server remembers the row it last sent him of
+each soldier and leaves out a row that is the same (a dead man, a bot at his
+post), and his browser fills each gap from the snapshot before, so the rest of
+the page sees every soldier as before. His first snapshot after joining or
+coming back has every row. Tests: `tests/sharedLists.test.js`,
+`tests/sendChanged.test.js`.
+
 **Phase 5: run it for real (ongoing).**
 More than one game server, battles started on demand, health checks, logs and
 charts, database backups, report, kick and ban tools, a privacy policy and terms.

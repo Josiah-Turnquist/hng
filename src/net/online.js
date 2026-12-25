@@ -209,7 +209,8 @@ export class OnlineBattle {
   _message(m) {
     if (this.lists.take(m)) return;
     if (m.k === 's') {
-      const snap = readSnapshot(m);
+      // (A soldier left out, being as he was, is filled in from the snapshot before.)
+      const snap = readSnapshot(m, this.snaps.at(-1)?.soldiers);
       this.snaps.push(snap);
       if (this.snaps.length > 30) this.snaps.shift();
       this.shown.arrived(snap.time, performance.now() / 1000);

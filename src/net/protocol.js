@@ -18,7 +18,12 @@
 //           (look: the face and uniform; a bot's comes from his number, as now. fitted: the upgrades
 //           on each weapon he carries, slot by slot, [upgrade ids] or 0, and only when he has any:
 //           a scope shows on his gun)
-//   snapshot{ k: 's', t: tick, tm: battle time, s: soldiers, v: vehicles, p: points, m: [clock tenths, sudden death], e: events, a: last input seq applied }
+//   snapshot{ k: 's', t: tick, tm: battle time, s: soldiers, v: vehicles, p: points, m: [clock tenths, sudden death], e: events, a: last input seq applied, sd, h, vf }
+//           each player his own (server/sending.js). s: [[id, x, y, z, yaw, pitch, stance, flags, weapon slot,
+//           health, vehicle, seat, bleed?]]; with sd: 1, only the soldiers whose row changed since his last
+//           snapshot (his own always): the others are as they were. Without sd (his first, after joining or
+//           coming back) every soldier he is sent. h: [ids] no longer sent to him (gone from the battle).
+//           v: the vehicles that moved or changed (vf: 1, all of them, every 60th)
 //   pickups { k: 'p', l: [[id, gun, x, y, z, yaw, ammunition, fitted]] }   the weapons lying on the ground, all of them:
 //           sent when the list changes (dropped, picked up, gone after its time) and to a player joining or back
 //           (fitted: the gun's upgrade ids, only when it has any)
@@ -32,8 +37,9 @@
 //
 //   encodeInput(frame) / decodeInput(msg)
 //   new RemoteInput()       // the server's stand-in for a player's keyboard and mouse
-//   snapshot(game, tick)    // the battle as the server sends it
-//   readSnapshot(msg)       // and back into objects, in the browser
+//   snapshot(game, tick)    // the whole battle in one snapshot (each player's own: server/sending.js)
+//   soldierRow(soldier)     // one soldier's row in it
+//   readSnapshot(msg, prev) // and back into objects, in the browser (prev: the soldiers of the one before)
 //   pickupList(game) / readPickups(msg)    armsOf(soldier, ...) / readArms(msg)
 //   spotList(game, team) / readSpots(msg)  the marks of one side
 //   fitsOf(def) / fittedDef(gun, fits)     a weapon's upgrades as a message has them, and back
@@ -51,8 +57,9 @@ import { upgradesOf, upgradedDef, UPGRADE_SLOTS } from '../weapons/upgrades.js';
 // bleeds; which points are closed for coming back in; a vehicle's speed,
 // engine, damage and guns, vehicleState. 5: the gun's line on foot, g.
 // 6: weapons on the ground, p, a and n. 7: the upgrades fitted to weapons in
-// r, p and a; the hello's upgrades; binocular marks, m.)
-export const PROTOCOL_VERSION = 7;
+// r, p and a; the hello's upgrades; binocular marks, m. 8: each player his own
+// snapshot, only the soldiers that changed (sd, h).)
+export const PROTOCOL_VERSION = 8;
 export const ACTION_LIST = Object.keys(DEFAULT_BINDINGS);
 const ACTION_NO = Object.fromEntries(ACTION_LIST.map((a, i) => [a, i]));
 
@@ -261,16 +268,32 @@ export function applyVehicleState(v, st, { motion = true } = {}) {
 // sent: the server's note of what it last sent of each vehicle; with it, a
 // vehicle that hasn't moved or changed is left out (most are parked), unless
 // full: then all are in, and the browser drops any it has that are gone (vf).
+// One soldier's row. enemy: as the other side is sent it, with nothing his
+// health could be read from (the same number in its place, and no bleeding).
+export const ENEMY_HEALTH = 100;
+export function soldierRow(x, enemy = false) {
+  const b = x.body;
+  const bleed = !enemy && x.bleed > 0;
+  const flags = (x.alive ? ALIVE : 0) | (x.aiming ? AIMING : 0) | (b.sprinting ? SPRINTING : 0) | (bleed ? BLEEDING : 0);
+  const row = [x.id, cm(b.x), cm(b.y), cm(b.z), ang(x.yaw), ang(x.pitch || 0), b.stance, flags, x.current, enemy ? ENEMY_HEALTH : Math.ceil(x.health), x.vehicle ? x.vehicle.id : 0, x.seat];
+  // (Bleeding: how hard, in tenths of health a second, for his own screen.)
+  if (bleed) row.push(Math.max(1, Math.round(x.bleed * 10)));
+  return row;
+}
+
+// The whole battle in one snapshot, every soldier in it (as the recorder's
+// tests and the stand-in servers of the tests take it); the game server sends
+// each player his own (server/sending.js snapshotFor).
 export function snapshot(game, tick, { events = [], ack = 0, sent = null, full = true } = {}) {
-  const s = [];
-  for (const x of game.soldiers) {
-    const b = x.body;
-    const flags = (x.alive ? ALIVE : 0) | (x.aiming ? AIMING : 0) | (b.sprinting ? SPRINTING : 0) | (x.bleed > 0 ? BLEEDING : 0);
-    const row = [x.id, cm(b.x), cm(b.y), cm(b.z), ang(x.yaw), ang(x.pitch || 0), b.stance, flags, x.current, Math.ceil(x.health), x.vehicle ? x.vehicle.id : 0, x.seat];
-    // (Bleeding: how hard, in tenths of health a second, for his own screen.)
-    if (x.bleed > 0) row.push(Math.max(1, Math.round(x.bleed * 10)));
-    s.push(row);
-  }
+  const s = game.soldiers.map((x) => soldierRow(x));
+  const v = vehicleRows(game, sent, full);
+  const out = { k: 's', t: tick, tm: Math.round(game.time * 1000), s, v, p: pointRows(game), m: clockOf(game), e: events, a: ack };
+  if (sent) out.vf = full ? 1 : 0;
+  return out;
+}
+
+// The vehicles that moved or changed (all of them when full, or with no note of what was sent).
+export function vehicleRows(game, sent = null, full = true) {
   const v = [];
   for (const x of game.vehicles) {
     const p = x.body.position,
@@ -284,20 +307,40 @@ export function snapshot(game, tick, { events = [], ack = 0, sent = null, full =
     }
     v.push(row);
   }
-  // (closed: its side can't come back in there, enemies being on it: assault.js _spawnPoints.)
-  const closed = (x) => (x.owner != null && x.threat && game.time - x.threat[x.owner] <= 10 ? 1 : 0);
-  const p = (game.mode?.points || []).map((x) => [x.id, x.owner ?? -1, Math.round(x.c * 100), closed(x)]);
-  const mode = game.mode || {};
-  const out = { k: 's', t: tick, tm: Math.round(game.time * 1000), s, v, p, m: [Math.round((mode.timeLeft ?? 0) * 10), mode.suddenDeath ? 1 : 0], e: events, a: ack };
-  if (sent) out.vf = full ? 1 : 0;
-  return out;
+  return v;
 }
 
-export function readSnapshot(m) {
+// The points: [id, owner, control, closed]. (closed: its side can't come back
+// in there, enemies being on it: assault.js _spawnPoints.)
+export function pointRows(game) {
+  const closed = (x) => (x.owner != null && x.threat && game.time - x.threat[x.owner] <= 10 ? 1 : 0);
+  return (game.mode?.points || []).map((x) => [x.id, x.owner ?? -1, Math.round(x.c * 100), closed(x)]);
+}
+
+// The clock: [tenths of a second left, sudden death].
+export function clockOf(game) {
+  const mode = game.mode || {};
+  return [Math.round((mode.timeLeft ?? 0) * 10), mode.suddenDeath ? 1 : 0];
+}
+
+// A snapshot back into objects. prev: the soldiers of the one before it, for
+// a snapshot that leaves out those who are as they were (sd): each of them is
+// put back as he was, so the list is whole again. Those the server stopped
+// sending (h: their ids) are not put back; neither is anyone not in a
+// snapshot that has every soldier the player is sent (no sd).
+export function readSnapshot(m, prev = null) {
+  const soldiers = m.s.map(([id, x, y, z, yaw, pitch, stance, f, weapon, health, vehicle, seat, bleed]) => ({ id, x: x / 100, y: y / 100, z: z / 100, yaw: yaw / 10000, pitch: pitch / 10000, stance, alive: !!(f & ALIVE), aiming: !!(f & AIMING), sprinting: !!(f & SPRINTING), bleeding: !!(f & BLEEDING), bleed: f & BLEEDING ? (bleed || 10) / 10 : 0, weapon, health, vehicle, seat }));
+  const hidden = Array.isArray(m.h) ? m.h : [];
+  if (m.sd && prev) {
+    const have = new Set(soldiers.map((x) => x.id));
+    for (const id of hidden) have.add(id);
+    for (const x of prev) if (!have.has(x.id)) soldiers.push(x);
+  }
   return {
     tick: m.t,
     time: m.tm / 1000,
-    soldiers: m.s.map(([id, x, y, z, yaw, pitch, stance, f, weapon, health, vehicle, seat, bleed]) => ({ id, x: x / 100, y: y / 100, z: z / 100, yaw: yaw / 10000, pitch: pitch / 10000, stance, alive: !!(f & ALIVE), aiming: !!(f & AIMING), sprinting: !!(f & SPRINTING), bleeding: !!(f & BLEEDING), bleed: f & BLEEDING ? (bleed || 10) / 10 : 0, weapon, health, vehicle, seat })),
+    soldiers,
+    hidden,
     vehicles: m.v.map(([id, def, x, y, z, qx, qy, qz, qw, turret, gun, hp, alive, ...state]) => ({ id, def, x: x / 100, y: y / 100, z: z / 100, q: [qx / 10000, qy / 10000, qz / 10000, qw / 10000], turretYaw: turret / 10000, gunElev: gun / 10000, hp, alive: !!alive, state: state.length ? state : null })),
     points: m.p.map(([id, owner, c, closed]) => ({ id, owner: owner < 0 ? null : owner, control: c / 100, closed: !!closed })),
     clock: { timeLeft: (m.m?.[0] ?? 0) / 10, suddenDeath: !!m.m?.[1] },
