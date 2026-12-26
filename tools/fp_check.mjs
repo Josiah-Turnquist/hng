@@ -11,6 +11,8 @@
 //   inside     how deep the hands' skin goes into the gun's solid shape (mm)
 //   off part   how far the nearest hand is from the part being worked: the
 //              magazine, bolt handle, cocking handle, cover, clip or slide (mm)
+//   nothing    a step in which something is put into the gun by hand, and nothing
+//              is seen in the hand (counted once a step)
 //   picture    a gun that has left the picture, or gun and arms that fill it (%)
 //   at a wall  how far ahead of the eye the gun still reaches at a wall (cm)
 //   leap       the gun, a hand or a part moving faster than hands can (cm or
@@ -18,6 +20,7 @@
 // Each is told as how far it is over what is let pass (LIMITS).
 import * as THREE from 'three';
 import { gunShape, handSkinPoints } from './gunShape.mjs';
+import { looseJob } from '../src/weapons/models/rounds.js';
 import { ownArms, WEAPON_IDS } from './fp_scene.mjs';
 
 export const LIMITS = {
@@ -35,22 +38,29 @@ export const LIMITS = {
 };
 
 // The gun's solid shape, once per model: the frame, and each moving part in its own space.
-const MOVING = ['bolt', 'opRod', 'mag', 'clip', 'cover', 'rocket', 'warhead'];
+const MOVING = ['bolt', 'opRod', 'mag', 'clip', 'cylinder', 'cover', 'rocket', 'warhead'];
 const shapes = new Map();
+// What he loads it with (models/rounds.js) is measured like a part of its own,
+// not as part of the gun.
+const movingOf = (gun) => ({ ...Object.fromEntries(MOVING.filter((n) => gun.parts[n]).map((n) => [n, gun.parts[n]])), ...(gun.loose?.items || {}) });
 export function shapesOf(gun, def) {
   let s = shapes.get(gun.root);
   if (s) return s;
   const an = gun.anchors;
   const moving = MOVING.filter((n) => gun.parts[n]);
+  const loose = gun.loose;
+  if (loose) gun.root.remove(loose.root);
   const z1 = Math.max(an.gripR.z + 0.14, 0.12),
     z0 = Math.min((an.gripL?.z ?? 0) - 0.16, (an.magWell?.z ?? 0) - 0.14, (an.chargingHandle ?? an.boltHandle)?.z - 0.1 || 0, -0.3);
   const tube = def.type === 'launcher';
   const h = 0.0025;
   s = { body: gunShape(gun, [-0.13, -0.2, z0], [0.1, 0.13, z1], h, { skip: ['sling', 'bipod', 'pin', 'spoon', 'hammer', ...moving], tube }), parts: {} };
-  for (const n of moving) {
-    const p = gun.parts[n];
+  if (loose) gun.root.add(loose.root), loose.root.updateMatrixWorld(true);
+  for (const [n, p] of Object.entries(movingOf(gun))) {
     // (In the part's own space, where it stands at rest.)
     const keep = [p.position.clone(), p.quaternion.clone(), p.parent];
+    p.scale.set(1, 1, 1);
+    p.updateMatrixWorld(true);
     const box = new THREE.Box3();
     const inv = new THREE.Matrix4().copy(p.matrixWorld).invert(),
       m = new THREE.Matrix4(),
@@ -87,6 +97,18 @@ export function workedAt(gun, step, u) {
   const P = gun.parts,
     A = gun.anchors;
   if (!step) return null;
+  const L = gun.loose;
+  if (L?.steps[step]) {
+    const job = looseJob(L, step, u);
+    if (!job) return null;
+    if (job === 'loadBolt') return u > 0.65 && u < 0.85 ? 'bolt' : null;
+    if (job === 'crane') return step === 'cylinderOut' ? (u > 0.5 ? 'cylinder' : null) : u > 0.4 && u < 0.8 ? 'cylinder' : null;
+    if (job === 'rocket') return u > 0.3 && u < 0.6 ? 'rocket' : null;
+    if (job === 'rocketPush') return u > 0.73 && u < 0.82 ? 'rocket' : null;
+    if (job === 'moon') return u > 0.18 && u < 0.42 ? 'moon' : u > 0.68 && u < 0.91 ? 'moon2' : null;
+    if (job === 'shell') return u > 0.24 && u < 0.48 ? 'round' : null;
+    return /clip/i.test(job) ? (u > 0.25 && u < 0.8 ? 'clip' : null) : step === 'round' && u > 0.4 && u < 0.88 ? 'round' : null;
+  }
   if (step.startsWith('mag') && step !== 'magOut' && P.mag) return u > 0.25 ? 'mag' : null;
   if (step === 'magOut' && P.mag) return u > 0.2 && u < 0.85 ? 'mag' : null;
   if (/^bolt(Up|Back|Forward|Down|Open|Close)$/.test(step) && A.boltHandle && P.bolt) return u > 0.35 || !/Up|Open|Close/.test(step) ? 'bolt' : null;
@@ -172,7 +194,8 @@ const PARTS = ['palm', 'thumb', 'index', 'middle', 'ring', 'pinky'];
 export function lookAtWeapon(own, id, say, { acts, picture = 6 } = {}) {
   let was = null,
     n = 0,
-    seen = 0;
+    seen = 0,
+    hand = {};
   const _p = new THREE.Vector3(),
     _i = new THREE.Matrix4();
   own.play(
@@ -188,7 +211,8 @@ export function lookAtWeapon(own, id, say, { acts, picture = 6 } = {}) {
         const b = bones[side > 0 ? 12 : 8];
         now.hands[side] = { p: b.position.clone().sub(cam.position), q: b.quaternion.clone() };
       }
-      for (const [k, p] of Object.entries(gun.parts)) if (MOVING.includes(k) && p.visible) now.parts[k] = p.position.clone();
+      const own = movingOf(gun);
+      for (const [k, p] of Object.entries(own)) if (k !== 'strip' && gun.parts[k] && p.visible) now.parts[k] = p.position.clone();
       if (f.look) {
         seen++;
         const at = f.what + (f.step ? ` ${Math.round(100 * Math.min(1, f.u))}%` : '');
@@ -210,16 +234,16 @@ export function lookAtWeapon(own, id, say, { acts, picture = 6 } = {}) {
         }
         // Hands in the gun, and at the part being worked.
         const type = def.type;
+        const part = workedAt(gun, f.step, f.u);
         if (shown && type !== 'binoculars') {
           const S = shapesOf(gun, def);
-          const part = workedAt(gun, f.step, f.u);
           let near = 1;
           for (const side of [1, -1]) {
             const skin = handSkinPoints(bones, side);
             const deep = {};
             for (const [k, shape] of [['body', S.body], ...Object.entries(S.parts)]) {
-              const o = k === 'body' ? gun.root : gun.parts[k];
-              if (!o.visible) continue;
+              const o = k === 'body' ? gun.root : own[k];
+              if (!o.visible || (o.parent !== gun.root && !o.parent?.visible)) continue;
               _i.copy(o.matrixWorld).invert();
               const e = _i.elements;
               const { p, part: of, count } = skin;
@@ -245,7 +269,15 @@ export function lookAtWeapon(own, id, say, { acts, picture = 6 } = {}) {
             }
             for (const [F, { d, k }] of Object.entries(deep)) over('inside', `the ${side > 0 ? 'right' : 'left'} ${F} in the ${k === 'body' ? 'gun' : k}`, -d * 1000 - LIMITS.inside);
           }
-          if (part && gun.parts[part].visible) over('off part', `no hand on the ${part}`, near * 1000 - LIMITS.part);
+          if (part && own[part]?.visible) over('off part', `no hand on the ${part}`, near * 1000 - LIMITS.part);
+        }
+        // Something in the hand that loads.
+        if (/^(clip|round|clipIn|load|moonIn|magIn)$/.test(f.step || '')) {
+          const at = `${f.act} ${f.step}`;
+          if (f.u < 0.1 && hand.at !== at) hand = { at, some: false };
+          else if (f.u < 0.1) hand.some = false;
+          if (part && own[part]?.visible) hand.some = true;
+          if (f.u >= 0.95 && hand.some === false) over('nothing', 'nothing in the hand that loads it', 1), (hand.some = null);
         }
         // The picture.
         const type2 = type === 'grenade' || type === 'melee';
@@ -304,7 +336,7 @@ if (process.argv[1]?.endsWith('fp_check.mjs')) {
     shapes.clear();
   }
   const by = process.env.KIND;
-  const unit = { inside: 'mm', 'off part': 'mm', picture: '%', 'at a wall': 'cm', leap: 'cm' };
+  const unit = { inside: 'mm', 'off part': 'mm', picture: '%', 'at a wall': 'cm', leap: 'cm', nothing: '' };
   // (Worst first, no more than a few lines of one kind when all are asked for.)
   for (const w of [...worst.values()].filter((w) => !by || w.line.startsWith(by)).sort((a, b) => b.x - a.x).slice(0, Number(process.env.WORST || 30))) console.log(`${w.line}, ${w.x.toFixed(1)} ${unit[w.line.slice(0, 9).trim()]} over (${w.n} moments)`);
   console.log('');

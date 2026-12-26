@@ -18,9 +18,11 @@ import { gunShape, handTriangles } from './gunShape.mjs';
 import { ownArms, WEAPON_IDS } from './fp_scene.mjs';
 import { handMesh } from '../src/actors/handMesh.js';
 import { HAND_JOINTS, THUMB, thumbRotations } from '../src/actors/soldierRig.js';
-import { armIK, clipStroke } from '../src/actors/soldierFP.js';
-import { ARMS, AT_WORK, jobOf, workPoint } from '../src/weapons/viewmodel.js';
+import { handAngles, handFaults } from './hand_check.mjs';
+import { armIK, FITTED } from '../src/actors/soldierFP.js';
+import { ARMS, jobOf, workPoint, workPose } from '../src/weapons/viewmodel.js';
 import { HOLDS_FP } from '../src/actors/handHoldsFP.js';
+import { CRANE } from '../src/weapons/models/rounds.js';
 
 const FOUR = ['index', 'middle', 'ring', 'pinky'];
 const mm = 1000;
@@ -208,6 +210,16 @@ function line(name, [R1, R2]) {
   for (let i = 1; i <= 4; i++) at.push(e.map((x, k) => x + ((t[k] - x) * i) / 4));
   return at;
 }
+// How far (mm) the thumb lies in the palm and the fingers, as tools/hand_check.mjs measures it.
+let strict = null; // (looked at last: the fingers as they lie then)
+const turned = ([a1, a2]) => [a1, a2].map((a) => new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), -a));
+function thumbIn(p) {
+  const t = [new THREE.Quaternion(), new THREE.Quaternion()];
+  thumbRotations(1, ...p, t[0], t[1]);
+  let c = 0;
+  for (const [kind, , x] of handFaults(handAngles((f, i) => (f === 'thumb' ? t : strict[f])[i], 1))) if (kind.startsWith('thumb')) c += (x + 0.5) ** 2;
+  return c;
+}
 const BOX = [THUMB.off, THUMB.across, THUMB.bend];
 function thumbCost(p, X, J, lines) {
   for (let i = 0; i < 3; i++) if (p[i] < BOX[i][0] || p[i] > BOX[i][1]) return 1e6;
@@ -219,7 +231,7 @@ function thumbCost(p, X, J, lines) {
   for (const a of L.slice(1)) for (const b of lines) apart = Math.min(apart, Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]));
   for (const [x, y, z] of L.slice(3)) if (z > -0.026 && y > -0.088) palm = Math.max(palm, x * mm + 22);
   const w = J.hold.thumb;
-  return 6 * over(t.deep, 1.2) + w * (1.2 * near2(t.gap) + 1.2 * t.off) + 4 * over(17, apart * mm) + 6 * over(palm, 0) + 8 * p[2] * p[2] + 4 * p[1] * p[1] + (1 - w) * 6 * (p[0] - 0.15) ** 2;
+  return (strict ? 60 * thumbIn(p) : 0) + 6 * over(t.deep, 1.2) + w * (1.2 * near2(t.gap) + 1.2 * t.off) + 4 * over(17, apart * mm) + 6 * over(palm, 0) + 8 * p[2] * p[2] + 4 * p[1] * p[1] + (1 - w) * 6 * (p[0] - 0.15) ** 2;
 }
 
 // The hand taken as [shift x, y, z (mm), turned about x, y, z (rad)] from a way of holding.
@@ -301,7 +313,10 @@ function fit(W, J) {
   fingersOf(H.X, 4, true);
   r = climb(r.p, [2, 2, 2, 0.06, 0.06, 0.06], cost, 2);
   const H2 = placed(W, r.p);
+  fingersOf(H2.X, 5, true);
+  strict = Object.fromEntries(FOUR.map((f) => [f, turned(now[f])]));
   const c = fingersOf(H2.X, 5, true);
+  strict = null;
   const rep = {};
   for (const f of ['palm', ...FOUR, 'thumb']) {
     const t = lay(f, f === 'palm' ? null : f === 'thumb' ? thumbMats(now.thumb) : fingerMats(...now[f]), H2.X, J);
@@ -343,8 +358,17 @@ function boxOf(part) {
   return new THREE.Box3().setFromObject(part);
 }
 const root0 = (gun) => gun.root;
+// A loose thing's triangles where it stands (gun space).
+function trianglesOf(o) {
+  const g = o.children[0].geometry,
+    at = g.attributes.position,
+    out = new Float32Array(at.count * 3);
+  for (let i = 0; i < at.count; i++) V(0, 0, 0).fromBufferAttribute(at, i).add(o.userData.home).toArray(out, i * 3);
+  return out;
+}
 // Weapons whose plain holds (handHolds.js) do not fit them in his own view: 1 the right hand, -1 the left.
-const HELD = { panzerfaust60: [1, -1], m3_greasegun: [-1], pps43: [-1] };
+// (And the binoculars, grenades, kits and the wrench, below.)
+const HELD = { panzerfaust60: [1, -1], m3_greasegun: [-1], pps43: [-1], ppsh41: [-1], mp34: [-1] };
 function fitWeapon(id) {
   const { vm } = own;
   // The gun as it is held, for the shooting hand, then set at the origin with its parts at rest.
@@ -354,13 +378,19 @@ function fitWeapon(id) {
   vm.fpArms.root.updateMatrixWorld(true);
   // (Where it is in his view at the hip.)
   const hip = { q: root0(gun).quaternion.clone(), p: root0(gun).position.clone().sub(own.cam.position) };
-  const holding = def.type === 'pistol' ? handTriangles(vm.fpArms.bones, 1, new THREE.Matrix4().copy(gun.root.matrixWorld).invert()) : null;
+  const inGun = new THREE.Matrix4().copy(gun.root.matrixWorld).invert();
+  const short = def.type === 'pistol' || def.type === 'revolver' || def.type === 'grenade';
+  const holding = short ? { [-1]: handTriangles(vm.fpArms.bones, 1, inGun), [1]: handTriangles(vm.fpArms.bones, -1, inGun) } : null;
   const root = gun.root;
   const keep = root.parent;
   keep.remove(root);
   root.position.set(0, 0, 0);
   root.quaternion.identity();
+  // (What he loads it with is looked at by itself.)
+  const loose = gun.loose;
+  if (loose) root.remove(loose.root);
   const reset = () => {
+    if (loose) for (const p of Object.values(loose.items)) p.position.copy(p.userData.home), p.quaternion.identity(), p.scale.set(1, 1, 1);
     for (const [n, r] of Object.entries(vm.rest)) gun.parts[n].position.copy(r.p), gun.parts[n].quaternion.copy(r.q), (gun.parts[n].visible = true);
     root.updateMatrixWorld(true);
   };
@@ -372,13 +402,18 @@ function fitWeapon(id) {
   const leftFore = vm.fpArms.info.leftGrip === 'fore';
   const jobs = new Set(['boltUp', 'charge', 'boltRelease', 'magOut', 'coverOpen', 'clip', 'clipIn'].map((s) => jobOf(s, gun, def)).filter(Boolean));
   if (def.feed !== 'stripper' && def.feed !== 'enbloc') jobs.delete('clip');
+  if (loose) for (const s of Object.keys(loose.steps)) for (let u = 0; u < 1; u += 0.05) if (jobOf(s, gun, def, false, u)) jobs.add(jobOf(s, gun, def, false, u));
+  jobs.delete('loadBolt');
   if (def.type === 'pistol' && def.feed === 'box') jobs.add('slide');
   const kit = def.type === 'firstaid' || def.type === 'medkit';
-  for (const s of kit || def.type === 'grenade' ? [1] : HELD[id] || []) jobs.add(s > 0 ? 'hold' : 'holdL');
+  for (const s of kit || def.type === 'grenade' || def.type === 'wrench' ? [1] : def.type === 'binoculars' ? [1, -1] : HELD[id] || []) jobs.add(s > 0 ? 'hold' : 'holdL');
   if (kit) jobs.add('touch');
+  if (def.type === 'grenade' && A.pin) jobs.add('pin');
+  if (def.scopeReturn) jobs.add('scope');
   const only = process.env.JOBS?.split(',');
   for (const job of jobs) {
-    const key = job === 'belt' ? 'mag' : job === 'chargeL' ? 'charge' : job;
+    const key = FITTED[job] || job;
+    if (key in out) continue;
     if (only && !only.includes(key)) continue;
     reset();
     const J = { hold: {}, moves: [[0, 0, 0]] };
@@ -386,7 +421,7 @@ function fitWeapon(id) {
       ways = [];
     const throwD = meta.boltThrow ?? 0.06;
     const holds = key === 'hold' || key === 'holdL' || key === 'touch';
-    const c = holds ? V(0, 0, 0) : workPoint(job, gun, def, V(0, 0, 0));
+    const c = holds || key === 'pin' ? V(0, 0, 0) : workPoint(job, gun, def, V(0, 0, 0));
     let lifts = [0];
     if (key === 'touch') {
       // The fingertips on the face of the kit, from the lower left.
@@ -404,11 +439,34 @@ function fitWeapon(id) {
       J.near = g;
       J.reach = 70;
       const R = [-0.04, -0.078, 0];
-      ways = kit
+      const D = def.type === 'binoculars';
+      if (id === 'ppsh41') J.near = V(-0.031, -0.15, -0.15);
+      if (id === 'mp34') J.reach = 90;
+      ways = id === 'ppsh41'
+        ? [way('against the drum', s, [1, 0.2, 0], [0, 0.35, -1], R, J.near), way('against the drum, lower', s, [0.8, 0.6, 0], [0.1, 0.2, -1], R, V(-0.02, -0.2, -0.14)), way('against the drum, from below', s, [1, 0.3, 0], [0, 1, -0.5], R, J.near)]
+        : D
+        ? [way('round it', s, [-s, -0.1, 0.1], [0, 0.6, -0.8], R, g), way('round it, over', s, [-0.8 * s, -0.5, 0], [-0.3 * s, 0.7, -0.6], R, g), way('round it, from below', s, [-0.9 * s, 0.4, 0], [0, 0.4, -0.9], R, g)]
+        : def.type === 'wrench'
+        ? [-0.8, -0.4, 0, 0.4, 0.8].map((t, i) => way(`in the fist ${i}`, s, [-Math.cos(t), 0, -Math.sin(t)], [Math.sin(t), 0, -Math.cos(t)], R, g))
+        : kit
         ? [way('its edge in the fist', 1, [-1, 0, 0], [0, 0, -1], R, g), way('its edge, the thumb in front', 1, [-0.8, 0.2, -0.6], [-0.7, 0.2, -0.7], R, g), way('its edge, from below', 1, [-0.8, 0.6, 0], [-0.3, 0.3, -1], R, g), way('its edge, the thumb in front, higher', 1, [-0.9, 0, -0.4], [-0.4, 0.5, -0.8], R, g)]
         : id === 'panzerfaust60'
           ? [way('from below', s, [-0.3 * s, 1, 0], [-0.9 * s, 0.1, -0.4], R, V(0, 0, g.z)), way('from below, beside', s, [-0.8 * s, 0.6, 0], [-0.3 * s, 0.5, -0.8], R, V(0, 0, g.z)), way('from below, along', s, [-0.5 * s, 1, 0], [-0.4 * s, 0.1, -0.9], R, V(0, 0, g.z))]
           : [way('in the fist', s, [-s, 0, 0], [0, 0, -1], R, g), way('in the fist, slanting', s, [-s, 0, 0], [0, 0.5, -0.9], R, g), way('in the fist, from behind', s, [-0.8 * s, 0, -0.6], [-0.6 * s, 0, -0.8], R, g)];
+    } else if (key === 'pin') {
+      // The ring (or the cord, or the lever) between his thumb and finger.
+      J.hold = { index: 1, middle: 0.4, ring: 0, pinky: 0, thumb: 1, palm: 0 };
+      J.near = A.pin;
+      J.reach = 9;
+      const TIP = [-0.03, -0.128, -0.03];
+      ways = [way('from the left', -1, [0.3, -0.3, -0.8], [1, 0.2, -0.3], TIP, A.pin), way('from the left, over it', -1, [0.3, -0.9, -0.3], [0.8, -0.2, -0.6], TIP, A.pin), way('from below', -1, [0.7, 0.2, -0.7], [0.5, 0.8, -0.3], TIP, A.pin), way('from the front', -1, [0.8, -0.2, 0.5], [0.6, 0, -0.8], TIP, A.pin)];
+    } else if (key === 'scope') {
+      // Round the scope near its eyepiece, from the right.
+      const at = V(A.scopeEye.x, A.scopeEye.y, A.scopeEye.z - 0.085);
+      J.hold = { index: 1, middle: 1, ring: 0.6, pinky: 0.2, thumb: 0.9, palm: 0.2 };
+      J.near = at;
+      J.reach = 30;
+      ways = [way('over it', 1, [0, -1, 0], [-1, 0, -0.3], CROOK, at), way('over it, slanting', 1, [-0.4, -0.9, 0], [-0.6, 0, -0.8], CROOK, at), way('beside it', 1, [-1, 0, 0], [0, 0.3, -1], CROOK, at)];
     } else if (key === 'bolt') {
       part = 'bolt';
       J.hold = { index: 1, middle: 1, ring: 0.3, pinky: 0, thumb: 0.7, palm: 0 };
@@ -480,25 +538,64 @@ function fitWeapon(id) {
       J.near = top;
       J.reach = 45;
       ways = [way('over it', 1, [0, -1, 0], [-0.7, 0, -0.7], [-0.022, -0.1, 0], top), way('over it, across', 1, [-0.1, -1, 0], [-1, 0, -0.1], [-0.022, -0.1, 0], top), way('beside it', 1, [-0.8, -0.6, 0], [-0.3, 0, -1], [-0.022, -0.1, 0], top.clone().setX(b.max.x))];
+    } else if (key === 'crane') {
+      // The cylinder pushed out and in, from the left.
+      part = 'cylinder';
+      J.hold = { index: 0.8, middle: 1, ring: 0.8, pinky: 0.4, thumb: 0.5, palm: 0.4 };
+      J.moves = [[0, 0, 0], CRANE.clone().multiplyScalar(0.5).toArray(), CRANE.toArray()];
+      ways = [way('beside it', -1, [1, 0, 0], [0, 0.2, -1], CROOK, c), way('beside it, up', -1, [1, 0, 0], [0, 1, -0.4], CROOK, c), way('under it', -1, [0.6, 0.8, 0], [0.5, 0, -1], CROOK, c)];
+    } else if (loose?.at[job]) {
+      // What he puts in: held as he brings it, all the way it goes at the gun.
+      const s = /^pistol|^moon/.test(job) ? -1 : 1;
+      const at = loose.at[job];
+      if (P.bolt) {
+        if (meta.boltLift) P.bolt.rotateZ(meta.boltLift);
+        P.bolt.position.z += throwD;
+      }
+      if (P.cylinder && job === 'moon') P.cylinder.position.add(CRANE);
+      root.updateMatrixWorld(true);
+      J.loose = loose.held(job);
+      if (key === 'clip') J.stays = loose.items.strip;
+      J.moves = loose.moves[job].map((m) => m.toArray());
+      J.near = at;
+      const TIP = [-0.03, -0.128, -0.03]; // (between the tips of the thumb and the first two fingers)
+      if (key === 'clip') {
+        J.hold = { index: 0.6, middle: 0.35, ring: 0.1, pinky: 0, thumb: 1, palm: 0 };
+        J.reach = 12;
+        ways = [way('thumb over it', s, [-0.9 * s, -0.3, 0], [-0.1 * s, -0.35, -1], THUMB_TIP, at), way('thumb on it, from above', s, [-0.5 * s, -0.85, 0.1], [-0.2 * s, -0.2, -1], THUMB_TIP, at), way('thumb on it, from behind', s, [-0.3 * s, -0.9, -0.3], [-0.1 * s, -0.8, -0.7], THUMB_TIP, at), way('thumb on it, across', s, [-0.2 * s, -1, -0.1], [-0.8 * s, -0.2, -0.6], THUMB_TIP, at)];
+      } else if (key.startsWith('round') || key === 'shell' || key === 'gate') {
+        J.hold = { index: 1, middle: 0.8, ring: 0.1, pinky: 0, thumb: 1, palm: 0 };
+        J.reach = key === 'shell' ? 25 : 12;
+        ways = key === 'gate'
+          ? [way('from behind', s, [-0.6, -0.4, -0.5], [-0.6, 0.1, -0.8], TIP, at), way('from behind, over it', s, [-0.2, -0.9, -0.4], [-0.5, -0.2, -0.8], TIP, at), way('from the right', s, [-0.5, 0, -0.8], [-0.9, 0.1, 0.1], TIP, at), way('from below', s, [-0.5, 0.1, -0.8], [-0.6, 0.7, -0.4], TIP, at)]
+          : [way('over it', s, [-0.2 * s, -1, 0], [-0.4 * s, -0.2, -0.9], TIP, at), way('over it, across', s, [-0.1 * s, -1, 0], [-0.9 * s, -0.3, -0.3], TIP, at), way('from the right', s, [-0.6 * s, -0.8, 0], [-0.6 * s, -0.4, -0.7], TIP, at), way('from behind', s, [-0.3 * s, -0.7, -0.6], [-0.3 * s, -0.8, -0.5], TIP, at)];
+      } else if (key === 'moon') {
+        J.hold = { index: 1, middle: 1, ring: 0.4, pinky: 0, thumb: 1, palm: 0 };
+        J.reach = 16;
+        ways = [way('from behind', s, [0.6, -0.4, -0.5], [0.6, 0.1, -0.8], TIP, at), way('from behind, over it', s, [0.2, -0.9, -0.4], [0.5, -0.2, -0.8], TIP, at), way('from the left', s, [0.5, 0, -0.8], [0.9, 0.1, 0.1], TIP, at), way('from below', s, [0.5, 0.1, -0.8], [0.6, 0.7, -0.4], TIP, at)];
+      } else if (key === 'rocket') {
+        // Round its tail, the arm coming up from the right of the picture.
+        J.hold = { index: 1, middle: 1, ring: 1, pinky: 0.7, thumb: 1, palm: 0.7 };
+        J.reach = 55;
+        ways = [[[0, 1, 0], [-1, 0.2, 0]], [[0, 1, 0], [1, 0.2, 0]], [[-1, 0.2, 0], [0, 1, 0]], [[-1, 0.2, 0], [0, 0.4, -1]], [[1, 0.2, 0], [0, 1, 0]], [[0.4, 0.9, 0], [0.6, 0, -0.8]], [[0, -1, 0], [-1, 0, -0.3]], [[0, -1, 0], [1, 0, -0.3]]].map(([n, f], i) => way(`its tail in the fist ${i}`, s, n, f, PALM, at));
+      } else {
+        // The flat of the hand against its tail.
+        J.hold = { index: 0.4, middle: 0.6, ring: 0.6, pinky: 0.3, thumb: 0.2, palm: 1 };
+        J.reach = 45;
+        ways = [[0, 1, 0], [0.5, 0.9, 0], [-0.5, 0.9, 0], [-1, 0.1, 0], [1, 0.1, 0]].map((f, i) => way(`the flat of the hand ${i}`, s, [0, 0, -1], f, PALM, at));
+      }
     } else if (key === 'clip') {
       // (With the bolt open behind it.)
       if (P.bolt) {
-        if (meta.boltLift) P.bolt.rotateZ(meta.boltLift);
         P.bolt.position.z += throwD;
         if (P.opRod) P.opRod.position.z += meta.opRodThrow ?? throwD;
         root.updateMatrixWorld(true);
       }
       J.hold = { index: 0.3, middle: 0.3, ring: 0.2, pinky: 0, thumb: 1, palm: 0 };
-      let top = c.clone();
-      if (P.clip) {
-        part = 'clip';
-        const b = boxOf(P.clip);
-        top = V(0, b.max.y, (b.min.z + b.max.z) / 2);
-        J.moves = [0, 0.05, 0.1].map((y) => [0, y, 0]);
-      } else {
-        top.y += 0.004;
-        J.moves = [0, 0.5, 1].map((k) => clipStroke(A).map((x) => x * k));
-      }
+      part = 'clip';
+      const b = boxOf(P.clip);
+      const top = V(0, b.max.y, (b.min.z + b.max.z) / 2);
+      J.moves = [0, 0.05, 0.1].map((y) => [0, y, 0]);
       J.near = top;
       J.reach = 14;
       ways = [way('thumb over it', 1, [-0.9, -0.3, 0], [-0.1, -0.35, -1], THUMB_TIP, top), way('thumb on it, from above', 1, [-0.5, -0.85, 0.1], [-0.2, -0.2, -1], THUMB_TIP, top), way('thumb on it, from behind', 1, [-0.3, -0.9, -0.3], [-0.1, -0.8, -0.7], THUMB_TIP, top)];
@@ -522,16 +619,16 @@ function fitWeapon(id) {
       const lo = [mid.x - 0.17, mid.y - 0.17, mid.z - 0.17],
         hi = [mid.x + 0.17, mid.y + 0.17, mid.z + 0.17 + Math.max(...J.moves.map((D) => D[2] || 0))];
       const names = Object.keys(P).filter((n) => n !== 'body' && n !== part);
-      const others = part ? [part] : [];
+      const others = part ? [part] : J.loose === P.rocket ? ['rocket'] : [];
       const h = 0.0025;
       const tube = def.type === 'launcher';
-      J.gun = gunShape(gun, lo, hi, h, { tube, skip: ['sling', 'pin', ...others], extra: holding && key !== 'clip' ? [holding] : [] });
+      J.gun = gunShape(gun, lo, hi, h, { tube, skip: ['sling', 'pin', ...others], extra: [...(holding && !holds && !(P.clip && key === 'clip') ? [holding[ways[0].side]] : []), ...(J.stays ? [trianglesOf(J.stays)] : [])] });
       J.gunFar = (x, y, z) => dist(J.gun, x, y, z);
       J.part = part ? gunShape(gun, lo, hi, h, { skip: ['sling', 'pin', 'body', ...names] }) : J.gun;
       // (Models with loose pieces outside every part: the part alone.)
-      if (part) {
+      if (part || J.loose) {
         const only = new THREE.Group();
-        const o = P[part],
+        const o = J.loose || P[part],
           home = o.parent;
         only.add(o);
         only.updateMatrixWorld(true);
@@ -540,10 +637,9 @@ function fitWeapon(id) {
         root.updateMatrixWorld(true);
       }
       // Where the gun and the arm are in the player's view, at this work.
-      if (holds) J.G = hip;
-      const W = holds ? null : AT_WORK[def.type === 'pistol' && key === 'mag' ? 'pistolMag' : job];
-      const Q = W && new THREE.Quaternion().setFromEuler(new THREE.Euler(...W.turn, 'YXZ'));
-      if (W) J.G = { q: Q, p: V(...W.at).sub(workPoint(job, gun, def, V(0, 0, 0)).applyQuaternion(Q)) };
+      if (holds || key === 'pin') J.G = hip;
+      const G = { p: V(0, 0, 0), q: new THREE.Quaternion() };
+      if (!holds && workPose(job, gun, def, G.p, G.q)) J.G = G;
       return ways.map((w) => {
         const set = w.side < 0 && leftFore ? ARMS.fore : ARMS[w.side];
         J.shoulder = V(set.shoulder[0], set.shoulder[1], -set.shoulder[2]);
@@ -561,6 +657,7 @@ function fitWeapon(id) {
     });
   }
   reset();
+  if (loose) root.add(loose.root);
   keep.add(root);
   return out;
 }

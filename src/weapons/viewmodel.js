@@ -13,6 +13,7 @@ import { buildGun, MODELS } from './models/index.js';
 import { makeGunMaterials } from './models/kit.js';
 import { buildDownloadedGarand, downloadedGarandState, loadDownloadedGarand } from './models/downloaded.js';
 import { fitScopeToDownloadedGarand, M1C_SCOPES } from './models/optics.js';
+import { looseFor, looseJob, craneOut, CRANE } from './models/rounds.js';
 import { Sighting } from './sighting.js';
 import { damp, clamp, approach } from '../core/math.js';
 import { FirstPersonArms } from '../actors/soldierFP.js';
@@ -83,6 +84,8 @@ const CARRIED = {
   sprint: { grip: [0.17, -0.2, -0.36], turn: [0.12, 0.85, 0.35] },
   sprintSmall: { grip: [0.13, -0.17, -0.36], turn: [0.5, 0.45, 0.2] },
   sprintTube: { grip: [0.22, -0.38, -0.5], turn: [0.5, 0.5, 0.2], dip: 0.14 },
+  // (One with a blast shield stays on the shoulder, the shield beside his head.)
+  sprintShield: { grip: [0.2, -0.25, 0.1], turn: [0.3, 0, 0.12] },
   wall: { grip: [0.15, -0.2, -0.28], turn: [1.42, 0.15, 0.1] },
   // (A blade, a club or a tool is short: held upright in front of him.)
   wallMelee: { grip: [0.15, -0.24, -0.34], turn: [1.45, 0, 0.1] },
@@ -99,14 +102,38 @@ export const AT_WORK = {
   aimedBolt: { at: [0.1, -0.15, -0.5], turn: [0.06, 0.1, 0.05] },
   clip: { at: [0.09, -0.12, -0.44], turn: [0.16, 0.3, 0.12] },
   charge: { at: [0.105, -0.12, -0.44], turn: [0.16, 0.3, 0.12] },
+  // (A belt-fed gun is wide: turned further, its right side to him.)
+  chargeBelt: { at: [0.06, -0.11, -0.46], turn: [0.25, -0.2, 0.75] },
+  // Drawing a scope that slides in its mounts back after a shot.
+  scope: { at: [0.1, -0.09, -0.46], turn: [0.06, 0.1, 0.05] },
   chargeL: { at: [0.06, -0.1, -0.44], turn: [0.2, 0.05, -0.35] },
   mag: { at: [0.07, -0.05, -0.5], turn: [0.4, 0.25, -0.55] },
   pistolMag: { at: [0.06, -0.08, -0.42], turn: [0.35, 0.3, -0.35] },
   slide: { at: [0.06, -0.12, -0.42], turn: [0.2, 0.3, -0.15] },
   cover: { at: [0.09, -0.14, -0.44], turn: [0.12, 0.3, 0.05] },
   belt: { at: [0.06, -0.14, -0.46], turn: [0.16, 0.22, -0.15] },
+  // Rounds put in by hand: into a rifle or an automatic from above, a revolver
+  // from behind (its right side turned to him for the gate, its left where the
+  // cylinder swings out), a tube across the picture with its open end to the
+  // right (time: such a long thing is not swung about in a moment).
+  round: { at: [0.09, -0.12, -0.44], turn: [0.16, 0.3, 0.12] },
+  roundSide: { at: [0.09, -0.12, -0.44], turn: [0.16, 0.3, 0.12] },
+  pistolClip: { at: [0.06, -0.12, -0.42], turn: [0.2, 0.3, -0.15] },
+  pistolRound: { at: [0.06, -0.12, -0.42], turn: [0.2, 0.3, -0.15] },
+  gate: { at: [0.07, -0.09, -0.36], turn: [0.3, 0.7, 0.15] },
+  crane: { at: [0.05, -0.09, -0.36], turn: [0.4, -0.1, -0.35] },
+  moon: { at: [0.05, -0.09, -0.36], turn: [0.4, -0.1, -0.35] },
+  rocket: { at: [0.02, -0.13, -0.52], turn: [-0.05, 1.15, 0], time: 0.42 },
+  rocketPush: { at: [0.02, -0.13, -0.52], turn: [-0.05, 1.15, 0], time: 0.42 },
+  shell: { at: [0.1, -0.14, -0.48], turn: [0.16, 0.3, 0.12] },
+  loadBolt: { at: [0.105, -0.12, -0.44], turn: [0.16, 0.3, 0.12] },
 };
 const WORK_TIME = 0.17; // to bring it there, and back (s)
+// Where he takes what he puts in from, in camera space: his pouch, and just
+// below the picture (the next of a handful of rounds); a rocket, further off.
+const POUCH = { pouch: [0.2, -0.42, -0.32], near: [0.19, -0.33, -0.42], rocket: [0.38, -0.5, -0.4] };
+const HOLD_ON = 0.04; // (s: a step is done a moment before the next one starts; he does not let go between them)
+const GUN_PACE = 0.63; // (s for each metre: at most 4 cm in a 60th of a second)
 const REACH = { belt: 0.22, cover: 0.17, slide: 0.14 }; // a hand is at a part before it moves (s; else 0.12)
 // At work, in camera space as THROW: a kit held low in front of the chest to
 // treat yourself, or out ahead for the man in front of you; the wrench out at
@@ -215,31 +242,63 @@ export const HIP_CONVERGE = 25;
 
 // What a step of a reload or of the bolt has the hands do (AT_WORK, and the
 // hands fitted for it: actors/handHoldsFP.js), or null.
-export function jobOf(step, gun, def, aiming = false) {
+// (u: how far through the step, where it is two things one after the other.)
+export function jobOf(step, gun, def, aiming = false, u = 0) {
   const A = gun.anchors,
     P = gun.parts;
+  if (gun.loose?.steps[step]) return looseJob(gun.loose, step, u);
   const small = def.type === 'pistol';
   if (/^bolt(Up|Back|Forward|Down|Open|Close)$/.test(step)) return A.boltHandle && P.bolt ? (aiming ? 'aimedBolt' : 'bolt') : small && P.bolt ? 'slide' : null;
+  if (step === 'scopeBack') return A.scopeEye ? 'scope' : null;
+  if (step === 'charge' && gun.meta?.belt && A.chargingHandle?.x > 0) return 'chargeBelt';
   if (step === 'charge') return A.chargingHandle ? (A.chargingHandle.x < -0.01 ? 'chargeL' : 'charge') : small && P.bolt ? 'slide' : null;
   if (step === 'boltRelease') return A.chargingHandle && A.chargingHandle.x > 0 ? 'charge' : null;
   if (step === 'magOut' || step === 'magIn') return P.mag ? (gun.meta?.belt ? 'belt' : 'mag') : null;
   if (step === 'coverOpen' || step === 'coverClose') return P.cover ? 'cover' : null;
-  if (step === 'clip' || step === 'round' || step === 'clipIn') return A.clipGuide ? 'clip' : null;
+  if (step === 'clip' || step === 'round' || step === 'clipIn') return A.clipGuide && P.clip ? 'clip' : null;
   return null;
 }
 // The point of the gun that is worked at (gun space).
 export function workPoint(job, gun, def, out) {
-  const A = gun.anchors;
+  const A = gun.anchors,
+    L = gun.loose;
+  if (job === 'loadBolt') return out.copy(A.boltHandle);
+  if (job === 'crane') return out.copy(L.at.moon);
+  if (L?.at[job] && !job.startsWith('pistol')) return out.copy(L.mouth || (/^(clip|round)/.test(job) ? A.clipGuide : L.at[job]));
   if (job === 'bolt' || job === 'aimedBolt') return out.copy(A.boltHandle);
   if (job === 'slide' || def.type === 'pistol') return out.copy(A.gripR).setY(A.gripR.y + 0.02);
-  if (job === 'charge' || job === 'chargeL') return out.copy(A.chargingHandle);
+  if (job === 'scope') return out.copy(A.scopeEye);
+  if (job.startsWith('charge')) return out.copy(A.chargingHandle);
   if (job === 'clip') return out.copy(A.clipGuide);
   if (job === 'cover') return out.copy(A.coverHinge || gun.parts.cover.position).setZ(-0.02);
   out.copy(A.magWell || gun.parts.mag.position);
   const a = gun.meta?.magAxis;
   return a ? out.addScaledVector(_wk.fromArray(a), 0.05) : out;
 }
-const _wk = new THREE.Vector3();
+const _wk = new THREE.Vector3(),
+  _wp = new THREE.Vector3();
+// How the gun stands while it is worked at (camera space): p, q.
+export function workPose(job, gun, def, p, q) {
+  const W = AT_WORK[def.type === 'pistol' && job === 'mag' ? 'pistolMag' : job];
+  if (!W) return null;
+  q.setFromEuler(_e.set(...W.turn));
+  p.fromArray(W.at).sub(workPoint(job, gun, def, _wp).applyQuaternion(q));
+  return W;
+}
+// How far from where it goes what he puts in is, at his pouch and just below
+// the picture (gun space), for the hand on this side.
+const _pp = new THREE.Vector3(),
+  _pq = new THREE.Quaternion();
+export function pouchOf(job, gun, def, side) {
+  const out = {};
+  workPose(job, gun, def, _pp, _pq);
+  _pq.invert();
+  for (const k of ['pouch', 'near']) {
+    const [x, y, z] = POUCH[k === 'pouch' && job === 'rocket' ? 'rocket' : k];
+    out[k] = new THREE.Vector3(side > 0 ? x : x - 0.28, y, z).sub(_pp).applyQuaternion(_pq).sub(gun.loose.at[job]);
+  }
+  return out;
+}
 
 // Where a magazine is, u of the way out (0 in .. 1 out of the picture), from
 // its place (gun space): along its own way until it is clear, then down.
@@ -426,6 +485,9 @@ export class ViewModel {
       // Remember the rest transform of every animated part.
       const rest = {};
       for (const [n, p] of Object.entries(gun.parts)) rest[n] = { p: p.position.clone(), q: p.quaternion.clone() };
+      // (What he loads it with, where that is no part of the gun: hidden till then.)
+      gun.loose = looseFor(def, gun, this.mats);
+      if (gun.loose) gun.root.add(gun.loose.root);
       entry = { gun, sighting, irons, rest };
       this.cache.set(key, entry);
     }
@@ -460,6 +522,8 @@ export class ViewModel {
 
   // Start a named animation step (from Weapon events): reload steps, bolt cycling.
   playStep(name, duration) {
+    this.had = this.action?.name; // (what he did before it)
+    this.rounds = name === 'round' && this.had === 'round' ? (this.rounds || 0) + 1 : 0;
     this.action = { name, t: 0, dur: Math.max(0.01, duration) };
   }
 
@@ -592,7 +656,7 @@ export class ViewModel {
       if (drawn) {
         const small = !this.gun.anchors.shoulder;
         for (const [k, C] of [
-          [this.sprint, small ? CARRIED.sprintSmall : this.kind === 'launcher' ? CARRIED.sprintTube : CARRIED.sprint],
+          [this.sprint, small ? CARRIED.sprintSmall : this.kind === 'launcher' ? (this.gun.meta.blastShield ? CARRIED.sprintShield : CARRIED.sprintTube) : CARRIED.sprint],
           [this.blocked, melee ? CARRIED.wallMelee : small ? CARRIED.wallSmall : CARRIED.wall],
         ]) {
           if (k < 0.002) continue;
@@ -763,26 +827,31 @@ export class ViewModel {
   // The gun brought in front of him while he loads it or works the bolt, so
   // what the hands do is seen (drawn only). p, q: where it is drawn, moved.
   _atWork(dt, act, aimed, p, q) {
-    let job = act && act.t < act.dur ? jobOf(act.name, this.gun, this.def, aimed > 0.5) : null;
-    const small = this.def.type === 'pistol';
+    let job = act && act.t < act.dur + HOLD_ON ? jobOf(act.name, this.gun, this.def, aimed > 0.5, Math.min(1, act.t / act.dur)) : null;
     if (job === 'aimedBolt') this.workAimed = true;
     else if (job) this.workAimed = false;
     // (On its way back as the bolt goes down, to be up again for the next shot.)
-    if (act?.name === 'boltDown' && act.t > act.dur - WORK_TIME) job = null;
-    const W = job && (AT_WORK[small && job === 'mag' ? 'pistolMag' : job]);
+    if (act?.name === 'boltDown' && act.t > act.dur - (this.workTime || WORK_TIME)) job = null;
+    const P = _v,
+      Q = _q2;
+    const W = job && workPose(job, this.gun, this.def, P, Q);
     if (W) {
-      const Q = _q2.setFromEuler(_e.set(...W.turn));
-      const P = _v.fromArray(W.at).sub(workPoint(job, this.gun, this.def, _v2).applyQuaternion(Q));
       // From one part of the work to the next smoothly.
       const k = this.workP && this.workK > 0 ? 1 - Math.exp(-9 * dt) : 1;
       (this.workP ||= new THREE.Vector3()).lerp(P, k);
       this.workQ.slerp(Q, k);
+      // (A blast shield is brought past his face underneath, out of the picture.)
+      this.workDip = job.startsWith('rocket') && this.gun.meta.blastShield ? 0.5 : 0;
+      if (this.workDip && this.workK <= 0) this.workTime = 0.6;
+      // (No faster than a man brings it: from far off it takes longer.)
+      if (this.workK <= 0) this.workTime = Math.max(W.time || WORK_TIME, p.distanceTo(P) * GUN_PACE, q.angleTo(Q) * 0.17);
     }
-    this.workK = approach(this.workK, W ? 1 : 0, dt / WORK_TIME);
+    this.workK = approach(this.workK, W ? 1 : 0, dt / (this.workTime || WORK_TIME));
     if (this.workK <= 0) return;
     const k = smooth(this.workK);
     p.lerp(this.workP, k);
     q.slerp(this.workQ, k);
+    if (this.workDip) p.y -= this.workDip * Math.sin(Math.PI * Math.sqrt(k));
   }
 
   // The weapon he had, going down out of the picture in his hands, before the
@@ -834,7 +903,7 @@ export class ViewModel {
     const u = act ? clamp(act.t / act.dur, 0, 1) : 0;
     const ease = (x) => x * x * (3 - 2 * x);
     // (A part starts to move once the hand is at it: reach.)
-    const reach = act ? Math.min(0.45, (REACH[jobOf(act.name, this.gun, this.def)] || 0.12) / act.dur) : 0;
+    const reach = act ? Math.min(0.45, (REACH[jobOf(act.name, this.gun, this.def, false, u)] || 0.12) / act.dur) : 0;
     const then = (x0, x1) => ease(clamp((u - x0) / (x1 - x0), 0, 1));
     const n = act?.name;
     // Bolt.
@@ -861,7 +930,11 @@ export class ViewModel {
         back = 1 - then(reach, reach + (1 - reach) * 0.55);
         r = 1 - then(reach + (1 - reach) * 0.5, 0.95);
       } else if (n === 'charge') back = u < reach + (1 - reach) * 0.5 ? then(reach, reach + (1 - reach) * 0.5) : 1 - then(reach + (1 - reach) * 0.58, 1);
-      else if (n === 'boltRelease') back = 1 - then(Math.max(0.35, reach), Math.max(0.35, reach) + 0.4);
+      else if (n === 'load' && lift) {
+        // (An anti-tank rifle's has opened itself; closed on the round.)
+        back = u < 0.03 ? 0 : 1 - then(0.68, 0.76);
+        r = u < 0.03 ? 0 : 1 - then(0.76, 0.85);
+      } else if (n === 'boltRelease') back = 1 - then(Math.max(0.35, reach), Math.max(0.35, reach) + 0.4);
       // (Held open on the empty magazine.)
       else if (this.boltLocked && !lift) back = 1;
       // (It goes back and forth at the pace of a hand, never at once.)
@@ -901,6 +974,19 @@ export class ViewModel {
     }
     // A launcher's rocket (or the Panzerfaust's warhead) is gone once fired.
     for (const r of [parts.rocket, parts.warhead]) if (r) r.visible = !this.emptyTube;
+    // What he puts into it.
+    const L = this.gun.loose;
+    if (L) {
+      const on = act && act.t < act.dur + HOLD_ON;
+      if (parts.cylinder) {
+        parts.cylinder.position.addScaledVector(CRANE, on ? craneOut(n, u) : 0);
+        if (L.spin) parts.cylinder.rotateZ(L.spin * (n === 'round' ? this.rounds + then(0.02, 0.3) : 0));
+      }
+      const job = on && looseJob(L, n, u);
+      if (job && L.at[job] && L.pouchJob !== job) (L.pouchJob = job), (L.pouch = pouchOf(job, this.gun, this.def, this.fpArms.sideOf(job)));
+      if (on) L.show(n, u, act.dur, L.pouch, this.had);
+      else L.root.visible = false;
+    }
     // Feed cover.
     if (parts.cover) {
       let open = 0;
@@ -922,6 +1008,7 @@ export class ViewModel {
     const camUp = new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion);
     const camFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
     const arms = this.fpArms;
+    arms.eye = cam;
     if (this.fpArmsGun !== gun) {
       arms.setWeapon(gun, kind === 'stab' || kind === 'swing' ? 'melee' : kind, old ? old.rest : this.rest);
       this.fpArmsGun = gun;
@@ -936,11 +1023,13 @@ export class ViewModel {
     let left = null;
     const act = old ? null : this.action;
     const work = { [1]: null, [-1]: null };
-    if (act && act.t < act.dur) {
-      const job = jobOf(act.name, gun, this.def);
+    if (act && act.t < act.dur + HOLD_ON) {
       const u = clamp(act.t / act.dur, 0, 1);
+      const job = jobOf(act.name, gun, this.def, false, u);
       // (Let go of at the end of the last step, when nothing else follows.)
-      const W = job && !(job === 'mag' && arms.info?.drum) && arms.workHold(job, act.name, u, this.partLift || 0);
+      // (A tube is swung round and back with both hands still on it.)
+      const swung = (job === 'rocket' && u < 0.12) || (job === 'rocketPush' && u > 0.865);
+      const W = job && !swung && !(job === 'mag' && arms.info?.drum) && arms.workHold(job, act.name, u, this.partLift || 0, gun.loose);
       if (W) work[W.side] = W;
     }
     // A close-combat weapon, a kit or the wrench is held in the right hand
@@ -983,6 +1072,14 @@ export class ViewModel {
       const u = th.phase === 'windup' ? Math.min(1, th.t / WINDUP) : 1;
       leftWorld = u < 0.45 ? low.lerp(pin, smooth(Math.min(1, u / 0.3))) : pin.lerp(low, smooth(Math.min(1, (u - 0.45) / 0.4)));
       hanging = u >= 0.6;
+      // (The ring between his thumb and finger, as fitted, and out with it.)
+      const W = !hanging && arms.workHold('pin', null, u);
+      if (W) {
+        W.p.add(_v3.copy(leftWorld).sub(toWorld(anchors.pin)).applyQuaternion(_q3.copy(gunRoot.quaternion).invert()));
+        if (gun.parts.pin) W.p.add(gun.parts.pin.position).sub(this.rest.pin.p);
+        work[-1] = W;
+        leftWorld = null;
+      }
     } else if (melee || kind === 'grenade') {
       // (A grenade is carried in one hand, as a knife is.)
       leftWorld = cam.position.clone().addScaledVector(camRight, -0.12).addScaledVector(camUp, melee ? -0.5 : -0.45).addScaledVector(camFwd, melee ? 0.2 : 0.3);

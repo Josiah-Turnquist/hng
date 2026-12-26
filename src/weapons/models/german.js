@@ -2109,6 +2109,7 @@ export function panzerschreck(b) {
   b.anchor('shoulder', 0, -0.09, 0.25);
   b.meta.sight = 'post';
   b.meta.sightRanges = { 50: posts[0], 100: posts[1], 150: posts[2] }; // post heights (m)
+  b.meta.blastShield = true;
   b.meta.rocketAxis = [0, 0, 1]; // loaded from the rear
 }
 

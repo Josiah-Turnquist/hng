@@ -33,7 +33,8 @@ const _v = new THREE.Vector3(),
   _b = new THREE.Vector3(),
   _c = new THREE.Vector3(),
   _q = new THREE.Quaternion(),
-  _q2 = new THREE.Quaternion();
+  _q2 = new THREE.Quaternion(),
+  _q3 = new THREE.Quaternion();
 const _hs = new THREE.Vector3(),
   _he = new THREE.Vector3(),
   _ik = new THREE.Vector3(),
@@ -47,13 +48,14 @@ const HOLD_TH = 0.67,
 const CUP = { cy: -0.06, cup: 0.004, tilt: 0, thumbAlong: true }; // (a gun with no fit)
 // A hand goes from one hold or part to the next at this pace (m/s), in no less
 // and no more than these times (s), swinging out clear of the gun on the way.
-const PACE = 2.7,
+const PACE = 2.9,
   MOVE = [0.09, 0.26],
-  SWING_OUT = 0.3;
-const OVER = new Set(['cover', 'clip', 'slide']); // what is worked from above the gun
-// How a hand comes to the clip guide with the rounds (m, gun space): from above,
-// or from the right where a scope is over it.
-export const clipStroke = (anchors) => (anchors.scopeEye || anchors.eyepiece ? [0.05, 0.004, 0.02] : [0, 0.045, 0]);
+  SWING_OUT = 0.5;
+const OVER = new Set(['cover', 'clip', 'slide', 'round', 'roundSide', 'pistolClip', 'pistolRound', 'shell']); // what is worked from above the gun
+// The jobs that are done with the hand fitted for another.
+export const FITTED = { aimedBolt: 'bolt', loadBolt: 'bolt', belt: 'mag', chargeL: 'charge', chargeBelt: 'charge', pistolClip: 'clip', pistolRound: 'round' };
+const HAND_STEP = 0.07, // the most a hand on its way covers in a 60th of a second, as he sees it (m, and rad)
+  HAND_TURN = 0.48;
 const FINGER_PACE = 28 * (Math.PI / 180); // the most a finger's joint turns in a 60th of a second
 
 // The hands fitted to the parts of a gun that are worked (tools/fit_hands_fp.mjs),
@@ -193,10 +195,12 @@ export class FirstPersonArms {
     this.partRest = rest || Object.fromEntries(Object.entries(this.info?.parts || {}).map(([n, p]) => [n, { p: p.position.clone(), q: p.quaternion.clone() }]));
     // The support hand on a fore-end, tube or magazine: the ways it may lie
     // round it, worked out once (gun space), and the way it lies now.
-    // (A drum is cupped from below, as standing men hold it.)
-    const drum = this.info?.drum;
-    const h = (this.fore = (drum ? this.info.front : this.info?.hold) || null);
-    this.foreFit = (drum ? this.info.fit?.F : this.info?.fit?.L) || null;
+    // (A drum is cupped from below, and a machine gun held by its barrel jacket,
+    // as standing men hold them: by the stock, as lying ones do, the hand would
+    // be out of sight behind the gun.)
+    const front = this.info?.front;
+    const h = (this.fore = front || this.info?.hold || null);
+    this.foreFit = (front ? this.info.fit?.F : this.info?.fit?.L) || null;
     this.ways = [];
     this.holdTh = null;
     if (h) {
@@ -231,12 +235,22 @@ export class FirstPersonArms {
     return X;
   }
 
+  // What a job is fitted as, and which hand does it (1 right, -1 left).
+  workOf(job) {
+    return this.works?.[FITTED[job] || job];
+  }
+  sideOf(job) {
+    return this.workOf(job)?.side || 1;
+  }
+
   // The hand that works a part (viewmodel.js jobOf), as fitted to it, where that
   // part is now: { side, at, p, q (gun space), row }; null: nothing to hold.
   // lift: how far a turning bolt's handle is up (0 .. 1).
-  workHold(job, step, u, lift = 0) {
-    if (job === 'aimedBolt') job = 'bolt';
-    const W = this.works?.[job === 'belt' ? 'mag' : job === 'chargeL' ? 'charge' : job];
+  // loose: what is held that is no part of the gun, and how far it is from
+  // where it goes (weapons/models/rounds.js).
+  workHold(job, step, u, lift = 0, loose = null) {
+    if (job === 'aimedBolt' || job === 'loadBolt') job = 'bolt';
+    const W = this.workOf(job);
     if (!W) return null;
     const out = ((this._work ||= {})[W.side] ||= { p: new THREE.Vector3(), q: new THREE.Quaternion() });
     out.side = W.side;
@@ -264,10 +278,7 @@ export class FirstPersonArms {
       _q.copy(part.quaternion).multiply(_q2.copy(R.q).invert());
       out.p.sub(R.p).applyQuaternion(_q).add(part.position);
       out.q.premultiply(_q);
-    } else if (step === 'clip' || step === 'round') {
-      // Down from above with the rounds, pushed in, and up again.
-      out.p.addScaledVector(_v.fromArray(clipStroke(this.info.anchors)), 1 - Math.sin(Math.PI * Math.min(1, Math.max(0, (u - 0.1) / 0.9))) ** 2);
-    }
+    } else if (loose?.at[job]) out.p.add(loose.off);
     return out;
   }
 
@@ -364,7 +375,10 @@ export class FirstPersonArms {
     }
     else if (own) {
       H.q.copy(G.q).multiply(own.q);
-      H.p.copy(own.p).applyQuaternion(G.q).add(G.p);
+      H.p.copy(own.p);
+      const mag = side < 0 && info.drum && target.withMag && info.magPart;
+      if (mag) H.p.add(mag.position).sub(this.partRest[mag.name]?.p || mag.position);
+      H.p.applyQuaternion(G.q).add(G.p);
     } else if (target.mode === 'work') {
       H.q.copy(G.q).multiply(target.hold.q);
       H.p.copy(target.hold.p).applyQuaternion(G.q).add(G.p);
@@ -388,17 +402,20 @@ export class FirstPersonArms {
         N.t = 0;
         N.from.copy(N.is);
         const far = _v.copy(H.p).sub(on.p).applyQuaternion(Gi).distanceTo(N.is.p);
-        N.T = Math.min(MOVE[1], Math.max(MOVE[0], far / PACE));
+        N.T = far / PACE;
         // (Round a box or drum of belt, further.)
         const round = (a) => a === 'belt' || (a === 'mag' && this.broadMag);
         const wide = round(at) || round(N.was);
         // (The shooting finger comes off the trigger at once as the hand goes.)
         N.trig = side > 0 && N.was === 'grip';
         N.late = wide ? (round(at) ? 1 : -1) : 0;
-        N.out = wide ? 0.12 : Math.min(0.045, far * SWING_OUT);
+        // (Round the tail of a rocket too, to get behind it.)
+        N.out = wide || at === 'rocketPush' || N.was === 'rocketPush' ? 0.12 : Math.min(0.08, far * SWING_OUT);
         // (Over the top of the gun, or under it.)
         const over = OVER.has(at) || OVER.has(N.was) || (wide && this.magOnTop);
         if (over) N.out *= 1.6;
+        // (As long as the whole way takes, out and in with it.)
+        N.T = Math.min(MOVE[1], Math.max(MOVE[0], N.T, (far + N.out) / PACE));
         N.was = at;
       }
       N.t = Math.min(1, N.t + dt / N.T);
@@ -410,11 +427,31 @@ export class FirstPersonArms {
         // (It leaves what it held, and comes to what it takes hold of, the back of
         // the hand first and the palm first: that way the fingers clear it.)
         const off = _v2.set(side * (1 - N.t), 0, 0).applyQuaternion(_q2.copy(on.q).multiply(N.from.q)).add(_v3.set(side * N.t, 0, 0).applyQuaternion(H.q));
+        if (N.late && !this.magOnTop) off.add(_v3.set(side, 0, 0).applyQuaternion(on.q));
         if (off.lengthSq() < 0.09) off.add(_v3.set(side * 0.85, -0.5, 0).applyQuaternion(on.q));
         off.normalize();
         H.p.lerp(_v.copy(N.from.p).applyQuaternion(on.q).add(on.p), w);
-        H.p.addScaledVector(off, N.out * Math.sin(Math.PI * b) ** 0.7);
+        H.p.addScaledVector(off, N.out * Math.sin(Math.PI * b) ** 0.55);
         H.q.slerp(_q2.copy(on.q).multiply(N.from.q), w);
+      }
+      // However the gun itself is moving, no faster than a quick hand.
+      if (this.eye) {
+        const E = this.eye;
+        const p = _v.copy(H.p).sub(E.position).applyQuaternion(_q2.copy(E.quaternion).invert());
+        const q = _q2.multiply(H.q);
+        if (N.seen && dt < 0.5 && (N.t < 1 || N.lag)) {
+          const k = Math.max(1, dt * 60);
+          const d = p.distanceTo(N.seen.p) / (HAND_STEP * k),
+            a = q.angleTo(N.seen.q) / (HAND_TURN * k);
+          if (d > 1) p.lerpVectors(N.seen.p, p, 1 / d);
+          if (a > 1) q.copy(_q3.copy(N.seen.q).slerp(q, 1 / a));
+          N.lag = d > 1 || a > 1;
+          if (d > 1) H.p.copy(p).applyQuaternion(E.quaternion).add(E.position);
+          if (a > 1) H.q.copy(E.quaternion).multiply(q);
+        }
+        N.seen ||= new Xf();
+        N.seen.p.copy(p);
+        N.seen.q.copy(q);
       }
       N.is.p.copy(H.p).sub(on.p).applyQuaternion(Gi);
       N.is.q.copy(Gi).multiply(H.q);
@@ -447,7 +484,7 @@ export class FirstPersonArms {
     // Fingers: as fitted to the gun; working at a part, or on a thing with no
     // fit, bent by the curl asked for.
     const N = this.now?.[side];
-    const moving = N && N.t < 1 ? Math.sin(Math.PI * N.t) ** (N.trig ? 0.5 : 1) : 0;
+    const moving = N && N.t < 1 ? Math.sin(Math.PI * N.t) ** (N.trig ? 0.5 : 0.6) : 0;
     const c = target.curl || [1, 0.55, 0.8];
     const row = target.open ? null : own ? own.row : target.mode === 'work' ? target.hold.row : !info?.fit || info.kind === 'grenade' ? null : side > 0 ? this.rowR : fore ? this.rowL : info.fit.V;
     if (side > 0) this.onTrigger += ((target.trigger || 0) - this.onTrigger) * (1 - Math.exp(-18 * dt));

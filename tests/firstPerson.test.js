@@ -61,6 +61,35 @@ test('changing a magazine, the hand is on it; the slide and the cocking handle t
   within(faults('m1911a1', ['reload']), { inside: [8, 0.3], 'off part': [15, 0.2], picture: [0, 0], leap: [2, 0.2] });
 });
 
+test('what goes into the gun is seen going in, a hand on it, and at no other time', () => {
+  for (const [id, step, part, inside] of [
+    ['kar98k', 'clip', 'clip', 10],
+    ['bazooka_m1a1', 'load', 'rocket', 6],
+    ['nagant_m1895', 'round', 'round', 6],
+    ['m1917_revolver', 'moonIn', 'moon', 6],
+  ]) {
+    within(faults(id, ['reload']), { inside: [inside, 1], 'off part': [8, 0.1], picture: [4, 0.1], leap: [2.5, 0.3], nothing: [0, 0] });
+    let shown = 0;
+    own.play(id, (f) => {
+      const L = own.vm.gun.loose;
+      const p = L.items[part] || own.vm.gun.parts[part];
+      if (f.step === step && L.root.visible && p.visible) shown++;
+      // (The empty strip and the last round are still seen as the bolt closes.)
+      if (!f.step && f.what.startsWith('aiming')) assert.ok(!L.root.visible, `${id}, ${f.what}: loose rounds are seen`);
+    }, ['reload', 'aim']);
+    assert.ok(shown > 5, `${id}: the ${part} seen in ${shown} moments of ${step}`);
+  }
+});
+
+test('the hand of a machine gunner is seen on the cocking handle and on the barrel, and does not let go of a part between two steps', () => {
+  within(faults('mg42', ['reload']), { inside: [14, 0.5], 'off part': [4, 0.1], picture: [2, 0.1], leap: [2.5, 0.2] });
+  within(faults('dp28', ['reload']), { 'off part': [12, 0.1] });
+});
+
+test('the shield of a Panzerschreck does not come over the picture as he starts to run', () => {
+  within(faults('panzerschreck', ['sprint']), { picture: [5, 0.1] });
+});
+
 test('running and close to a wall the gun stays in the picture, clear of the wall', () => {
   const f = faults('kar98k', ['sprint', 'wall']);
   within(f, { inside: [5, 0.3], picture: [0, 0], 'at a wall': [0, 0], leap: [1.5, 0.1] });
