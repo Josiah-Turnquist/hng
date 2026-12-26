@@ -57,11 +57,12 @@ test('a battle in a thread of its own on a town handed to it plays on the same w
 // run on the same code. A change to the rules on purpose writes new ones
 // (as the cut in parked machines did, and then the parked machines coming to
 // rest on slopes: these were taken on both sides of the memory work once
-// more, and were the same).
+// more, and were the same; and a man who thinks better of lying down going on
+// from where he is: the same as before up to the first who did, in each).
 const HASHES = {
-  3: ['c1ed66d5', 'eaa063b2', '10d09d23', '20b1f363', '318f7f8e', '8bb59fbd'],
-  5: ['874d2bcc', 'ca7a4f2b', 'b5400152', 'e6d4bea4', 'f7c7bffe', '1039c2e1'],
-  7: ['2cae7015', 'd976726f', 'db5c75f6', 'ff5a92a5', '4647a70a', 'bb204013'],
+  3: ['c1ed66d5', '5378cf33', 'd6a2dea1', 'bc95b95f', '7b6179ce', '4c012be2'],
+  5: ['874d2bcc', '714a70da', '1f5c531a', '13bd8c76', '373e414c', 'f0c289af'],
+  7: ['2cae7015', 'd976726f', 'ae9ee1ff', '431abf14', '48544215', '971bd120'],
 };
 
 test('battles with vehicles, driven and fired on, play out as they did when the vehicles had their shapes', async () => {

@@ -40,6 +40,7 @@ import { token } from './auth.js';
 import { Shown, MIN_DELAY } from './shown.js';
 import { Seen, setSpent, hitCode, GRAZE } from './doing.js';
 import { ListReader } from './shared.js';
+import { turnStance, STEP_HEIGHT } from '../actors/body.js';
 import { Soldier } from '../game/soldier.js';
 import { attachSoldierModel, removeSoldierModel } from '../game/soldierView.js';
 import { WEAPONS } from '../weapons/defs.js';
@@ -60,6 +61,8 @@ const _qd = new THREE.Quaternion();
 const _qi = new THREE.Quaternion();
 const _vd = new THREE.Vector3();
 
+// How far over what is under him another man has to be to count as in the air (m).
+const IN_AIR = 0.08;
 // How far behind the newest snapshot others are shown at the least (seconds):
 // shown.js, which stretches it when snapshots come unevenly.
 export const INTERP_DELAY = MIN_DELAY;
@@ -698,15 +701,18 @@ export class OnlineBattle {
       bd.yaw = lerpAngle(na.yaw, nb.yaw, t);
       s.yaw = bd.yaw;
       s.pitch = lerp(na.pitch, nb.pitch, t);
-      if (bd.targetStance !== nb.stance) {
-        bd.stanceFrom = bd.stance;
-        bd.targetStance = nb.stance;
-        bd.stanceT = 0;
+      if (!s.alive && nb.alive) {
+        // (Back in, or in sight again: he is as he is, he does not get up from where he fell.)
+        bd.stance = bd.targetStance = nb.stance;
+        bd.stanceT = 1;
       }
-      bd.stanceT = Math.min(1, (bd.stanceT ?? 1) + dt * 3);
+      if (bd.targetStance !== nb.stance) turnStance(bd, nb.stance, 1 / 3);
+      if (bd.stanceT < 1) bd.stanceT = Math.min(1, bd.stanceT + (bd.stanceTime > 0 ? dt / bd.stanceTime : 1));
       if (bd.stanceT >= 1) bd.stance = nb.stance;
       bd.sprinting = nb.sprinting;
-      bd.onGround = true;
+      // (The server does not say who is in the air; it shows: he is over what is
+      // under him. In a seat he is on it.)
+      bd.onGround = !!nb.vehicle || !nb.alive || !this._inAir(bd, t < 0.5 ? na : nb);
       bd.moving = Math.hypot(bd.vx, bd.vz);
       s.aiming = nb.aiming;
       // (An enemy's health is never sent: only a teammate's, for the medics.)
@@ -737,6 +743,17 @@ export class OnlineBattle {
     for (const s of this.puppets.values()) if (s.vehicle && s.seat >= 0) s.vehicle.occupants[s.seat] = s;
     const me = this.me;
     if (me.vehicle && me.seat >= 0) me.vehicle.occupants[me.seat] = me;
+  }
+
+  // Is he jumping or falling, where a snapshot has him? A man on his feet is sent
+  // at the very height of what he stands on, found by the same rule here
+  // (actors/body.js). Worked out once for each snapshot.
+  _inAir(body, row) {
+    if (row.air === undefined) {
+      const y = body._findGround(row.x, row.y + STEP_HEIGHT, row.z, STEP_HEIGHT + IN_AIR);
+      row.air = y === null;
+    }
+    return row.air;
   }
 
   // A soldier the server stopped sending (server/sending.js): as a puppet

@@ -193,7 +193,7 @@ export async function lying({ each = 14 } = {}) {
   const out = {};
   try {
     for (const [kind, list] of Object.entries(spots)) {
-      const R = (out[kind] = { places: list.length, gunOff: [], gunIn: 0, limbs: [], standing: [], sunk: [], worst: null });
+      const R = (out[kind] = { places: list.length, gunOff: [], gunIn: 0, limbs: [], standing: [], sunk: [], through: [], each: [], worst: null });
       for (const [i, at] of list.entries()) {
         const id = LONG[i % LONG.length];
         const s = man(g, { army: i % 2 ? 'US' : 'GE', gun: id }, at.x, at.z);
@@ -228,6 +228,14 @@ export async function lying({ each = 14 } = {}) {
         for (let n = 0; n < 180; n++) (g.time += DT), (s.deathTime += DT), draw(g, [s]);
         const Z = Object.fromEntries(s.model.getHitboxes([]).map((h) => [h.part, h]));
         R.sunk.push(at.y - (Z.pelvis.ay + Z.pelvis.by) / 2 + 0.1);
+        // (Down the stairs or over the edge he may have gone, but not into what is there.)
+        const P = Z.pelvis,
+          px = (P.ax + P.bx) / 2,
+          py = (P.ay + P.by) / 2,
+          pz = (P.az + P.bz) / 2;
+        const through = floorAt(px, pz, at.y + 0.45 + Math.hypot(px - at.x, pz - at.z)) - py + 0.1;
+        R.through.push(through);
+        R.each.push({ gun: id, at: [at.x, at.y, at.z].map((c) => +c.toFixed(1)), yaw: +at.yaw.toFixed(2), standing: Math.round(R.standing.at(-1)), lying: R.limbs.slice(-2).map(Math.round), gunOff: R.gunOff.slice(-2).map(Math.round), lower: Math.round(100 * R.sunk.at(-1)), inIt: Math.round(100 * through), went: +Math.hypot(px - at.x, pz - at.z).toFixed(1) });
         clear(g);
       }
     }
@@ -308,7 +316,10 @@ export async function all({ list = false, which = ['thrown', 'lying', 'loose'] }
     if (list) for (const f of [...T.endWall, ...T.endCar].sort((a, b) => b.cm - a.cm)) lines.push('   ' + JSON.stringify(f));
   }
   if (which.includes('lying'))
-    for (const [kind, R] of Object.entries(await lying())) lines.push(`Lying, ${kind}: ${R.places} places; gun off where he looks by at most ${worst(R.gunOff).toFixed(0)} deg (half over ${[...R.gunOff].sort((a, b) => a - b)[R.gunOff.length >> 1]?.toFixed(0)}), ${R.gunIn.toFixed(0)} cm in what he lies on, a limb at most ${worst(R.limbs).toFixed(0)} cm in it (in ${R.limbs.filter((x) => x).length} of ${R.limbs.length}); standing there, a limb at most ${worst(R.standing).toFixed(0)} cm in it (in ${R.standing.filter((x) => x).length} of ${R.standing.length}); killed there, his hips end at most ${(100 * worst(R.sunk)).toFixed(0)} cm under it (${R.sunk.filter((x) => x > 0.3).length} men fell through). Worst gun: ${JSON.stringify(R.worst)}`);
+    for (const [kind, R] of Object.entries(await lying())) {
+      lines.push(`Lying, ${kind}: ${R.places} places; gun off where he looks by at most ${worst(R.gunOff).toFixed(0)} deg (half over ${[...R.gunOff].sort((a, b) => a - b)[R.gunOff.length >> 1]?.toFixed(0)}), ${R.gunIn.toFixed(0)} cm in what he lies on, a limb at most ${worst(R.limbs).toFixed(0)} cm in it (in ${R.limbs.filter((x) => x).length} of ${R.limbs.length}); standing there, a limb at most ${worst(R.standing).toFixed(0)} cm in it (in ${R.standing.filter((x) => x).length} of ${R.standing.length}); killed there, his hips end at most ${(100 * worst(R.sunk)).toFixed(0)} cm lower and ${(100 * worst(R.through)).toFixed(0)} cm in what is there (${R.through.filter((x) => x > 0.3).length} men fell through). Worst gun: ${JSON.stringify(R.worst)}`);
+      if (list) for (const e of R.each) lines.push('   ' + JSON.stringify(e));
+    }
   if (which.includes('loose')) {
     const T = await loose();
     lines.push(`Reloads cut short: ${T.guns} guns with something loose, ${T.cuts} cuts; still to be seen afterwards in ${T.left.length}${T.left.length ? ` (${Object.entries(T.left.reduce((m, f) => ((m[f.cut] = Math.max(m[f.cut] || 0, f.seconds)), m), {})).map(([k, x]) => `${k}: up to ${x} s`).join(', ')})` : ''}. (Sprinting does not cut a reload: it goes on.)`);

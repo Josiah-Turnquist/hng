@@ -446,7 +446,11 @@ export class ViewModel {
   }
 
   // Build (or reuse) the gun model for a weapon.
+  // (Whatever his hands were at with the last one is over, also when it is the
+  // same gun again: killed half way through a reload and back in, the clip or
+  // round for it was still in his hand.)
   setWeapon(def, atm) {
+    this.stopAction();
     const variant = this._variant(def);
     if (this.def === def && this.variant === variant) return;
     // The one he has goes down out of sight before the new one comes up.
@@ -560,7 +564,9 @@ export class ViewModel {
   update(dt, cam, ctx) {
     // The other Garand chosen (or just loaded): swap it in, as for a weapon change.
     if (this.def && this._variant(this.def) !== this.variant) {
+      const { action } = this; // (he goes on with what he is doing)
       this.setWeapon(this.def, this.atm);
+      this.action = action;
       this.setIrons(this.ironsOn);
       this.setZero(this.zeroIndex ?? 0);
     }

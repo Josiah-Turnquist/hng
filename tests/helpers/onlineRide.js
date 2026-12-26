@@ -24,7 +24,8 @@ export function onlineRide(id, yaw = 2, { x = 0, z = 300, oldServer = false } = 
   client.spawnVehicle = (def, px, pz, y) => spawn(client, def, px, pz, y, { empty: true });
   const net = new OnlineBattle(client, { ws: { readyState: 1, send() {} }, welcome: { you: 1 } });
   // The driver as the browser has him: a puppet the snapshots seat in the vehicle.
-  net.puppets.set(9, { id: 9, body: {}, weapons: [], alive: true, puppet: true });
+  // (On his feet he is on the ground.)
+  net.puppets.set(9, { id: 9, body: { _findGround: (x, y) => y }, weapons: [], alive: true, puppet: true });
   let tick = 0;
   const sim = {
     v,

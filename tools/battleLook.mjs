@@ -29,7 +29,8 @@ import { vehicleShape, gunPoints } from './seatShape.mjs';
 import { Ride, RIDES } from './seatScene.mjs';
 import { bodySurface } from './bodySurface.mjs';
 import { B, FINGER_BONES, FINGER_NAMES } from '../src/actors/soldierRig.js';
-import { FLAG_SOLID, FLAG_WALKABLE, FLAG_FOLIAGE, RayHit } from '../src/physics/collision.js';
+import { FLAG_SOLID, FLAG_WALKABLE, FLAG_FOLIAGE } from '../src/physics/collision.js';
+import { boxTopAt } from '../src/actors/body.js';
 import { sphereBox } from '../src/vehicles/vehicle.js';
 import { instanceVehicle } from '../src/vehicles/models/index.js';
 
@@ -67,7 +68,6 @@ const _p = new THREE.Vector3(),
   _n = new THREE.Vector3(),
   _m = new THREE.Matrix4(),
   _q = new THREE.Quaternion(),
-  _hit = new RayHit(),
   _boxes = [],
   _off = {},
   _deep = {};
@@ -257,9 +257,13 @@ export class Watch {
     const w = this.g.world,
       h = w.hf.getHeight(x, z);
     if (!(from > h)) return h;
-    const hit = w.collision.raycast(x, from, z, 0, -1, 0, from - h, _hit, FLAG_WALKABLE, false);
-    // (From inside a box: that is a wall, looked for by _inWall.)
-    return hit && _hit.t > 0.002 && _hit.t < 1e6 && (cars || !_hit.box?.owner) ? Math.max(h, from - _hit.t) : h;
+    // (What stands higher there is a wall, looked for by _inWall; the floor goes on in it.)
+    let y = h;
+    for (const b of w.collision.query(x, h, z, x, from, z, _boxes, FLAG_WALKABLE)) {
+      const top = cars || !b.owner ? boxTopAt(b, x, z) : null;
+      if (top !== null && top <= from && top > y) y = top;
+    }
+    return y;
   }
   // How deep a ball is in something solid that is no vehicle and no leaves (m).
   _inWall(p, r) {

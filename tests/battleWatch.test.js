@@ -11,16 +11,18 @@ import { watch } from '../tools/battle_watch.mjs';
 // [how many faults, the worst (cm, degrees or mm: tools/battleLook.mjs)] by what is measured.
 const OFFLINE = {
   'gun in him': [16, 13],
-  'limb in the ground': [13, 13.5],
+  'limb in the ground': [12, 13],
   hand: [12, 78],
-  leap: [58, 60],
+  leap: [14, 29],
+  'all of him leaps': [1, 62], // (the game pushes a man out of a parked motorcycle he lies against)
   joint: [5, 82],
   'man in a wall': [2, 23],
   'gun in a wall': [2, 23],
   seat: [6, 11],
 };
 const ONLINE = {
-  leap: [25, 72],
+  leap: [23, 14],
+  'all of him leaps': [3, 72], // (turned or put somewhere else as he comes back in)
   'gun in him': [3, 4],
   seat: [4, 6],
   joint: [2, 90],
@@ -34,7 +36,8 @@ function holds(r, limits) {
   assert.ok(r.looks > 50, `${r.looks} looks at the men`);
   const got = {};
   for (const f of r.faults) {
-    const g = (got[f.measure] ??= { n: 0, x: 0 });
+    const what = f.measure === 'leap' && f.what.startsWith('all of him') ? 'all of him leaps' : f.measure;
+    const g = (got[what] ??= { n: 0, x: 0 });
     g.n++;
     if (f.x > g.x) Object.assign(g, { x: f.x, f });
   }

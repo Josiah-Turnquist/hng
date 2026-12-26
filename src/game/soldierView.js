@@ -4,6 +4,7 @@
 // skeleton also provides the bullet hit zones. The uniform and kit follow the
 // soldier's army, class and primary weapon; three levels of detail by distance.
 import { SoldierModel, OUTFIT_TOOK, Took, LODS } from '../actors/soldierModel.js';
+import { stanceNow } from '../actors/body.js';
 import { roleOf, carryOf, carryKey } from '../actors/soldierKit.js';
 import { buildGun, gunLodForDistance, MODELS } from '../weapons/models/index.js';
 import { makeGunMaterials } from '../weapons/models/kit.js';
@@ -15,6 +16,7 @@ import { ShaderChunk } from 'three';
 import { addPatch, after } from '../render/materialPatch.js';
 import { FootShade } from './footShade.js';
 import { Sitting, gunOnBack } from '../vehicles/carSeats.js';
+import { Underfoot } from './underfoot.js';
 import { Mount } from '../vehicles/mount.js';
 
 const KIND = {
@@ -106,13 +108,13 @@ export function attachSoldierModel(game, s) {
     console.warn('Soldier model failed', e);
     return null;
   }
-  const hf = game.world.hf;
-  model.setGround((x, z) => hf.getHeight(x, z));
+  const under = new Underfoot(game.world);
+  model.setGround((x, z) => under.at(x, z));
   game.world.add(model.root);
   s.model = model;
   watchHits(game);
   footShade(game.world); // (made before the battle starts, with everything else)
-  s.view = { gunId: null, gunLod: 1, guns: new Map(), recoil: 0, lod: model.lod, deathSeen: false, ride: {}, carryT: 0, carryKey: carryKey(model.carry), whole: !running, d: Infinity };
+  s.view = { under, gunId: null, gunLod: 1, guns: new Map(), recoil: 0, lod: model.lod, deathSeen: false, ride: {}, carryT: 0, carryKey: carryKey(model.carry), whole: !running, d: Infinity };
   setSoldierWeapon(game, s);
   if (s.isPlayer) game.player?.viewmodel?.setOutfit?.(armsLook(game, s));
   return model;
@@ -271,7 +273,7 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   const st = _state;
   const smooth = (t) => t * t * (3 - 2 * t);
   st.stance = b.targetStance;
-  st.stanceBlend = b.stanceT < 1 ? b.stanceFrom + (b.targetStance - b.stanceFrom) * smooth(b.stanceT) : b.stance;
+  st.stanceBlend = stanceNow(b);
   const fx = -Math.sin(b.yaw),
     fz = -Math.cos(b.yaw);
   const rx = Math.cos(b.yaw),
@@ -388,6 +390,10 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
     m.setLod(lod);
   }
   if (hit !== null && alive) flinch(m, struck(hit));
+  // What he stands, kneels or lies on, or falls on (on a saddle his root is at
+  // his hips; a car or a tank counts only for a man on his feet, who may be on it).
+  const at = m.root.position;
+  if (!st.sit) s.view.under?.near(at.x, at.y - (st.ride ? 0.9 : 0), at.z, !alive, alive && !v && !clear && !(mount.t < mount.T));
   m.update(dt, st);
   if (!hidden) footShade(game.world).add(v ? null : s, d);
   // His gun was dropped (it lies on the ground as a pickup): not in the dead hands.

@@ -28,15 +28,52 @@ const SPEED = {
   proneFast: 0.85,
 };
 
-const STEP_HEIGHT = 0.45;
+export const STEP_HEIGHT = 0.45;
 const MAX_SLOPE = (46 * Math.PI) / 180; // steeper than this, you slide (H&G used ~49 degrees)
 const JUMP_SPEED = 3.3; // m/s up: about a 0.5 m jump with gear
 const SAFE_FALL_SPEED = 8; // m/s (~3.3 m drop) before fall damage starts
+// How long going from one stance to another takes (s): from (row) to (column).
+const CHANGE_TIME = [
+  [0, 0.32, 1.0],
+  [0.32, 0, 0.75],
+  [1.0, 0.75, 0],
+];
 // Stamina: three times as much as a plain reading of a loaded soldier's sprint
 // gives (a full bar lasts about 27 s of sprinting with a normal load), and it
 // comes back twice as fast (an empty bar refills in about 4 s standing still).
 export const STAMINA_POOL = 3;
 export const STAMINA_REGEN = 2;
+
+// How far down he is now: 0 standing, 1 crouched, 2 lying, and anything in
+// between on his way from one to the next. The drawn man follows this.
+export function stanceNow(b) {
+  if (!(b.stanceT < 1)) return b.stance;
+  const t = b.stanceT;
+  return b.stanceFrom + (b.targetStance - b.stanceFrom) * (t * t * (3 - 2 * t));
+}
+
+// Sets him going to another stance from where he is now, also in the middle of
+// another change (from the stance he had, he leapt there at once: down to lying
+// just past half way, back up just before it).
+//   stanceTime: how long the whole way takes from here (s). From somewhere in
+//     between it is the times from the stances above and below him, shared out
+//     by how near he is to each: half way back is half the time.
+//   stanceTurn: when, on that way, he counts as in the new stance: half way
+//     from the one he counts as in, as ever.
+// time: how long a change takes, where that is not CHANGE_TIME (net/online.js).
+export function turnStance(b, s, time = 0) {
+  const now = stanceNow(b),
+    low = Math.floor(now),
+    k = now - low;
+  const takes = (from) => (from === s ? 0 : time || CHANGE_TIME[from][s]);
+  b.stanceTime = k ? takes(low) * (1 - k) + takes(low + 1) * k : takes(now);
+  const way = k ? ((b.stance + s) / 2 - now) / (s - now) : 0.5;
+  b.stanceTurn = way === 0.5 ? 0.5 : way > 0 ? 0.5 - Math.sin(Math.asin(1 - 2 * way) / 3) : 0;
+  b.turnedBack = k !== 0;
+  b.stanceFrom = now;
+  b.targetStance = s;
+  b.stanceT = 0;
+}
 
 export class Body {
   constructor(world, x, y, z) {
@@ -54,7 +91,10 @@ export class Body {
     this.stance = STANCE.STAND;
     this.targetStance = STANCE.STAND;
     this.stanceT = 1; // 0..1 progress of the current stance transition
-    this.stanceFrom = STANCE.STAND;
+    this.stanceFrom = STANCE.STAND; // (not a whole number after a change of mind on the way)
+    this.stanceTime = 0; // how long that takes (s)
+    this.stanceTurn = 0.5; // and when he counts as in the new stance (0..1)
+    this.turnedBack = false; // the change began in the middle of another
     this.eye = STANCE_INFO[0].eye; // current eye height (smoothly changes)
     this.lean = 0; // -1 left .. 1 right
     this.leanTarget = 0;
@@ -87,14 +127,7 @@ export class Body {
   setStance(s) {
     if (s === this.targetStance) return;
     if (s < this.stance && !this._roomFor(s)) return; // can't stand up under a table
-    this.stanceFrom = this.stance;
-    this.targetStance = s;
-    this.stanceT = 0;
-  }
-
-  _stanceDuration(from, to) {
-    if (from === STANCE.PRONE || to === STANCE.PRONE) return from === STANCE.STAND || to === STANCE.STAND ? 1.0 : 0.75;
-    return 0.32;
+    turnStance(this, s);
   }
 
   _roomFor(stance) {
@@ -114,13 +147,14 @@ export class Body {
 
     // --- Stance transitions ---------------------------------------------------
     if (this.stanceT < 1) {
-      this.stanceT = Math.min(1, this.stanceT + dt / this._stanceDuration(this.stanceFrom, this.targetStance));
-      if (this.stanceT >= 1) this.stance = this.targetStance;
-      else if (this.stanceT > 0.5) this.stance = this.targetStance;
+      this.stanceT = Math.min(1, this.stanceT + (this.stanceTime > 0 ? dt / this.stanceTime : 1));
+      if (this.stanceT > this.stanceTurn) this.stance = this.targetStance;
     }
     const eyeTarget = STANCE_INFO[this.targetStance].eye;
     const transitioning = this.stanceT < 1;
-    this.eye = damp(this.eye, eyeTarget, transitioning ? 7 : 14, dt);
+    // (After a change of mind the rest of the way may be over while his eyes are
+    // still well off: they get no jerk then. After a whole change they are near.)
+    this.eye = damp(this.eye, eyeTarget, transitioning || (this.turnedBack && Math.abs(this.eye - eyeTarget) > 0.07) ? 7 : 14, dt);
 
     // --- Desired horizontal velocity --------------------------------------------
     let mx = intent.mx,
