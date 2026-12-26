@@ -158,7 +158,7 @@ export function gunShape(gun, lo, hi, h = 0.002, { skip = ['sling'], extra = [],
 
 // The square of the distance (in cubes) from each cube to the nearest one that
 // is (what 1) or is not (what 0) solid.
-function distances(solid, n, what) {
+export function distances(solid, n, what) {
   const BIG = 1e9;
   const D = new Float64Array(solid.length);
   for (let i = 0; i < D.length; i++) D[i] = solid[i] === what ? 0 : BIG;

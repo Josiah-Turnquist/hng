@@ -3,7 +3,7 @@
 // sitting, the aiming posture (upper-body twist, pitch, lean), breathing and the
 // head look. Weapon handling is in soldierArms.js, death in soldierRagdoll.js.
 import * as THREE from 'three';
-import { B, BIND, LEN, Pose, ModelPose, solveTwoBone, setModelRotation, quatFromAxes } from './soldierRig.js';
+import { B, BODY_BONES, BIND, LEN, Pose, ModelPose, solveTwoBone, setModelRotation, quatFromAxes } from './soldierRig.js';
 
 export const TAU = Math.PI * 2;
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -72,6 +72,9 @@ const _q = new THREE.Quaternion(),
 // A planted foot further than this from where it would rest (m) has been left
 // behind (a running stride puts it 0.85 m back at most): it is picked up.
 const FAR_BEHIND = 0.92;
+// The fastest a heel comes up or goes down (rad/s).
+const KNEE_PACE = 12; // the fastest a knee goes round the line from hip to foot, getting down or up (rad/s)
+const HEEL_RATE = 18;
 // How far the hips come down for a leg at full stretch while he is on his feet (m).
 const HIP_GIVE = 0.06;
 
@@ -154,6 +157,16 @@ export function outward(u, pole, side) {
   return side * x + 0.5 * y >= 0 ? 1 : -1;
 }
 
+// How far a foot goes on at the speed it had, t seconds after it left the
+// ground (or before it lands), for each m/s: it loses it over COAST seconds.
+const COAST = 0.15;
+const coast = (t) => (t >= COAST ? 0 : t * (1 - t / COAST) ** 2);
+// A leg near its full stretch gives way little by little: how far the ankle
+// goes from the hip when it is wanted at d, the last \`soft\` metres of max taken
+// ever more slowly. (Cut off at the full length, the knee snapped straight in a
+// frame and bent again in another.)
+const reachSoft = (d, max, soft) => (d <= max - soft ? d : max - soft * Math.exp((max - soft - d) / soft));
+
 class Foot {
   constructor(side) {
     this.side = side;
@@ -163,6 +176,20 @@ class Foot {
     this.h = 0; // height above the ground (swing)
     this.pitch = 0; // + = heel up
     this.u = 0; // swing progress
+    this.t = 0; // seconds since it left the ground
+    this.vx = 0; // how fast the ground went by as it did
+    this.vy = 0;
+    this.vz = 0;
+    this.ox = 0; // and goes by as it comes down
+    this.oz = 0;
+    this.ax = null; // the ankle a frame ago (m), and how fast it goes (m/s)
+    this.ay = 0;
+    this.az = 0;
+    this.av = 0; // (1: known)
+    this.avx = 0;
+    this.avy = 0;
+    this.avz = 0;
+    this.stretched = false; // up on the toes and the leg at full stretch: it leaves the ground
     this.stood = true; // has stood on it since it last came down (it may lift)
     this.sx = 0;
     this.sz = 0;
@@ -195,6 +222,8 @@ export class SoldierAnimator {
     this.ankleT = [new THREE.Vector3(), new THREE.Vector3()];
     this.footQ = [new THREE.Quaternion(), new THREE.Quaternion()];
     this.kneePole = [new THREE.Vector3(), new THREE.Vector3()];
+    this.kneeWas = [new THREE.Vector3(), new THREE.Vector3()]; // where the knees point on his feet, as he gets down
+    this.kneeAt = [0, 1].map(() => ({ to: new THREE.Vector3(), rate: 0, left: 0 }));
     this.info = { prone: 0, seated: 0, kneel: 0, crouch: 0, run: 0 };
     this.smV = {}; // how fast the eased values of sm are moving
     this.kneeTurn = [0, 0]; // each knee's swing out to keep off the ground (rad)
@@ -297,6 +326,13 @@ export class SoldierAnimator {
         f.z = -x * sn + z * c;
         f.sx = sx * c + sz * sn;
         f.sz = -sx * sn + sz * c;
+        if (f.ax !== null) {
+          const { ax, az, avx, avz } = f;
+          f.ax = ax * c + az * sn;
+          f.az = -ax * sn + az * c;
+          f.avx = avx * c + avz * sn;
+          f.avz = -avx * sn + avz * c;
+        }
       }
     }
 
@@ -308,6 +344,9 @@ export class SoldierAnimator {
     // (Getting down or up, the knees keep off the ground by _kneesUp, which
     // works out their swing; once he is there, they come back from it.)
     this.between = stance > 1 && stance < 2 && sm.seated <= 0;
+    // (Up on his feet: from where they still are.)
+    if (!this.between && this.betweenN > 0 && stance <= 1) for (let i = 0; i < 2; i++) this.kneeTurn[i] = this.kneeAt[i].left;
+    this.betweenN = this.between ? (this.betweenN || 0) + 1 : 0;
     if (!this.between) for (let i = 0; i < 2; i++) this.kneeTurn[i] = Math.abs(this.kneeTurn[i]) < 1e-3 ? 0 : this.kneeTurn[i] * Math.exp(-9 * dt);
     if (sm.seated >= 1) {
       this._seated(pose);
@@ -318,16 +357,17 @@ export class SoldierAnimator {
       this._gait(dt, c);
       this._upright(pose, c);
       if (stance > 1) {
+        for (let i = 0; i < 2; i++) this.kneeWas[i].copy(this.kneePole[i]);
         this._prone(this.poseB, dt);
         pose.blend(pose, this.poseB, smooth(1, 2, stance));
-        this._kneesUp(pose);
+        this._kneesUp(pose, stance - 1);
       }
       if (sm.seated > 0) {
         this._seated(this.poseB);
         pose.blend(pose, this.poseB, smooth(0, 1, sm.seated));
       }
     }
-    this.mp.fk(pose);
+    if (stance > 1 || sm.seated > 0) this.mp.fk(pose); // (on his feet _legs has just done it)
     this._aimTorso(pose);
     return pose;
   }
@@ -367,7 +407,7 @@ export class SoldierAnimator {
       sprint,
       T,
       duty: lerp(lerp(0.6, 0.34, run) - 0.05 * sprint, lerp(0.64, 0.55, smooth(1, 2.2, v)), c),
-      land: lerp(lerp(0.37, 0.3, run), 0.42, c), // where the foot lands, as a fraction of the stance travel
+      land: lerp(lerp(0.37, 0.3, run) - 0.03 * sprint, 0.42, c), // where the foot lands, as a fraction of the stance travel
       lift: lerp(lerp(0.09, 0.26, run) + 0.12 * sprint, 0.11, c),
       heelOff: back ? -0.3 : lerp(lerp(0.95, 1.1, run) + 0.1 * sprint, 0.55, c),
       heelStart: lerp(0.45, 0.3, run),
@@ -433,6 +473,7 @@ export class SoldierAnimator {
         f.x -= this.vx * dt;
         f.z -= this.vz * dt;
         let lift = false;
+        const pitch0 = f.pitch;
         if (moving) {
           // It lifts once its share of the stride on the ground is over. (By
           // where the stride is, not by the moment it passes that point: a
@@ -444,10 +485,15 @@ export class SoldierAnimator {
           else if (f.stood) lift = true;
           // (And one left far behind however it happened is picked up at once.)
           if (!lift && Math.hypot(f.x - rest.x, f.z - rest.z) > FAR_BEHIND) lift = true;
+          // (And at a run it leaves the ground once his leg is at full stretch
+          // behind him, up on the toes: held down longer it hung in the air
+          // behind a leg like a stick.)
+          if (f.stretched) lift = true;
           // (Down early, he does not roll over it before its own turn.)
           const roll = f.first || !f.stood ? 0 : g.heelOff * Math.pow(smooth(g.duty * g.heelStart, g.duty, Math.min(psi, g.duty)), 1.5);
           f.pitch = g.back ? roll : Math.max(roll, f.pitch * (psi > g.duty * 0.5 ? 1 : 0));
           if (psi < 0.1) f.pitch = lerp(f.landPitch, 0, smooth(0, 0.1, psi));
+          f.pitch = clamp(f.pitch, pitch0 - HEEL_RATE * dt, pitch0 + HEEL_RATE * dt);
         } else {
           f.pitch = damp(f.pitch, 0, 12, dt);
           const off = Math.hypot(f.x - rest.x, f.z - rest.z);
@@ -467,10 +513,15 @@ export class SoldierAnimator {
           f.sh = f.h;
           f.sp = f.pitch;
           // (Down again as the stride comes round: sooner for one lifted late.)
-          f.swingT = moving ? Math.max(0.12, (1 - Math.max(psi, g.duty)) * g.T) : 0.48;
+          f.swingT = moving ? Math.max(lerp(0.12, 0.26, g.run), (1 - (f.stretched ? Math.max(psi, 0.5 * g.duty) : Math.max(psi, g.duty))) * g.T) : 0.48;
+          f.stretched = false;
+          f.t = 0;
+          f.vx = f.ox = f.av > 0 ? -f.avx : this.vx; // (how the ankle moves as it lifts)
+          f.vz = f.oz = f.av > 0 ? -f.avz : this.vz;
+          f.vy = f.av > 0 && moving ? f.avy : 0;
           f.stood = false;
           f.first = false;
-          f.lift = moving ? g.lift : 0.045;
+          f.lift = moving ? g.lift * Math.min(1, f.swingT / 0.4) : 0.045;
           f.gentle = !moving;
           f.landPitch = moving ? g.landPitch : -0.05;
           // (Coming down on the ball of the foot, the ankle is ahead of and
@@ -489,6 +540,12 @@ export class SoldierAnimator {
             f.sz += fwdZ * dx;
             f.sh = BALL * Math.sin(f.pitch) + ANKLE_H * Math.cos(f.pitch) - ANKLE_H;
           }
+          if (f.av > 0) {
+            // (From where the ankle is, on the way it was going.)
+            f.sx = f.ax + f.avx * dt;
+            f.sz = f.az + f.avz * dt;
+            f.sh = Math.max(0, f.ay + f.avy * dt - ANKLE_H - (this.groundOffset ? clamp(this.groundOffset(f.sx, f.sz), -0.35, 0.35) : 0));
+          }
           // (From this very frame: for one frame at each step the foot was put
           // back where it stood flat, and the knee jumped 20 cm and back.)
           f.x = f.sx;
@@ -497,6 +554,7 @@ export class SoldierAnimator {
           f.tx = null;
         }
       } else {
+        const past = Math.max(0, f.u * f.swingT + dt - f.swingT); // (how long ago in this frame it came down)
         f.u = Math.min(1, f.u + dt / f.swingT);
         const tx = rest.x + (moving ? sm.vx * stanceT * g.land : 0);
         const tz = rest.z + (moving ? sm.vz * stanceT * g.land : 0);
@@ -505,22 +563,27 @@ export class SoldierAnimator {
         const near = f.tx == null ? 1 : 1 - Math.exp(-14 * dt);
         f.tx = lerp(f.tx ?? 0, tx, near);
         f.tz = lerp(f.tz ?? 0, tz, near);
-        // It leaves the ground still trailing back and is already coming back
-        // as it lands: no jerk at either end.
-        const u2 = f.u * f.u,
-          carry = -0.35 * f.swingT * (u2 * f.u - 2 * u2 + f.u + u2 * f.u - u2);
+        // It leaves the ground still going back at the speed the ground went by
+        // under him, and is already coming back at that speed as it lands: no
+        // jerk at either end.
+        f.t += dt;
+        const off = coast(f.t),
+          on = coast((1 - f.u) * f.swingT);
         const ball = (f.ballF || 0) * e;
-        f.x = lerp(f.sx, f.tx, e) + sm.vx * carry - Math.sin(sm.hipYaw) * ball;
-        f.z = lerp(f.sz, f.tz, e) + sm.vz * carry - Math.cos(sm.hipYaw) * ball;
+        f.ox = lerp(f.ox, this.vx, near);
+        f.oz = lerp(f.oz, this.vz, near);
+        f.x = lerp(f.sx, f.tx, e) - f.vx * off + f.ox * on - Math.sin(sm.hipYaw) * ball;
+        f.z = lerp(f.sz, f.tz, e) - f.vz * off + f.oz * on - Math.cos(sm.hipYaw) * ball;
         // Lift: the foot rises early (heel kicks up when running) and comes down softly.
         // (A man shifting his feet while he stands lifts the foot gently: the
         // early rise snapped his knee forward in a single frame.)
-        f.h = lerp(f.sh, f.ballH || 0, e) + f.lift * (f.gentle ? Math.sin(Math.PI * f.u) ** 2 : Math.sin(Math.PI * (1 - Math.pow(1 - f.u, lerp(1.15, 1.6, g.run)))) ** 1.25);
+        f.h = lerp(f.sh, f.ballH || 0, e) + f.vy * off + f.lift * (f.gentle ? Math.sin(Math.PI * f.u) ** 2 : Math.sin(Math.PI * (1 - Math.pow(1 - f.u, lerp(1.15, 1.6, g.run)))) ** 1.25);
         f.pitch = lerp(f.sp, f.landPitch, smooth(0.15, 0.95, f.u)) + (moving ? 0.25 * g.run * Math.sin(Math.PI * f.u) : 0);
         if (f.u >= 1) {
           f.planted = true;
-          f.x += Math.sin(sm.hipYaw) * ball;
-          f.z += Math.cos(sm.hipYaw) * ball;
+          f.stretched = false;
+          f.x += Math.sin(sm.hipYaw) * ball - this.vx * past;
+          f.z += Math.cos(sm.hipYaw) * ball - this.vz * past;
           f.h = 0;
           // (Standing still, any foot may shift next.)
           f.stood = !moving;
@@ -661,7 +724,9 @@ export class SoldierAnimator {
   // rises onto its toes; only then do the hips come down.
   _legs(pose, mp, gait = false) {
     mp.fk(pose);
-    const maxL = LEG * 0.995;
+    const mov = gait ? this.sm.moving : 0,
+      maxL = LEG * (0.995 - 0.015 * mov),
+      soft = LEG * (0.01 + 0.03 * mov);
     if (gait) {
       const fy = this.sm.hipYaw;
       const fx = -Math.sin(fy),
@@ -671,11 +736,16 @@ export class SoldierAnimator {
         if (!f.planted) continue;
         const hip = mp.p[i ? B.thighR : B.thighL];
         const t = this.ankleT[i];
-        if ((t.x - hip.x) * fx + (t.z - hip.z) * fz > -0.05) continue; // only feet behind the hip
-        if (hip.distanceTo(t) <= maxL || f.pitch >= 1.3) continue;
+        // (Only a foot behind the hip: the further, the higher up on the toes.)
+        const most = 1.3 * smooth(0.05, 0.3, -(t.x - hip.x) * fx - (t.z - hip.z) * fz);
+        if (hip.distanceTo(t) <= maxL) continue;
+        if (Math.max(0, f.pitch) >= most) {
+          if (hip.distanceTo(t) > LEG && (t.x - hip.x) * this.vx + (t.z - hip.z) * this.vz < 0) f.stretched = true; // (and left behind)
+          continue;
+        }
         // (Just as far as it must, to a hair: raised in steps, the foot ticked up.)
         let lo = Math.max(f.pitch, 0),
-          hi = 1.3;
+          hi = Math.min(most, lo + HEEL_RATE * (this.dtNow || 0));
         for (let k = 0; k < 8; k++) {
           f.pitch = 0.5 * (lo + hi);
           this._footTarget(i);
@@ -684,6 +754,7 @@ export class SoldierAnimator {
         }
         f.pitch = hi;
         this._footTarget(i);
+        if (hi > 1.02 || hip.distanceTo(t) > LEG) f.stretched = true;
       }
     }
     let drop = 0;
@@ -707,16 +778,40 @@ export class SoldierAnimator {
       drop = this.hipDrop;
     } else this.hipDrop = 0;
     if (drop > 0) {
-      pose.hips.y -= Math.min(drop, 0.5);
-      mp.fk(pose);
+      drop = Math.min(drop, 0.5);
+      pose.hips.y -= drop;
+      for (let i = 0; i < BODY_BONES; i++) mp.p[i].y -= drop;
     }
     for (let i = 0; i < 2; i++) {
       const th = i ? B.thighR : B.thighL;
       if (!this.between && this.kneeTurn[i]) this.kneePole[i].applyAxisAngle(_v3.copy(this.ankleT[i]).sub(mp.p[th]).normalize(), this.kneeTurn[i]);
-      solveTwoBone(pose, mp, th, th + 1, this.ankleT[i], this.kneePole[i]);
+      const t = this.ankleT[i],
+        d = t.distanceTo(mp.p[th]);
+      t.sub(mp.p[th]).multiplyScalar(reachSoft(d, LEG * 0.999, soft) / d).add(mp.p[th]);
+      solveTwoBone(pose, mp, th, th + 1, t, this.kneePole[i], 0.9999);
       setModelRotation(pose, mp, th + 2, this.footQ[i]);
+      this._ankleWas(this.feet[i], gait ? t : null);
     }
     mp.fk(pose, B.thighL, B.footR);
+  }
+
+  // Where a foot's ankle is and how fast it goes, for when it lifts.
+  _ankleWas(f, t) {
+    const dt = this.dtNow;
+    f.av = 0;
+    if (!t) {
+      f.ax = null;
+      return;
+    }
+    if (f.ax !== null && dt > 0) {
+      f.av = 1;
+      f.avx = (t.x - f.ax) / dt;
+      f.avy = (t.y - f.ay) / dt;
+      f.avz = (t.z - f.az) / dt;
+    }
+    f.ax = t.x;
+    f.ay = t.y;
+    f.az = t.z;
   }
 
   // Ankle target and foot rotation for a gait foot (heel-toe roll about the ball).
@@ -739,24 +834,46 @@ export class SoldierAnimator {
   }
 
   // Halfway down to lying (or up again) the mix of the two poses puts his knees
-  // and feet into the ground: his feet are brought up to it, and a knee that is
-  // still under it swings out to the side until it is clear (a little behind
-  // what it should, so it never flicks from one side to the other).
-  _kneesUp(pose) {
+  // and feet into the ground: his feet are brought up to it, and his knees go
+  // out to the side before his feet pass back under him, from where they
+  // pointed as he knelt to where they lie (k: how far down he is, 0..1). A knee
+  // still under the ground swings further out until it is clear (a little
+  // behind what it should, so it never flicks from one side to the other).
+  _kneesUp(pose, down) {
     const mp = this.mp.fk(pose);
     const k = 1 - Math.exp(-16 * (this.dtNow || 0));
     for (let i = 0; i < 2; i++) {
       const th = i ? B.thighR : B.thighL;
       const hip = mp.p[th],
-        knee = mp.p[th + 1],
         t = this.ankleT[i].copy(mp.p[th + 2]);
       t.y = Math.max(t.y, KNEE_UP);
       const fq = this.footQ[i].copy(mp.q[th + 2]);
-      const pole = this.kneePole[i].copy(knee).sub(_v2.copy(hip).lerp(t, 0.5));
-      if (pole.lengthSq() < 1e-6) pole.set(0, 0, -1);
+      const pole = this.kneePole[i].normalize();
+      const u = _v3.copy(t).sub(hip).normalize();
+      pole.lerp(_v2.set(i ? 1 : -1, 0.12, -0.25), 1 - smooth(0.45, 0.95, down));
+      pole.lerp(this.kneeWas[i].normalize(), 1 - smooth(0.05, 0.5, down));
+      pole.addScaledVector(u, -pole.dot(u));
+      if (pole.lengthSq() < 1e-6) pole.set(i ? 1 : -1, 0, 0);
       const turn = liftJoint(hip, t, LEN.thigh, LEN.shin, pole, KNEE_UP, i ? 1 : -1, _v3);
       this.kneeTurn[i] += (turn - this.kneeTurn[i]) * k;
       if (Math.abs(this.kneeTurn[i]) > 1e-3) pole.applyAxisAngle(_v3, this.kneeTurn[i]);
+      // (And the knee goes round at a leg's pace, gathering it: with the foot
+      // drawn up close under him it flicked over from one side to the other.)
+      const at = this.kneeAt[i];
+      pole.normalize();
+      if (this.betweenN > 1 && this.dtNow > 0) {
+        const was = _v2.copy(at.to).addScaledVector(_v3, -at.to.dot(_v3));
+        if (was.lengthSq() > 0.05) {
+          was.normalize();
+          const go = Math.atan2(_v.crossVectors(was, pole).dot(_v3), was.dot(pole));
+          const step = clamp(go * k, -at.rate * this.dtNow - 0.02, at.rate * this.dtNow + 0.02);
+          pole.applyAxisAngle(_v3, step - go);
+          at.rate = Math.min(KNEE_PACE, Math.abs(step) / this.dtNow + 1);
+        }
+      } else at.rate = 3;
+      at.to.copy(pole);
+      _v2.copy(this.kneeWas[i]).addScaledVector(_v3, -this.kneeWas[i].dot(_v3));
+      at.left = Math.atan2(_v.crossVectors(_v2, pole).dot(_v3), _v2.dot(pole));
       solveTwoBone(pose, mp, th, th + 1, t, pole);
       setModelRotation(pose, mp, th + 2, fq);
       mp.fk(pose, th, th + 2);
@@ -1014,20 +1131,20 @@ export class SoldierAnimator {
     let d = wrap(target - cur);
     const lim = lerp(1.3, 0.45, prone) + lie;
     d = clamp(d, -lim, lim);
-    this._rotateModel(pose, B.spine, qAxis(_q3, AY, d * 0.4));
-    this._rotateModel(pose, B.chest, qAxis(_q3, AY, d * 0.6));
+    this._rotateModel(pose, B.spine, qAxis(_q3, AY, d * 0.4), B.chest);
+    this._rotateModel(pose, B.chest, qAxis(_q3, AY, d * 0.6), B.chest);
     // Pitch about the aim's lateral axis.
     const share = lerp(0.3 + 0.25 * sm.aim, 0.25, prone) * (1 - 0.5 * this.info.seated * 0);
     _v2.set(Math.cos(sm.yaw), 0, -Math.sin(sm.yaw));
     // (Shouldering a weapon on his feet he leans into it, his weight forward.)
     const p = sm.pitch * share - 0.13 * sm.aim * (1 - prone) * (1 - this.info.seated) * (this.bladeAngle ? 1 : 0);
-    this._rotateModel(pose, B.spine, _q3.setFromAxisAngle(_v2, p * 0.4));
-    this._rotateModel(pose, B.chest, _q3.setFromAxisAngle(_v2, p * 0.6));
+    this._rotateModel(pose, B.spine, _q3.setFromAxisAngle(_v2, p * 0.4), B.chest);
+    this._rotateModel(pose, B.chest, _q3.setFromAxisAngle(_v2, p * 0.6), B.chest);
     // (A shot pushes his shoulder back: a small nod of the whole upper body.)
     if (sm.recoil > 0.001) {
       const R = 0.035 * sm.recoil * (1 - 0.6 * prone);
-      this._rotateModel(pose, B.spine, _q3.setFromAxisAngle(_v2, R));
-      this._rotateModel(pose, B.chest, _q3.setFromAxisAngle(_v2, 0.6 * R));
+      this._rotateModel(pose, B.spine, _q3.setFromAxisAngle(_v2, R), B.chest);
+      this._rotateModel(pose, B.chest, _q3.setFromAxisAngle(_v2, 0.6 * R), B.chest);
     }
     // Lean: roll about the aim's forward axis. (Kneeling to shoot, the left
     // shoulder drops a little to bring that elbow down onto the knee.)
@@ -1035,9 +1152,10 @@ export class SoldierAnimator {
     if (Math.abs(sm.lean) > 0.001 || drop) {
       _v2.set(-Math.sin(sm.yaw), 0, -Math.cos(sm.yaw));
       const L = sm.lean * 0.3 * (1 - prone) + drop;
-      this._rotateModel(pose, B.spine, _q3.setFromAxisAngle(_v2, L));
-      this._rotateModel(pose, B.chest, _q3.setFromAxisAngle(_v2, L));
+      this._rotateModel(pose, B.spine, _q3.setFromAxisAngle(_v2, L), B.chest);
+      this._rotateModel(pose, B.chest, _q3.setFromAxisAngle(_v2, L), B.chest);
     }
+    mp.fk(pose, B.neck, B.handR); // (all that hangs from it, once)
   }
 
   // Where his right eye (or, x 0, the point between his eyes) will be as he
@@ -1052,12 +1170,12 @@ export class SoldierAnimator {
   }
 
   // Rotate a bone in model space (about its own pivot) and refresh the model pose.
-  _rotateModel(pose, bone, dq) {
+  _rotateModel(pose, bone, dq, to = bone >= B.neck ? B.head : B.handR) {
     const mp = this.mp;
     _q.multiplyQuaternions(dq, mp.q[bone]);
     setModelRotation(pose, mp, bone, _q);
     // (Only what hangs from it: the head, or the whole upper body.)
-    if (bone >= B.spine) mp.fk(pose, bone, bone >= B.neck ? B.head : B.handR);
+    if (bone >= B.spine) mp.fk(pose, bone, to);
     else mp.fk(pose);
   }
 

@@ -58,6 +58,7 @@ for (const id of GUNS)
           assert.ok(knuckle.z - t.z > 0.04 && t.x > -0.015 && below < 0.012, `idle: the trigger finger does not lie forward along the frame (${[t.x * 1000, below * 1000, ahead * 1000].map((v) => v.toFixed(0))}, reaching ${((knuckle.z - t.z) * 1000).toFixed(0)} mm)`);
         }
       }
+      if (m.arms.letGo > 0.5) continue; // (a Panzerschreck on the shoulder, not aimed: that hand is free)
       if (!L || (an.gripL.z > 0.1 && pose.startsWith('lying'))) continue; // (behind a bipod the left hand is back on the butt, out of the box)
       const left = handOnGun(m.bones, m.gun, -1, L);
       for (const f of FINGERS) assert.ok(left[f].deep < 0.008, `${pose}: the left ${f} ${(left[f].deep * 1000).toFixed(1)} mm deep`);
