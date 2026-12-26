@@ -1,0 +1,220 @@
+// Fits every long gun to every seat of the cars, the lorry and the two-wheelers,
+// and writes src/vehicles/seatGuns.js: run it again when a seat's pose or a gun's
+// shape changes (tests/seatCheck.test.js tells).
+//
+//   node tools/fit_seats.mjs                    everything (about half an hour)
+//   node tools/fit_seats.mjs gaz67 'back r75'   only these (names as in KEYS), the others kept
+//   ... --guns panzerschreck,bazooka_m1a1       only these guns
+//
+// In the game each length of gun rests in a seat in one way (carSeats.js, and
+// `sling` in bikeDefs.js). Most guns do; one with a long magazine, a shield, a
+// drum or a thick tube reaches into its owner, the next man or the roof. For each
+// such gun the six numbers of its place are moved, little by little, until it is
+// clear of all of them (measured as tools/seat_check.mjs measures it), still held
+// by the hand that holds it, and still resting on something. A gun that rests well
+// as its length has it gets no entry.
+import { readFileSync, writeFileSync } from 'node:fs';
+import * as THREE from 'three';
+import { Ride, CLASSES } from './seatScene.mjs';
+import { Look, faults } from './seat_check.mjs';
+import { WEAPONS } from '../src/weapons/defs.js';
+import { MODELS } from '../src/weapons/models/index.js';
+import { CAR_SEATS } from '../src/vehicles/carSeats.js';
+import { SEAT_GUNS, SLUNG_GUNS } from '../src/vehicles/seatGuns.js';
+import { RIDERS } from '../src/vehicles/bikeDefs.js';
+import { B } from '../src/actors/soldierRig.js';
+
+console.warn = () => {};
+const FILE = new URL('../src/vehicles/seatGuns.js', import.meta.url);
+const LONG = ['semi', 'carbine', 'assault', 'rifle', 'smg', 'lmg', 'launcher', 'atRifle', 'sniper'];
+export const ALL_GUNS = [...new Set(Object.entries(WEAPONS).filter(([, d]) => LONG.includes(d.type)).map(([id, d]) => (MODELS[d.model] ? d.model : id)))];
+
+// Each place a gun is carried in: who is looked at, and in which rides.
+// [vehicle, his seat, the seats filled, the state it is looked at in]
+const KEYS = {};
+for (const id of ['willys_mb', 'kubelwagen', 'gaz67', 'opel_blitz'])
+  for (let i = 0; i < (id === 'opel_blitz' ? 2 : 4); i++) KEYS[`${id} ${i}`] = [[id, i, [0, 1, 2, 3], i ? 0 : -0.8], [id, i, [0, 1, 2, 3], i ? 0 : 0.8]].slice(i ? 1 : 0);
+KEYS['opel_blitz bench'] = [['opel_blitz', 3, [2, 3, 4, 8, 9, 10], 0], ['opel_blitz', 9, [2, 3, 4, 8, 9, 10], 0]];
+const both = (id, seat, seats) => [[id, seat, seats, 'left'], [id, seat, seats, 'right'], [id, seat, seats, 'still']];
+Object.assign(KEYS, {
+  'back bicycle': both('bicycle', 0, [0]),
+  'back wla': [...both('wla', 0, [0]), ...both('wla_sidecar', 0, [0, 1])],
+  'back r75': [...both('r75', 0, [0, 1]), ...both('r75_sidecar', 0, [0, 1, 2])],
+  'back m72': [...both('m72', 0, [0, 1]), ...both('m72_sidecar', 0, [0, 1, 2])],
+  'back pillion': [...both('r75', 1, [0, 1]), ['m72', 1, [0, 1], 'left'], ['r75_sidecar', 2, [0, 1, 2], 'right'], ['m72_sidecar', 2, [0, 1, 2], 'left']],
+  'back wla_sidecar': both('wla_sidecar', 1, [0, 1]),
+  'back r75_sidecar': both('r75_sidecar', 1, [0, 1, 2]),
+  'back m72_sidecar': both('m72_sidecar', 1, [0, 1, 2]),
+});
+
+const SMALL = 0.6; // (cm: not worth moving a gun for)
+const _d = new THREE.Vector3(),
+  _y = new THREE.Vector3();
+// How badly it goes, for the man looked at.
+function cost(R, start, now, tell = null) {
+  let c = 0;
+  for (const r of R) {
+    const s = r.ride.men[r.seat];
+    for (const m of r.ride.men) if (m?.view.sit) m.view.sit._gunOf = null;
+    r.ride.draw(1 / 30);
+    const L = new Look(r.ride);
+    for (const f of faults(L, r.seat)) {
+      if (!/gun|hands|in man/.test(f.kind)) continue;
+      const x = f.cm - SMALL;
+      if (x > 0) c += x * (1 + 0.08 * x);
+      if (tell && f.cm > 1 && f.kind.startsWith('gun')) tell.cm = Math.max(tell.cm || 0, f.cm), (tell.what = f.kind);
+    }
+    const mp = s.model.anim.mp;
+    if (!r.back) {
+      // The wrist no further bent than it goes easily.
+      for (const [e, h] of [[B.forearmL, B.handL], [B.forearmR, B.handR]]) {
+        _d.copy(mp.p[h]).sub(mp.p[e]).normalize();
+        const a = Math.acos(Math.min(1, _d.dot(_y.set(0, -1, 0).applyQuaternion(mp.q[h]))));
+        if (a > 0.6) c += (a - 0.6) * 8;
+      }
+      // It rests on something: the floor, the seat, his thighs.
+      let near = 9;
+      const o = {},
+        m = L.men[r.seat];
+      for (const p of m.gun) {
+        L.off(p, o);
+        near = Math.min(near, o.hard, o.soft);
+        for (const t of ['thighL', 'thighR']) {
+          const z = m.zones[t];
+          const u = [z.bx - z.ax, z.by - z.ay, z.bz - z.az];
+          const k = Math.min(1, Math.max(0, ((p.x - z.ax) * u[0] + (p.y - z.ay) * u[1] + (p.z - z.az) * u[2]) / (u[0] ** 2 + u[1] ** 2 + u[2] ** 2)));
+          near = Math.min(near, Math.hypot(p.x - z.ax - k * u[0], p.y - z.ay - k * u[1], p.z - z.az - k * u[2]) - z.r);
+        }
+      }
+      if (near > 0.01) c += (near - 0.01) * 80;
+      // And it does not stick far out over the side.
+      let wide = 0;
+      const inv = r.ride.v.model.root.matrixWorld.clone().invert();
+      for (const p of m.gun) wide = Math.max(wide, Math.abs(_d.copy(p).applyMatrix4(inv).x) - r.ride.v.def.dims[0] / 2);
+      c += wide * 15;
+      // Nor, from a bench, into the place of the men across.
+      if (r.bench) {
+        let over = 0;
+        for (const p of m.gun) over = Math.max(over, -Math.sign(s.model.root.position.x - r.ride.v.model.root.position.x) * _d.copy(p).applyMatrix4(inv).x);
+        c += Math.max(0, over - 0.02) * 150;
+      }
+    }
+  }
+  c /= R.length;
+  if (start) {
+    // (No further from the usual way than it must.)
+    const o = start.length - 6;
+    if (start.length === now.length && start[0] === now[0]) for (let i = 0; i < 6; i++) c += Math.abs(start[o + i] - now[now.length - 6 + i]) * (i < 3 ? (o ? 3 : 14) : o ? 0.4 : 1.5);
+    // (On his back there is his pack: not nearer than the usual.)
+    if (!o) c += Math.max(0, start[2] - now[2]) * 120;
+  }
+  return c;
+}
+
+const OTHERS = {
+  // Stood on its butt, or laid along or across the vehicle; and on his lap.
+  seat: [[1, 0, -0.28, -0.4, 0, 0, 0], [1, 0, -0.28, -0.45, 0, -0.35, 0], [1, 0, -0.28, -0.45, 0.3, -0.3, 0], [1, 0, -0.28, -0.45, -0.3, -0.3, 0], [1, 0, -0.28, -0.3, 0, -0.7, 0], [1, 0, -0.28, -0.35, 0.5, -0.5, 1.5], [1, 0, -0.28, -0.35, -0.5, -0.5, 1.5],
+    [1, -0.28, -0.28, -0.2, 0, -0.3, 0], [1, 0.28, -0.28, -0.2, 0, -0.3, 0], [1, -0.28, -0.28, 0.1, 0, -0.8, 0], [1, 0.28, -0.28, 0.1, 0, -0.8, 0], [1, -0.28, -0.25, 0.3, 0, -1.3, 0], [1, 0.28, -0.25, 0.3, 0, -1.3, 0],
+    [1, 0.02, -0.28, -0.42, 0, -0.25, 1.5], [1, 0.02, -0.28, -0.42, 0, -0.25, -1.5], [1, 0.02, -0.28, -0.42, 0, -0.25, 3.1], [1, 0.1, -0.28, -0.5, 0, 0.3, 1.5]],
+  lap: [[0, 0.06, 0.24, -0.26, 0.6, 0.5, 0], [0, 0.1, 0.24, -0.2, 0.9, 0.6, 0.3], [0, 0.05, 0.27, -0.3, 0.9, 0.4, -0.3], [0, 0.14, 0.24, -0.2, 1.3, 0.3, 0.2], [0, 0.1, 0.22, -0.16, 0.4, 0.7, 0], [0, 0.16, 0.22, -0.24, 1.35, 0.15, 1.2]],
+  wheel: [[1, -0.2, 0.35, -0.8, 1.5, 0, 0], [1, -0.2, 0.35, -0.8, 1.4, 0, -1.5], [1, 0.33, -0.28, -0.1, 0, 0.25, 0], [1, 0.33, -0.28, -0.3, 0, 0.5, 1.5], [1, 0.33, -0.2, -0.3, 0, 0.9, 0], [1, 0.33, -0.2, 0.1, 0, -0.5, 0], [1, 0.8, 0.3, -0.75, -1.5, 0, 0], [1, 0.33, -0.25, 0.3, 0, -1.3, 0], [1, -0.3, -0.2, 0.1, 0, -0.5, 0], [1, 0.33, -0.28, -0.05, 0.2, -0.2, 1.5]],
+  back: [[0.06, -0.04, 0.26, 0.7, 0.1, 0], [0.03, -0.05, 0.24, 0.5, 0.1, -1.5], [0.03, -0.05, 0.24, 0.9, 0.1, 1.5], [0, 0, 0.27, 1.2, 0.1, 0], [0, -0.15, 0.27, 1.5, 0, 0], [0.1, 0, 0.26, 0.25, 0.15, 0], [-0.1, 0, 0.26, -0.5, 0.1, 0], [0.16, 0, 0.24, 0.05, 0.1, 1.5], [0, -0.25, 0.26, 1.5, 0, 1.5]],
+};
+
+function fit(key, gun) {
+  const back = key.startsWith('back ');
+  const name = back ? key.slice(5) : key;
+  const T = ((back ? SLUNG_GUNS : SEAT_GUNS)[name] ??= {});
+  const was = T[gun];
+  delete T[gun];
+  const R = KEYS[key].map(([id, seat, seats, state]) => {
+    const n = new Ride(id, []).v.seats.length;
+    const army = Object.keys(ARMIES).find((a) => ARMIES[a].test(gun)) || 'US';
+    const men = Array.from({ length: n }, (_, i) => (seats.includes(i) ? { army, cls: CLASSES[i % 4], gun } : null));
+    const ride = new Ride(id, men);
+    if (back) {
+      if (state === 'still') ride.run(0.8);
+      else ride.run(1, (v) => (Math.abs(v.speed) < 6 ? 1 : 0), state === 'left' ? -1 : 1).run(0.5, (v) => (Math.abs(v.speed) < 6 ? 1 : 0), state === 'left' ? -1 : 1, { draw: true });
+    } else {
+      ride.run(1);
+      ride.v.steer = state;
+    }
+    for (let i = 0; i < 15; i++) ride.draw(1 / 15);
+    return { ride, seat, back, bench: key.endsWith('bench') };
+  });
+  const s = R[0].ride.men[R[0].seat];
+  const a = s.model.arms.info.anchors,
+    long = (a.shoulder || a.gripR).z - a.muzzle.z;
+  let start,
+    others;
+  if (back) {
+    const P = RIDERS[name];
+    start = [...(P.slung && long < 1 ? P.slung : P.sling)];
+    others = OTHERS.back;
+  } else {
+    const [id, i] = [KEYS[key][0][0], KEYS[key][0][1]];
+    const S = CAR_SEATS[id].seats[i];
+    const wheel = S.hands[0] === 'wheel';
+    start = [long < 1 && !wheel ? 0 : 1, ...S.guns[long < 1 ? 'short' : long < 1.3 ? 'long' : 'huge']];
+    others = wheel ? OTHERS.wheel : [...OTHERS.seat, ...(long < 1.1 ? OTHERS.lap : [])];
+  }
+  const tell = {};
+  const usual = cost(R, null, start, tell);
+  if (!(tell.cm > 1.2)) return { usual, best: usual };
+  const at = (P) => {
+    T[gun] = P;
+    return cost(R, start, P);
+  };
+  const list = [start, ...(was ? [was] : []), ...others].map((P) => ({ P: [...P], c: at([...P]) })).sort((x, y) => x.c - y.c);
+  let best = null;
+  for (const { P, c: c0 } of list.slice(0, 3)) {
+    let c = c0;
+    const o = P.length - 6;
+    for (let step = 1; step > 0.1; step *= 0.5)
+      for (let pass = 0; pass < 2; pass++)
+        for (let j = 0; j < 6; j++)
+          for (const sign of [1, -1])
+            for (let n = 0; n < 6; n++) {
+              const keep = P[o + j];
+              P[o + j] += sign * step * (j < 3 ? 0.04 : 0.16);
+              const x = at(P);
+              if (x < c - 0.02) c = x;
+              else {
+                P[o + j] = keep;
+                break;
+              }
+            }
+    if (!best || c < best.c) best = { P: P.map((x, i) => (o && !i ? x : Math.round(x * 1000) / 1000)), c };
+  }
+  const end = {};
+  T[gun] = best.P;
+  const got = cost(R, null, best.P, end);
+  if (got > usual * 0.8) delete T[gun];
+  return { usual, best: Math.min(got, usual), was: `${tell.what} ${tell.cm.toFixed(1)}`, now: end.cm ? `${end.what} ${end.cm.toFixed(1)}` : 'clear', kept: !!T[gun] };
+}
+const ARMIES = { GE: /kar98|mp40|mp34|stg44|mg42|mg34|gewehr|fg42|panzer/, SU: /mosin|ppsh|ppd|pps43|svt|avs|dp28|ptrd/ };
+
+const args = process.argv.slice(2);
+const gi = args.indexOf('--guns');
+const guns = gi >= 0 ? args.splice(gi, 2)[1].split(',') : ALL_GUNS;
+const keys = Object.keys(KEYS).filter((k) => !args.length || args.some((a) => k === a || k.startsWith(`${a} `)));
+for (const key of keys) {
+  for (const gun of guns) {
+    const r = fit(key, gun);
+    if (r.was) console.log(`${key.padEnd(18)} ${gun.padEnd(18)} ${r.usual.toFixed(1).padStart(6)} -> ${r.best.toFixed(1).padStart(6)}   ${r.was} cm -> ${r.now}${r.kept ? '' : ' (left as it was)'}`);
+  }
+  await save(key);
+}
+
+// (Read again first: another run may have written its own.)
+async function save(key) {
+  const back = key.startsWith('back '),
+    name = back ? key.slice(5) : key;
+  const text = readFileSync(FILE, 'utf8');
+  const { SEAT_GUNS: seats, SLUNG_GUNS: slung } = await import(`${FILE}?${Date.now()}`);
+  const all = { SEAT_GUNS: { ...seats }, SLUNG_GUNS: { ...slung } };
+  const mine = (back ? SLUNG_GUNS : SEAT_GUNS)[name];
+  all[back ? 'SLUNG_GUNS' : 'SEAT_GUNS'][name] = mine;
+  const block = (T) => `{\n${Object.keys(T).filter((k) => Object.keys(T[k]).length).sort().map((k) => `  '${k}': {\n${Object.keys(T[k]).sort().map((g) => `    ${g}: [${T[k][g].join(', ')}],\n`).join('')}  },\n`).join('')}}`;
+  writeFileSync(FILE, `${text.slice(0, text.indexOf('export const SEAT_GUNS'))}export const SEAT_GUNS = ${block(all.SEAT_GUNS)};\nexport const SLUNG_GUNS = ${block(all.SLUNG_GUNS)};\n`);
+}

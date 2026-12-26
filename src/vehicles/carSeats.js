@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import { B, BIND, LEN, PALM_X, FINGER_BONES, Pose, solveTwoBone, setModelRotation, quatFromAxes, poseHand, gripCenter } from '../actors/soldierRig.js';
 import { Xf, handFromGun } from '../actors/soldierArms.js';
 import { WHEEL_LOCK } from './wheeled.js';
+import { SEAT_GUNS, SLUNG_GUNS } from './seatGuns.js';
 
 const ANKLE = BIND[B.footR].y;
 
@@ -33,6 +34,8 @@ const ANKLE = BIND[B.footR].y;
 //            to the left, its rise, its roll]
 //          else stood on its butt: [the end of the butt x, y, z, the barrel
 //            leaning to the right, leaning back, the gun's turn about its length]
+//          A gun that would reach into something so rests in a way of its own
+//          (vehicles/seatGuns.js, worked out by tools/fit_seats.mjs).
 export const CAR_SEATS = {
   willys_mb: {
     wheel: 0.204,
@@ -41,9 +44,9 @@ export const CAR_SEATS = {
         guns: { short: [0.739, 0.225, -0.75, -1.526, 0, 0.026], long: [-0.302, 0.222, -0.83, 1.474, 0, 0.046], huge: [0.3, -0.25, 0.1, 0, 0.172, 0] } },
       { hip: [0.342, 0.77, 0.294], lean: 0.2, bend: 0.06, foot: [0.11, 0.488, 0.6, 0], knee: 0.3, hands: ['knee', 'gun'],
         guns: { short: [0.051, 0.241, -0.233, 0.511, 0.38, -0.12], long: [-0.019, -0.238, -0.522, 0.12, -0.2, 0.336], huge: [-0.029, -0.262, -0.454, 0, 0.072, 0] } },
-      { hip: [-0.32, 0.845, 1.06], lean: 0.2, bend: 0.06, foot: [0.12, 0.488, 0.443, 0], knee: 0.14, hands: ['gun', 'knee'],
+      { hip: [-0.32, 0.845, 1.06], lean: 0.2, bend: 0.06, foot: [0.12, 0.488, 0.443, 0], knee: 0.14, elbow: 0.3, hands: ['gun', 'knee'],
         guns: { short: [0.059, 0.322, -0.318, 0.759, 0.663, -0.066], long: [-0.005, -0.184, -0.3, 0.112, -0.4, -0.101], huge: [0.018, -0.22, -0.282, -0.12, -0.4, 0.043] } },
-      { hip: [0.31, 0.833, 1.092], lean: 0.2, bend: 0.06, foot: [0.12, 0.488, 0.4, 0], knee: 0.193, hands: ['knee', 'gun'],
+      { hip: [0.31, 0.833, 1.092], lean: 0.2, bend: 0.06, foot: [0.12, 0.488, 0.4, 0], knee: 0.193, elbow: 0.3, hands: ['knee', 'gun'],
         guns: { short: [0.041, 0.271, -0.341, 0.83, 0.431, -0.379], long: [0.024, -0.023, -0.55, 0.163, -0.008, 0.132], huge: [0.012, -0.297, -0.425, -0.048, -0.2, -0.072] } },
     ],
   },
@@ -54,9 +57,9 @@ export const CAR_SEATS = {
         guns: { short: [0.74, 0.228, -0.75, -1.5, 0.043, -0.12], long: [-0.218, 0.209, -0.752, 1.5, 0, 0], huge: [0.8, 0.268, -0.75, -1.5, 0, 0] } },
       { hip: [0.33, 0.76, 0.13], lean: 0.2, bend: 0.06, foot: [0.13, 0.47, 0.5, 0], knee: 0.3, hands: ['knee', 'gun'],
         guns: { short: [0.119, 0.25, -0.181, 0.348, 0.615, 0.075], long: [0.011, -0.28, -0.54, -0.043, -0.2, 0.24], huge: [0, -0.28, -0.4, 0, 0, -0.12] } },
-      { hip: [-0.35, 0.895, 0.84], lean: 0.2, bend: 0.06, foot: [0.12, 0.47, 0.36, 0], knee: 0.2, hands: ['gun', 'knee'],
+      { hip: [-0.35, 0.895, 0.84], lean: 0.2, bend: 0.06, foot: [0.12, 0.47, 0.36, 0], knee: 0.2, elbow: 0.3, hands: ['gun', 'knee'],
         guns: { short: [0.072, 0.24, -0.18, 0.684, 0.658, 0.2], long: [-0.351, -0.34, -0.319, 0.043, 0.072, -0.072], huge: [-0.298, -0.298, -0.3, -0.12, 0, 0] } },
-      { hip: [0.28, 0.895, 0.84], lean: 0.2, bend: 0.06, foot: [0.127, 0.47, 0.36, 0], knee: 0.2, hands: ['knee', 'gun'],
+      { hip: [0.28, 0.895, 0.84], lean: 0.2, bend: 0.06, foot: [0.127, 0.47, 0.36, 0], knee: 0.2, elbow: 0.3, hands: ['knee', 'gun'],
         guns: { short: [0.101, 0.209, -0.162, 0.42, 0.572, 0.032], long: [0, -0.25, -0.364, 0.24, -0.077, 0.475], huge: [0, -0.298, -0.394, 0, 0.12, 0] } },
     ],
   },
@@ -77,9 +80,10 @@ export const CAR_SEATS = {
     wheel: 0.23,
     at: 1.45, // (the windshield is close behind the top of it)
     seats: [
-      { hip: [-0.45, 1.385, -0.3], lean: 0.1, bend: 0.06, foot: [0.13, 0.95, 0.4, 0.3], knee: 0.4, hands: ['wheel', 'wheel'],
+      // (Low in it, the cab's roof being close above their helmets.)
+      { hip: [-0.45, 1.359, -0.52], lean: 0.4, bend: -0.105, foot: [0.15, 0.95, 0.15, 0.6], knee: 0.1, hands: ['wheel', 'wheel'],
         guns: { short: [0.33, -0.25, -0.3, 0, 0.5, 1.5], long: [-0.3, -0.2, 0.04, -0.043, -0.5, 0.12], huge: [0.33, -0.22, -0.3, 0, 0.5, 1.5] } },
-      { hip: [0.45, 1.375, -0.291], lean: 0.1, bend: 0.06, foot: [0.13, 0.95, 0.36, 0], knee: 0.2, hands: ['knee', 'gun'],
+      { hip: [0.45, 1.36, -0.521], lean: 0.375, bend: -0.14, foot: [0.13, 0.95, 0.17, 0.175], knee: 0.237, hands: ['knee', 'gun'],
         guns: { short: [0.13, 0.2, -0.34, 1.372, 0.5, -0.12], long: [0.03, -0.239, -0.3, 0, -0.4, 0], huge: [0, -0.24, -0.3, 0, -0.4, 0] } },
       // The benches: six men down each side, 47 cm apart.
       ...Array.from({ length: 12 }, (_, i) => ({ hip: [i < 6 ? -0.93 : 0.93, 1.71, 0.437 + (i % 6) * 0.47], turn: i < 6 ? -Math.PI / 2 : Math.PI / 2, lean: 0.02, bend: 0.038, foot: [0.1, 1.17, 0.4, 0], knee: 0.1, elbow: 0.054, hands: ['knee', 'gun'],
@@ -87,6 +91,13 @@ export const CAR_SEATS = {
     ],
   },
 };
+
+// A gun's own way of resting in a seat (null: as its length has it): whether it
+// stands on its butt (1) or lies on his lap (0), and the six numbers as in `guns`.
+export const gunIn = (id, seat, gun) => SEAT_GUNS[id === 'opel_blitz' && seat > 1 ? 'opel_blitz bench' : `${id} ${seat}`]?.[gun] || null;
+// And on the back of a rider (how: his entry of bikeDefs.js RIDERS): the six of
+// its `sling`.
+export const gunOnBack = (how, gun) => SLUNG_GUNS[how]?.[gun] || null;
 
 const RIM = 0.0125, // half as thick as a steering wheel's rim is (m)
   AT = 1.05; // the hands on it at ten to two (rad from the top)
@@ -110,6 +121,7 @@ const AX = new THREE.Vector3(1, 0, 0),
   AZ = new THREE.Vector3(0, 0, 1);
 const G = new Xf(),
   H = [new Xf(), new Xf()];
+const NO_GUN = {};
 const smooth = (t) => t * t * (3 - 2 * t);
 
 // The way a seat faces against the vehicle's front (rad, + to the left).
@@ -162,6 +174,8 @@ export class Sitting {
     this._legsOf = null;
     this._hands = [new Xf(), new Xf()];
     this._handsOf = [null, null];
+    this.gun = null; // which gun he has with him (its model)
+    this._gunOf = this._own = null;
     this._fingers = [null, null];
   }
 
@@ -170,6 +184,11 @@ export class Sitting {
     const C = CAR_SEATS[v.def.id ?? v.model.id];
     const S = C?.seats[seat];
     if (!S) return false;
+    if (S !== this.S || this.gun !== this._gunOf) {
+      this._gunOf = this.gun;
+      this._own = this.gun && gunIn(v.def.id ?? v.model.id, seat, this.gun);
+      this._handsOf[0] = this._handsOf[1] = null;
+    }
     if (S !== this.S) this._legsOf = this._handsOf[0] = this._handsOf[1] = null;
     this.S = S;
     const root = v.model.root;
@@ -222,30 +241,35 @@ export class Sitting {
   }
 
   // His arms and his gun, after the soldier's own arms have done their part
-  // (which holds if his hands are busy: a bandage, a reload).
+  // (which holds for his hands if they are busy, as with a bandage: his gun
+  // stays where it stands or lies).
   armsTo(anim, pose, seated) {
     const arms = this.arms,
       S = this.S;
     this.k += Math.max(-1, Math.min(1, (this.busy ? 0 : 1) - this.k)) * (1 - Math.exp(-9 * (anim.dtNow || 0)));
     if (this.k > 0.995) this.k = 1;
     const k = smooth(Math.min(1, this.k * seated));
+    const info = arms.info;
+    const rest = info && gunRest(info);
+    const own = this._own;
+    const onLap = (own ? !own[0] : rest?.kind === 'short') && S.hands[0] !== 'wheel';
+    const lap = onLap && arms.qHGcur && info.qLG;
+    if (rest) {
+      const P = own || S.guns[rest.kind],
+        o = own ? 1 : 0;
+      if (onLap) G.q.setFromAxisAngle(AY, P[o + 3]).multiply(_q.setFromAxisAngle(AX, P[o + 4]));
+      else G.q.setFromAxisAngle(AZ, -P[o + 3]).multiply(_q.setFromAxisAngle(AX, Math.PI / 2 + P[o + 4]));
+      G.q.multiply(_q.setFromAxisAngle(AZ, P[o + 5]));
+      G.placeAnchor(onLap ? info.anchors.gripR : rest.butt, _v.set(P[o], P[o + 1], P[o + 2]));
+    }
     if (k < 0.01) {
       if (!this._left) arms.fingersAt[0][4] = arms.fingersAt[1][4] = 9; // (the fingers his own again)
       this._left = true;
+      this._setGun(rest, seated);
       return;
     }
     this._left = false;
-    const mp = anim.mp,
-      info = arms.info;
-    const rest = info && gunRest(info);
-    const lap = rest?.kind === 'short' && S.hands[0] !== 'wheel' && arms.qHGcur && info.qLG;
-    if (rest) {
-      const P = S.guns[rest.kind];
-      if (lap) G.q.setFromAxisAngle(AY, P[3]).multiply(_q.setFromAxisAngle(AX, P[4]));
-      else G.q.setFromAxisAngle(AZ, -P[3]).multiply(_q.setFromAxisAngle(AX, Math.PI / 2 + P[4]));
-      G.q.multiply(_q.setFromAxisAngle(AZ, P[5]));
-      G.placeAnchor(lap ? info.anchors.gripR : rest.butt, _v.set(P[0], P[1], P[2]));
-    }
+    const mp = anim.mp;
     for (let i = 0; i < 2; i++) {
       const side = i ? 1 : -1,
         X = H[i];
@@ -255,12 +279,13 @@ export class Sitting {
       if (lap) {
         if (i) handFromGun(G, arms.qHGcur, arms.tHGcur, X);
         else handFromGun(G, arms.qLGcur, arms.tLGcur, X);
+      } else if (what !== 'wheel' && this._handsOf[i] === (rest || NO_GUN)) {
+        X.copy(this._hands[i]);
+        F = this._fingers[i];
       } else if (what === 'knee') {
         this._onKnee(mp, side, X);
         F = fingers(side, 0.3, 0.26, 0.2, 0);
-      } else if (what !== 'wheel' && this._handsOf[i] === rest) {
-        X.copy(this._hands[i]);
-        F = this._fingers[i];
+        if (k >= 1) this._hands[i].copy(X), (this._handsOf[i] = rest || NO_GUN), (this._fingers[i] = F);
       } else {
         let r;
         if (what === 'wheel') {
@@ -289,7 +314,7 @@ export class Sitting {
         F = fingers(side, 1, 1, 0.75, r);
         if (what !== 'wheel' && k >= 1) {
           this._hands[i].copy(X);
-          this._handsOf[i] = rest;
+          this._handsOf[i] = rest || NO_GUN;
           this._fingers[i] = F;
         }
       }
@@ -307,11 +332,15 @@ export class Sitting {
       setModelRotation(pose, mp, ua + 2, H[i].q);
       mp.fk(pose, ua, ua + 2);
     }
-    if (rest) {
-      if (k < 1) G.lerp(arms.G, 1 - k);
-      arms.G.copy(G);
-      arms.holderOut = 'seat';
-    }
+    this._setGun(rest, seated);
+  }
+
+  _setGun(rest, seated) {
+    if (!rest) return;
+    const k = smooth(Math.min(1, seated));
+    if (k < 1) G.lerp(this.arms.G, 1 - k);
+    this.arms.G.copy(G);
+    this.arms.holderOut = 'seat';
   }
 
   // The open hand laid on the thigh, just short of the knee.

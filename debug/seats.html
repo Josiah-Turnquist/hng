@@ -22,6 +22,7 @@
 //   mg=30,10   a sidecar gun laid so far left and up (deg)
 //   cam=three|left|right|front|back|top|rear3|low  dist=m  at=x,y,z (vehicle space) or
 //   man=n      look at the man in seat n: part=hands|handL|handR|face|feet|chest|gun
+//   stay=1     (a strip) the camera stays where it is at the start
 //   az=deg el=deg   from where the camera looks (0 = from the front, 90 = from his left)
 //   eyes=n     through the eyes of the man in seat n, as the player sees it; look=yaw,pitch (deg)
 //   live=1     keep driving   hide=body,...  parts of the vehicle not drawn
@@ -177,7 +178,8 @@ if (get('live') === '1') {
   draw();
   if (!get('strip')) setTimeout(draw, 1500); // (once the textures are in)
 }
-// A strip of moments: act=in|out|die|fire|crash (and with none, just driving on as
+// A strip of moments: act=in|out|die|fire|crash|roll|bandage (roll: a car thrown over on its
+// side as it slides, spin=rad/s; crash: a rider thrown off; and with none, just driving on as
 // do= has it), strip=0,0.1,0.2: seconds after it began, one picture each.
 if (get('strip')) setTimeout(() => {
   const times = get('strip').split(',').map(Number);
@@ -196,7 +198,21 @@ if (get('strip')) setTimeout(() => {
       v.step(1 / 120);
       v.step(1 / 120);
       game.time += 1 / 60;
-      for (const s of crew) if (!s.alive) s.deathTime += 1 / 60;
+      for (const s of crew) {
+        if (s.action && (s.actionT += 1 / 60) > 3.2) s.action = null;
+        if (!s.alive) s.deathTime += 1 / 60;
+        else if (!s.vehicle) {
+          // (Off it he slides to a stop, near enough as in the game.)
+          const b = s.body;
+          b.x += b.vx / 60;
+          b.z += b.vz / 60;
+          b.vx *= 0.93;
+          b.vz *= 0.93;
+          b.y = hf.getHeight(b.x, b.z);
+        }
+      }
+      // (One frame's soft shade under them, not all of these together.)
+      scene.getObjectByName('foot shade')?.onAfterRender();
       ride.draw(1 / 60);
     }
   };
@@ -205,7 +221,12 @@ if (get('strip')) setTimeout(() => {
     crew.forEach(out);
     move(1.2);
     for (const s of crew) v.enter(s, seat.get(s));
+  } else if (act === 'roll') {
+    const f = v.forward;
+    v.body.velocity.set(-f.z * 6, 2.2, f.x * 6);
+    v.body.angular.set(f.x, f.y, f.z).multiplyScalar(Number(get('spin', 4)));
   } else if (act === 'out') crew.forEach(out);
+  else if (act === 'bandage') for (const s of crew) (s.action = 'bandage'), (s.actionT = 0);
   else if (act === 'crash') v.isBike ? v._fall(1, 'rollover') : v.body.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -1.5));
   else if (act === 'fire') {
     game.projectiles = { fire: () => ({}) };
@@ -220,7 +241,7 @@ if (get('strip')) setTimeout(() => {
   times.forEach((t, i) => {
     move(t - at);
     at = t;
-    place();
+    if (get('stay') !== '1') place();
     scene.updateMatrixWorld(true);
     renderer.render(scene, cam);
     const x = (i % cols) * w, y = Math.floor(i / cols) * h;

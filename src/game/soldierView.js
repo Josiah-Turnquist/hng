@@ -7,12 +7,12 @@ import { SoldierModel, OUTFIT_TOOK, Took, LODS } from '../actors/soldierModel.js
 import { roleOf, carryOf, carryKey } from '../actors/soldierKit.js';
 import { buildGun, gunLodForDistance, MODELS } from '../weapons/models/index.js';
 import { makeGunMaterials } from '../weapons/models/kit.js';
-import { doingOf, poseOf, REPAIR } from '../net/doing.js';
+import { doingOf, poseOf, REPAIR, RELOAD } from '../net/doing.js';
 import { setSoldierShade } from '../actors/soldierMaterials.js';
 import { ShaderChunk } from 'three';
 import { addPatch, after } from '../render/materialPatch.js';
 import { FootShade } from './footShade.js';
-import { Sitting } from '../vehicles/carSeats.js';
+import { Sitting, gunOnBack } from '../vehicles/carSeats.js';
 import { Mount } from '../vehicles/mount.js';
 
 const KIND = {
@@ -227,11 +227,14 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   // as if he still sat there).
   const mount = (m.anim.mount ??= new Mount(m));
   mount.watch(s, dt);
-  const v = s.vehicle || mount.dying?.v,
+  // (Thrown out of a car that rolled over he is on the ground beside it, though
+  // the game has him in his seat.)
+  const clear = mount.clear;
+  const v = clear ? null : s.vehicle || mount.dying?.v,
     seat = mount.dying ? mount.dying.seat : s.seat,
     alive = s.alive || !!mount.dying;
   // Hidden: the player's own body in first person, and crews inside tanks.
-  const hidden = mount.inside || (s.isPlayer && firstPersonPlayer && !v && s.alive) || (v && v.def.kind === 'tracked') || (!s.alive && s.deathTime > 90);
+  const hidden = mount.inside || (s.isPlayer && firstPersonPlayer && !s.vehicle && !v && s.alive) || (v && v.def.kind === 'tracked') || (!s.alive && s.deathTime > 90);
   m.root.visible = !hidden;
   // A hidden model isn't posed, so its skeleton can't stand in for the soldier's
   // hit zones (hitboxes.js builds them from his body instead).
@@ -273,8 +276,23 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   st.yaw = b.yaw;
   st.aimPitch = s.pitch;
   st.aimYawOffset = 0;
-  st.aiming = s.aiming && !v;
+  st.aiming = s.aiming && !s.vehicle;
   st.lean = b.lean;
+  if (clear) {
+    // (Down on one knee there, and out of its way if it rolls at him.)
+    clear.low = Math.max(0, Math.min(1, (clear.low ?? 1) + (clear.up ? -4 : 4) * dt));
+    st.stance = clear.up ? 0 : 1;
+    st.stanceBlend = smooth(clear.low);
+    st.yaw = clear.yaw;
+    const c = Math.cos(st.yaw),
+      n = Math.sin(st.yaw);
+    st.localVelX = clear.vel.x * c - clear.vel.z * n;
+    st.localVelZ = clear.vel.x * n + clear.vel.z * c;
+    st.speed = Math.hypot(clear.vel.x, clear.vel.z);
+    st.sprinting = false;
+    st.onGround = true;
+    st.aimPitch = st.lean = 0;
+  }
   s.view.recoil = Math.max(0, s.view.recoil - dt * 6);
   st.recoil = s.view.recoil;
   st.alive = alive;
@@ -293,13 +311,23 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   }
   // In a car: as that seat has him (vehicles/carSeats.js).
   const sit = v && !st.ride && alive ? (s.view.sit ??= new Sitting()) : null;
+  const carry = v && s.weapon ? modelOf(s.weapon) : null;
+  if (sit) sit.gun = carry;
+  if (st.ride) {
+    const V = s.view;
+    if (V.slungOf !== carry || V.slungBy !== st.ride.who) (V.slungOf = carry), (V.slungBy = st.ride.who), (V.slung = carry && gunOnBack(st.ride.who, carry));
+    st.ride.slung = V.slung;
+  }
   st.sit = sit?.take(v, seat) ? sit : null;
   // Actions: what he is doing with his hands (net/doing.js). Online, another
   // man's is as the server has it (net/online.js).
   const w = s.weapon;
   st.action = null;
   st.actionT = 0;
-  const doing = s.puppet ? s.doing : doingOf(s, _doing);
+  let doing = s.puppet ? s.doing : doingOf(s, _doing);
+  // (Sitting down with a reload or the bolt half done, he does not go on with it
+  // before he is out again: his hands are not held up at it all the way.)
+  if (v && doing?.kind >= RELOAD) doing = null;
   if (v && seat === 0 && !st.ride && !(doing?.kind <= REPAIR)) st.action = 'use'; // (at the wheel, unless he sees to a wound)
   else if (doing) poseOf(doing, st);
   // Placement: at the feet, on the saddle (the root is then the hip point), or
@@ -321,6 +349,7 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
     const f = v.forward;
     st.yaw = Math.atan2(-f.x, -f.z);
   } else if (mount.fell) mount.falls(st);
+  else if (clear) m.root.position.copy(clear.at);
   else m.root.position.set(b.x, b.y, b.z);
   if (!st.sit && s.view.tilted && !mount.fell) {
     m.root.rotation.set(0, st.yaw, 0); // (out of the car: upright again)

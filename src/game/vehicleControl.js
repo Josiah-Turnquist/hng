@@ -9,7 +9,7 @@
 // and motorcycles: Shift pedals hard (bicycle), Space is the rear brake, and the
 // sidecar gunner lays his machine gun with the mouse.
 import * as THREE from 'three';
-import { clamp, damp, DEG, wrapAngle } from '../core/math.js';
+import { approach, clamp, damp, DEG, wrapAngle } from '../core/math.js';
 import { FLAG_SIGHT, RayHit } from '../physics/collision.js';
 import { seatTurn } from '../vehicles/carSeats.js';
 import { B } from '../actors/soldierRig.js';
@@ -318,7 +318,16 @@ export class VehicleController {
     } else if (this.view === 'first') {
       // Seat view: turn your head inside the vehicle. On a bike the head follows
       // the heading and the slope but stays nearer level than the leaning machine.
-      const head = v.isBike ? _qh.setFromEuler(_e2.set(v.pitch, v.yaw, -v.lean * (v.rig ? 1 : 0.7), 'YXZ')) : v.body.quaternion;
+      let head = v.isBike ? _qh.setFromEuler(_e2.set(v.pitch, v.yaw, -v.lean * (v.rig ? 1 : 0.7), 'YXZ')) : v.body.quaternion;
+      // Thrown out of a car that rolled over (vehicles/mount.js) he looks from
+      // where he is, and upright: in his seat his eyes would be in the ground.
+      const out = this.soldier.model?.anim?.mount?.clear;
+      this.outK = approach(this.outK || 0, out ? 1 : 0, dt * 2.5);
+      if (this.outK > 0) {
+        const f = _v3.set(0, 0, -1).applyQuaternion(v.body.quaternion);
+        head = _qh.setFromEuler(_e2.set(0, Math.atan2(-f.x, -f.z), 0, 'YXZ'));
+        if (this.outK < 1) head.slerp(v.body.quaternion, 1 - this.outK);
+      }
       // (Riding, he looks a little into the bend by himself.)
       const bend = v.isBike && this.soldier.seat === 0 ? (this.soldier.model?.anim?.mount?.look ?? 0) : 0;
       _q.setFromEuler(_e.set(this.look.pitch, this.look.yaw + bend, 0, 'YXZ')).premultiply(head);
@@ -327,6 +336,7 @@ export class VehicleController {
       // A rider sees the lamp, bars and tank at the edge of his vision: a little
       // more of it on the screen than the usual field of view gives.
       if (v.isBike) fov += 10;
+      if (out) cam.position.y = Math.max(cam.position.y, this.game.world.hf.getHeight(cam.position.x, cam.position.z) + 0.15);
     } else {
       // Third person: orbit around the vehicle; walls and the ground pull the camera in.
       // The camera turns with the vehicle (the mouse looks round from there) and

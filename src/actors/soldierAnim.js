@@ -990,9 +990,14 @@ export class SoldierAnimator {
     }
     // Back: lean toward the grips until they are within a comfortable reach.
     const breath = Math.sin(this.time * 1.6) * 0.008;
+    const sway = Math.abs(r.sway || 0) > 0.002 ? r.sway : 0; // (from the hips up, + to the right: his legs stay by the machine)
     const setLean = (l) => {
       qAxis(pose.q[B.spine], AX, -0.45 * l);
       qAxis(pose.q[B.chest], AX, -0.55 * l + breath);
+      if (sway) {
+        pose.q[B.spine].premultiply(qAxis(_q, AZ, -0.6 * sway));
+        pose.q[B.chest].premultiply(qAxis(_q, AZ, -0.4 * sway));
+      }
       mp.fk(pose);
     };
     let lean = { bicycle: 0.5, motorcycle: 0.3, sidecar: 0.05, pillion: 0.08 }[style] ?? 0.2;
@@ -1057,7 +1062,7 @@ export class SoldierAnimator {
         t.lerp(_v3, k);
         fq.slerp(_qf.setFromAxisAngle(AY, -side * 0.15).multiply(qAxis(_q, AX, -tip)), k);
       }
-      this.kneePole[i].set(side * how.knee, 0.35, -1).applyQuaternion(qBody);
+      this.kneePole[i].set(side * (how.knees?.[i] ?? how.knee), 0.35, -1).applyQuaternion(qBody);
       const th = i ? B.thighR : B.thighL;
       solveTwoBone(pose, mp, th, th + 1, t, this.kneePole[i]);
       setModelRotation(pose, mp, th + 2, fq);
@@ -1071,13 +1076,14 @@ export class SoldierAnimator {
   // A rider's own gun on his back, clear of him, the saddle and the man behind;
   // and the elbows of a sidecar's gunner up over the edge of the boat
   // (how: vehicles/bikeDefs.js RIDERS).
-  _riderArms(pose, arms, { sling: S0, slung: S1, elbow }) {
+  // own: that gun's own place there, if it has one (vehicles/seatGuns.js).
+  _riderArms(pose, arms, { sling: S0, slung: S1, elbow }, own) {
     const mp = this.mp;
     if (arms.holderOut === 'sling') {
       const G = arms.G,
         a = arms.info.anchors;
       // (A short gun with its long magazine lies flat, the magazine to one side.)
-      const sling = S1 && (a.shoulder || a.gripR).z - a.muzzle.z < 1 ? S1 : S0;
+      const sling = own ? own : S1 && (a.shoulder || a.gripR).z - a.muzzle.z < 1 ? S1 : S0;
       G.q.setFromAxisAngle(AZ, -sling[3]).multiply(qAxis(_q, AX, Math.PI / 2 + sling[4])).multiply(qAxis(_q, AZ, sling[5])).premultiply(mp.q[B.chest]);
       G.placeAnchor(a.trigger, _v.set(sling[0], sling[1], sling[2]).applyQuaternion(mp.q[B.chest]).add(mp.p[B.chest]));
     }
@@ -1085,7 +1091,7 @@ export class SoldierAnimator {
       for (let i = 0; i < 2; i++) {
         const ua = i ? B.upperArmR : B.upperArmL;
         _qf.copy(mp.q[ua + 2]);
-        solveTwoBone(pose, mp, ua, ua + 1, _v.copy(mp.p[ua + 2]), _v2.set(i ? 0.8 : -0.8, elbow, 0.35).applyQuaternion(mp.q[B.hips]));
+        solveTwoBone(pose, mp, ua, ua + 1, _v.copy(mp.p[ua + 2]), _v2.set(i ? 0.8 : -0.8, Array.isArray(elbow) ? elbow[i] : elbow, 0.35).applyQuaternion(mp.q[B.hips]));
         setModelRotation(pose, mp, ua + 2, _qf);
         mp.fk(pose, ua, ua + 2);
       }
@@ -1238,7 +1244,7 @@ export class SoldierAnimator {
       }
     }
     if (this.sit) this.sit.armsTo(this, pose, sm.seated); // (his hands where the seat has them)
-    else if (this.rider?.how && this.rider.arms) this._riderArms(pose, this.rider.arms, this.rider.how);
+    else if (this.rider?.how && this.rider.arms) this._riderArms(pose, this.rider.arms, this.rider.how, this.rider.slung);
     this.mount?.apply(this, pose); // (getting in or out, or killed in his seat: vehicles/mount.js)
   }
 }

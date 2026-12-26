@@ -4,6 +4,7 @@
 //
 //   const S = vehicleShape(id, model);   // kept: one for each type of vehicle
 //   S.parts        // [{ name, hard, soft }]: each a grid in that part's own space, or null
+//   S.roof         // { room, isWall }: the closed space under its roof (over 0: out of it), or null
 //   grid.at(x, y, z)                     // metres: over 0 outside, under 0 inside
 //
 // A vehicle is many closed pieces pushed into each other. Along each of the
@@ -15,6 +16,8 @@
 import * as THREE from 'three';
 
 const SOFT = /^(canvas|leather)/;
+// (Of those, with a roof over some of the men: their guns stay under it.)
+export const ROOFED = new Set(['opel_blitz', 'gaz67']);
 const boat = (x, y) => y < 0.76;
 const WALLS = { opel_blitz: () => true, gaz67: (x, y, z) => y > 1.6 || (Math.abs(x) > 0.63 && z > 0.33 && y > 0.97), wla_sidecar: boat, r75_sidecar: boat, m72_sidecar: boat };
 
@@ -150,7 +153,7 @@ function distances(solid, n, what) {
   return D;
 }
 
-function grid(list, lo, hi, h, walls = null, isWall = null) {
+function grid(list, lo, hi, h, walls = null, isWall = null, keep = null) {
   const n = [0, 1, 2].map((k) => Math.max(3, Math.ceil((hi[k] - lo[k]) / h)));
   const solid = fill(list, lo, n, h);
   if (walls) {
@@ -164,6 +167,11 @@ function grid(list, lo, hi, h, walls = null, isWall = null) {
       if (isWall(lo[0] + h * ((i % n[0]) + 0.5), lo[1] + h * ((k % n[1]) + 0.5), lo[2] + h * (Math.floor(k / n[1]) + 0.5))) solid[i] = 1;
     }
   }
+  if (keep) keep.room = measure(fill([walls], lo, n, h), lo, hi, n, h);
+  return measure(solid, lo, hi, n, h);
+}
+
+function measure(solid, lo, hi, n, h) {
   const inD = distances(solid, n, 0),
     outD = distances(solid, n, 1);
   const D = new Float32Array(solid.length);
@@ -199,6 +207,7 @@ export function vehicleShape(id, model, { chests, box, h = FINE.h }) {
   if (kept.has(key)) return kept.get(key);
   const nameOf = new Map(Object.keys(model.mats).map((k) => [model.mats[k], k]));
   const parts = [];
+  const keep = ROOFED.has(id) ? { room: null, isWall: WALLS[id] } : null;
   for (const [name, g] of Object.entries(model.parts)) {
     if (name === 'far' || name === 'stand') continue;
     const body = name === 'body';
@@ -232,7 +241,7 @@ export function vehicleShape(id, model, { chests, box, h = FINE.h }) {
       if (!list.length) continue;
       const lo = [Infinity, Infinity, Infinity],
         hi = [-Infinity, -Infinity, -Infinity];
-      for (const F of list) for (let i = 0; i < F.length; i++) (lo[i % 3] = Math.min(lo[i % 3], F[i])), (hi[i % 3] = Math.max(hi[i % 3], F[i]));
+      for (const F of k === 'hard' && walls ? [...list, walls] : list) for (let i = 0; i < F.length; i++) (lo[i % 3] = Math.min(lo[i % 3], F[i])), (hi[i % 3] = Math.max(hi[i % 3], F[i]));
       for (let q = 0; q < 3; q++) (lo[q] -= 0.03), (hi[q] += 0.03);
       if (body)
         for (let q = 0; q < 3; q++) {
@@ -240,11 +249,11 @@ export function vehicleShape(id, model, { chests, box, h = FINE.h }) {
           hi[q] = Math.min(hi[q], box.max.getComponent(q));
         }
       if (hi.some((x, q) => x <= lo[q])) continue;
-      out[k] = grid(list, lo, hi, body ? h : 0.0075, k === 'hard' ? walls : null, WALLS[id]);
+      out[k] = grid(list, lo, hi, body ? h : 0.0075, k === 'hard' ? walls : null, WALLS[id], k === 'hard' && walls ? keep : null);
     }
     if (out.hard || out.soft) parts.push(out);
   }
-  const S = { parts };
+  const S = { parts, roof: keep?.room ? keep : null };
   kept.set(key, S);
   return S;
 }

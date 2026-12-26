@@ -20,6 +20,7 @@ import { SHELLS, isHE } from './defs.js';
 import { clamp, approach, DEG, wrapAngle, gaussRandom } from '../core/math.js';
 import { solveZero } from '../ballistics/solver.js';
 import { GunRecoil } from './gunRecoil.js';
+import { GUN_RESTS } from './gunRests.js';
 
 // How the tanks handle, asked for by the players on top of the real figures:
 // heavy machines. Every tank tops out at TANK_TOP; they pick up speed nearer
@@ -699,6 +700,50 @@ export class TrackedVehicle extends Vehicle {
     return p;
   }
 
+  // An idler that runs on the ground behind the road wheels (the Stuart's) is
+  // sprung as they are: drawn up or down as the ground under the last two of
+  // them goes on. (Fixed to the hull, it went 4 cm into the ground whenever the
+  // tank sat back on its springs.)
+  _trail(dt) {
+    if (this.trailing === undefined) {
+      const T = this.model.meta?.track,
+        at = this.partPivots?.idlerL;
+      this.trailing = null;
+      const last = (i) => this.wheels.filter((w) => w.track === i).sort((a, b) => b.model.z - a.model.z);
+      if (at && T?.idlerRadius && at.y - T.idlerRadius < 0.05 && last(0).length > 1 && at.z > last(0)[0].model.z)
+        this.trailing = [0, 1].map((i) => {
+          const [a, b] = last(i);
+          return { a, b, radius: a.radius, model: { z: at.z }, droop: a.droop, bump: a.bump, compression: 0, part: this.model.parts[i ? 'idlerR' : 'idlerL'], y: at.y };
+        });
+    }
+    for (const w of this.trailing || []) {
+      const slope = (w.a.compression - w.b.compression) / (w.a.model.z - w.b.model.z);
+      const to = clamp(w.a.compression + slope * (w.model.z - w.a.model.z), 0, w.droop + w.bump);
+      w.compression += (to - w.compression) * (dt > 0 ? 1 - Math.exp(-15 * dt) : 1);
+      if (w.part) w.part.position.y = w.y + w.compression - w.droop;
+    }
+  }
+
+  // Laid lower than its own hull lets it, the barrel is drawn lying just above
+  // the deck. For the picture only: the gun itself, its plates, its sight and
+  // where the shell leaves from stay as they are (so only what is drawn of it is
+  // turned, not the part they go by).
+  _restGun(gun) {
+    const T = GUN_RESTS[this.def.id];
+    if (!T || this.game?.headless) return;
+    const at = (((this.turretYaw / DEG) % 360) + 360) % 360 / (360 / T.length);
+    const i = Math.floor(at) % T.length;
+    const low = (T[i] + (T[(i + 1) % T.length] - T[i]) * (at - Math.floor(at))) * DEG;
+    const lift = Math.max(0, low - this.gunElev);
+    if (!lift && !this.gunLift) return;
+    this.gunLift = lift;
+    const s = Math.sin(lift);
+    for (const m of gun.children) {
+      m.rotation.x = lift;
+      m.position.y = -s * m.position.z; // (run back along itself)
+    }
+  }
+
   syncModel(dt = 0) {
     if (super.syncModel() === false) return;
     const parts = this.model.parts || {};
@@ -725,6 +770,7 @@ export class TrackedVehicle extends Vehicle {
         }
         R.update(dt);
       }
+      this._restGun(parts.gun);
     }
     // Road wheels follow the suspension and spin with the track.
     for (const w of this.wheels) {
@@ -733,6 +779,7 @@ export class TrackedVehicle extends Vehicle {
       w.part.position.set(w.model.x, w.model.y + travel, w.model.z);
       w.part.rotation.x = -this.trackDist[w.track] / this.def.roadWheelRadius;
     }
+    this._trail(dt);
     // (Each turns by its own size, so that its rim keeps up with the track.)
     const T = this.model.meta?.track;
     for (const [name, rad] of [

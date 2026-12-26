@@ -388,21 +388,30 @@ const M72_SIDECAR = {
 // How the riders are drawn on them, against the game's own points for the seats
 // and the pegs (which the balance, the hit on the way off and the camera go by):
 //   hip   his hips moved (right, up, back), foot: each foot moved (out, up, ahead)
-//   toe   toes up (rad), knee: how far his knees go out, sling: his own gun on
+//   toe   toes up (rad), knee: how far his knees go out (knees: the left and the right), sling: his own gun on
 //         his back (from the middle of his chest: x, y, z of the trigger, the
 //         muzzle leaning to the right, and back; the gun's turn about its length),
 //         slung: the same for a short gun,
-//         elbow: a sidecar gunner's elbows up over the edge
+//         (a gun that fits there badly has its own place: vehicles/seatGuns.js),
+//         elbow: a sidecar gunner's elbows up over the edge, hand: how far each
+//         hand is off the middle of its grip (left x, y, z, right x, y, z)
 export const RIDERS = {
   bicycle: { hip: [0, 0.069, -0.045], foot: [0.001, 0.034, 0.02], toe: 0, knee: 0.419, sling: [0.061, -0.039, 0.26, 0.698, 0.22, 0.198], slung: [0.03, -0.05, 0.17, 0.5, 0.15, -1.5] },
-  wla: { hip: [0, 0.01, -0.002], foot: [-0.032, 0, 0.083], toe: 0, knee: 0.931, sling: [0.084, -0.01, 0.25, 1.214, 0.1, 0], slung: [0.03, -0.05, 0.17, 0.5, 0.15, -1.5] },
-  r75: { hip: [0, 0.01, 0], foot: [0, -0.03, -0.02], toe: 0, knee: 0.544, sling: [0.068, 0.05, 0.25, 0.209, 0.256, 0.36], slung: [0.03, -0.05, 0.17, 0.5, 0.15, -1.5] },
-  m72: { hip: [0, 0.01, 0], foot: [0.005, -0.035, -0.02], toe: 0, knee: 0.544, sling: [0.034, 0.09, 0.223, 0.578, 0.201, -0.318], slung: [0.03, -0.029, 0.17, 0.5, 0.15, -1.5] },
+  wla: { hip: [0, 0.01, -0.002], foot: [-0.032, 0, 0.083], toe: 0, knee: 0.931, knees: [0.931, 1.181], sling: [0.084, -0.01, 0.25, 1.214, 0.1, 0], slung: [0.03, -0.05, 0.17, 0.5, 0.15, -1.5] },
+  r75: { hip: [0, 0.01, 0], foot: [-0.005, -0.03, -0.02], toe: 0, knee: 0.544, knees: [0.594, 0.644], sling: [0.068, 0.05, 0.25, 0.209, 0.256, 0.36], slung: [0.03, -0.05, 0.17, 0.5, 0.15, -1.5] },
+  m72: { hip: [0, 0.01, 0], foot: [0.005, -0.035, -0.02], toe: -0.025, knee: 0.544, knees: [0.544, 0.744], sling: [0.034, 0.09, 0.223, 0.578, 0.201, -0.318], slung: [0.03, -0.029, 0.17, 0.5, 0.15, -1.5] },
   pillion: { hip: [0, 0.01, 0.03], foot: [0, 0, 0], toe: 0, knee: 0.4, sling: [0.008, 0.031, 0.29, 0.38, 0.1, -0.234], slung: [-0.054, 0.013, 0.17, 0.584, 0.15, -1.5] },
-  wla_sidecar: { hip: [-0.17, 0.008, 0.009], foot: [-0.005, 0.046, 0], toe: 0.028, knee: 0.399, sling: [-0.005, 0.038, 0.29, 0.296, 0.1, -0.12], slung: [0.009, -0.05, 0.17, 0.5, 0.15, -1.5], elbow: -0.2 },
-  r75_sidecar: { hip: [-0.04, 0, 0], foot: [-0.002, 0.057, -0.02], toe: -0.01, knee: 0.4, sling: [0.079, -0.026, 0.25, 0.932, 0.229, 0], slung: [0.03, -0.05, 0.17, 0.5, 0.15, -1.5], elbow: -0.2 },
-  m72_sidecar: { hip: [-0.081, 0.053, 0.037], foot: [0.053, 0.087, -0.035], toe: -0.077, knee: 0.374, sling: [0.079, -0.008, 0.232, 0.938, 0.256, 0], slung: [0.03, -0.05, 0.17, 0.5, 0.15, -1.5], elbow: -0.2 },
+  wla_sidecar: { hip: [-0.17, 0.008, 0.009], foot: [-0.025, 0.066, 0], toe: 0.028, knee: 0.399, sling: [-0.005, 0.038, 0.29, 0.296, 0.1, -0.12], slung: [0.009, -0.05, 0.17, 0.5, 0.15, -1.5], elbow: -0.2 },
+  r75_sidecar: { hip: [-0.04, 0, 0], foot: [-0.002, 0.072, -0.02], toe: -0.01, knee: 0.4, sling: [0.079, -0.026, 0.25, 0.932, 0.229, 0], slung: [0.03, -0.05, 0.17, 0.5, 0.15, -1.5], elbow: -0.2, hand: [0, 0, 0, 0.012, -0.015, 0] },
+  m72_sidecar: { hip: [-0.081, 0.053, 0.037], foot: [0.038, 0.087, -0.035], toe: -0.077, knee: 0.374, sling: [0.079, -0.008, 0.232, 0.938, 0.256, 0], slung: [0.03, -0.05, 0.17, 0.5, 0.15, -1.5], elbow: -0.2, hand: [0, -0.015, 0, 0.015, 0, 0] },
 };
+// Beside a boat he who rides has less room for his right leg.
+const RIG = {
+  wla: { knees: [0.931, 0.981] },
+  r75: { foot: [-0.015, -0.03, 0.005], toe: 0.025, knees: [1.194, 0.544] },
+  m72: { foot: [-0.015, -0.035, -0.02], toe: -0.025, knees: [0.694, 0.444] },
+};
+for (const id in RIG) RIDERS[`${id}_rig`] = { ...RIDERS[id], ...RIG[id] };
 
 export const BIKES = {
   bicycle: BICYCLE,

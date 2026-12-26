@@ -9,9 +9,12 @@
 import * as THREE from 'three';
 import { B } from '../actors/soldierRig.js';
 import { Xf } from '../actors/soldierArms.js';
+import { tumblePose, settle, riseFor, clearWay, landing, keepOff } from './tumble.js';
 
 const EASE = 0.45, // getting in, out or over to another seat takes this long (s)
-  THROWN = 0.9, // coming to his feet from a machine lying on its side
+  THROWN = 0.9, // thrown off a machine that goes down: over the ground and up again
+  OUT = 1.3, // out of a car that rolls over (he stays by it: nothing hurries him)
+  BACK = 0.8, // and back into it once it stands on its wheels
   LIFT = 0.1; // how far he comes up on the way, over the sill (m)
 const SLUMP = 0.28, // killed: he sinks forward for so long (s),
   TUMBLE = 0.34, // and then goes over the side
@@ -19,6 +22,14 @@ const SLUMP = 0.28, // killed: he sinks forward for so long (s),
   BESIDE = 0.75, // and from a saddle or a sidecar
   FALL = 0.9; // how fast he goes out (m/s)
 const FAR = 4; // (further than this he did not walk there: he was put there)
+const OVER = 0.5, // a car tipped further than this (its up against the sky's, 60 degrees) throws its men out,
+  RIGHT = 0.8, // and tipped less than this again, for
+  RIGHT_FOR = 0.3, // so long (s), takes them back
+  NEAR = 2.4, // nearer to his seat than this he climbs in (m),
+  RUN = 6, // or runs up to it (m/s)
+  PATIENCE = 3, // if it does not leave him behind (s)
+  AWAY = 5; // how fast they get out of its way, if it comes at them (m/s)
+const ROLLS = 2.5; // thrown at more than this (m/s) he goes head over heels, else only over on his side
 const LOOK = 0.35, // how far a rider's head turns into a bend, for each rad/s of turn,
   LOOK_MOST = 0.5; // and the most it does (rad)
 
@@ -53,11 +64,15 @@ export class Mount {
     this.inside = false; // and was killed there: he stays in it
     this.look = 0; // his head's turn into the bend (rad, + to the left)
     this.push = new THREE.Vector3(); // how he goes out (m/s, in the world)
+    this.rise = LIFT; // how far he comes up on the way
+    this.tumble = null; // over the ground as he goes: { roll, along, side }
+    this.clear = null; // out of a car that rolled over, though the game has him in it still
   }
 
   // He is not drawn: when he is again, he is simply where he is.
   forget() {
     this.known = false;
+    this.clear = null;
     this.t = this.T = 0;
     this.look = 0;
   }
@@ -76,10 +91,15 @@ export class Mount {
     this.dying = this.fell = null;
     this.inside = false;
     this.tank = v?.def.kind === 'tracked';
-    if (this.known && (v !== this.v || s.seat !== this.seat)) this._start(v, this.v);
+    const been = this.known,
+      left = this.v;
+    const moved = been && (v !== left || s.seat !== this.seat);
     this.known = true;
     this.v = v;
     this.seat = s.seat;
+    if (this.clear && v !== left) this.clear = null;
+    if (moved && !this.clear) this._start(v, left);
+    this._rolled(v, dt, been);
     if (this.t < this.T && (this.t += dt) >= this.T) this.t = this.T = 0;
     // Where the road goes: he who drives looks into the turn, and so, less, do
     // those behind him, who else look about.
@@ -93,6 +113,50 @@ export class Mount {
       this.look += (look - this.look) * (1 - Math.exp(-5 * dt));
       if (!v && Math.abs(this.look) < 1e-3) this.look = 0;
     }
+  }
+
+  // A car that rolls over: the game keeps its men in their seats, whatever it does
+  // to them; they are seen thrown out on the ground beside it, and there they
+  // wait, down on one knee, until it stands on its wheels again or they leave it.
+  _rolled(v, dt, been) {
+    if (!v || v.def.kind !== 'wheeled') return;
+    const q = v.model.root.quaternion,
+      up = 1 - 2 * (q.x * q.x + q.z * q.z); // (its up against the sky's)
+    const C = this.clear;
+    if (!C) {
+      if (up > OVER) return;
+      const hip = v.seatPos(this.seat, new THREE.Vector3(), 'hip');
+      const at = landing(v, this.seat, hip, new THREE.Vector3());
+      this.clear = { at, yaw: Math.atan2(hip.x - at.x, hip.z - at.z) + 0.5 * Math.sin(this.seat * 2.4), right: 0, up: false, vel: new THREE.Vector3() };
+      if (!been) return; // (come into sight, or into the battle, with it lying there)
+      this._start(null, v);
+      this.T = OUT + 0.07 * (this.seat % 4); // (not all as one man)
+      this.tumble = { roll: 2 * Math.PI, along: -0.5 * Math.sin(this.seat * 2.4), side: this.seat % 2 ? 1 : -1 };
+      return;
+    }
+    C.right = up > RIGHT ? C.right + dt : 0;
+    C.vel.set(0, 0, 0);
+    if (C.right > RIGHT_FOR) {
+      // Back to it, at a run if it went on without him, and in.
+      const d = v.seatPos(this.seat, _p, 'hip').sub(C.at).setY(0),
+        far = d.length();
+      if (!(this.t < this.T) && (far < NEAR || C.right > PATIENCE)) {
+        this.clear = null;
+        this._start(v, null);
+        this.T = BACK;
+      } else if (!(this.t < this.T)) {
+        C.vel.copy(d).multiplyScalar(RUN / far);
+        C.at.addScaledVector(C.vel, dt);
+        const want = Math.atan2(-d.x, -d.z) - C.yaw;
+        C.yaw += Math.atan2(Math.sin(want), Math.cos(want)) * (1 - Math.exp(-10 * dt));
+        C.at.y = v.standingHeight(C.at.x, C.at.z, C.at.y + 0.6);
+        C.up = true;
+      }
+      return;
+    }
+    // (It may still be coming at him.)
+    if (dt > 0 && keepOff(v, C.at, AWAY * dt, C.vel)) C.vel.divideScalar(dt);
+    C.at.y = v.standingHeight(C.at.x, C.at.z, C.at.y + 0.6);
   }
 
   // A move from how he is drawn now. Into a vehicle, or over to another seat: from
@@ -120,13 +184,29 @@ export class Mount {
     }
     this.base = base;
     this.t = 0;
-    this.T = (base || left)?.fallen ? THROWN : EASE;
+    this.T = EASE;
+    this.rise = null; // (worked out as he is first drawn: _way)
+    this.other = base || left;
+    this.tumble = null;
+    if (!base && left?.fallen) {
+      this.T = THROWN;
+      const u = left.body.velocity,
+        fast = Math.hypot(u.x, u.z);
+      this.tumble = { roll: fast > ROLLS ? 2 * Math.PI : 0, way: fast > ROLLS ? Math.atan2(-u.x, -u.z) : left.yaw, along: 0, side: -1, aside: left.seats[this.seat]?.style === 'pillion' ? -0.55 : 0 };
+    }
   }
 
   _killed(s) {
     const v = this.v;
+    const out = this.clear;
+    this.clear = null;
     if (!v && !this.T) return; // (on his feet: he falls where he stands)
     this.push.set(s.body.vx, 0, s.body.vz);
+    if (out) {
+      this.t = this.T = 0;
+      this.push.set(0, 0, 0);
+      return this._letGo();
+    }
     // Still in his seat? (Thrown out of it and killed by that, he falls from where
     // he is; so does one who was killed getting in or out.)
     const b = s.body;
@@ -135,8 +215,18 @@ export class Mount {
     if (!sits) return this._letGo();
     const style = v.seats[this.seat]?.style;
     const x = v.worldToModel(v.seatPos(this.seat, _p, 'hip'), _p2).x;
-    const side = v.isBike ? (style === 'sidecar' ? 1 : -1) : x < 0 ? -1 : 1;
-    this.dying = { v, seat: this.seat, t: 0, side, to: v.isBike ? x + side * BESIDE : side * (v.def.dims[0] / 2 + CLEAR) };
+    // Over his own side of it, unless a wall, a tree or another machine is there.
+    const own = v.isBike ? (style === 'sidecar' ? 1 : -1) : x < 0 ? -1 : 1;
+    const to = (d) => (v.isBike ? x + d * (style === 'sidecar' && d < 0 ? 2 * BESIDE : BESIDE) : d * (v.def.dims[0] / 2 + CLEAR));
+    const root = v.model.root,
+      a = v.seatPos(this.seat, new THREE.Vector3(), 'hip');
+    // (With as much room again as he needs to come to rest in.)
+    const free = (d) => {
+      const b = _q3.set(to(d) + d * 0.75, 0.75, root.worldToLocal(_p.copy(a)).z).applyMatrix4(root.matrixWorld);
+      return clearWay(v.world, a, b, 0.2, v);
+    };
+    const side = free(own) || !free(-own) ? own : -own;
+    this.dying = { v, seat: this.seat, t: 0, side, to: to(side), tight: !free(side) };
   }
 
   // From here on he is a loose body (actors/soldierRagdoll.js), which wants him
@@ -167,7 +257,7 @@ export class Mount {
       const b = D.v.body;
       const out = new THREE.Vector3(D.side, 0, 0).applyQuaternion(b.quaternion);
       this.fell.out = out;
-      this.push.set(b.velocity.x, 0, b.velocity.z).multiplyScalar(0.8).addScaledVector(out, FALL);
+      this.push.set(b.velocity.x, 0, b.velocity.z).multiplyScalar(0.8).addScaledVector(out, D.tight ? 0 : FALL);
     }
   }
 
@@ -203,11 +293,23 @@ export class Mount {
       _p.copy(F.at);
       _q.copy(F.way);
     }
-    if (F.fresh && _p.length() > FAR) return void (this.t = this.T = 0);
+    if (F.fresh && _p.length() > (this.clear ? 2.5 : 1) * FAR) return void (this.t = this.T = 0);
     F.fresh = false;
+    if (this.tumble) {
+      // Over the ground: his pose alone goes, his root is where he comes up.
+      const W = this.tumble;
+      const inv = _q2.copy(root.quaternion).invert();
+      if (W.way !== undefined) W.along = W.way - _e.setFromQuaternion(root.quaternion).y;
+      // (Only over on his side: away from the machine.)
+      if (!W.roll && !W.known) (W.known = true), (W.side = _p.x * Math.cos(W.way) - _p.z * Math.sin(W.way) > 0 ? -1 : 1);
+      tumblePose(m, pose, F, _p.applyQuaternion(inv), _q.premultiply(inv), this.t / this.T, W);
+      root.updateMatrixWorld(true);
+      return;
+    }
+    if (this.rise === null) this._way(pose, _p);
     const off = 1 - k;
     root.position.addScaledVector(_p, off);
-    root.position.y += LIFT * Math.sin(Math.PI * k);
+    root.position.y += this.rise * Math.sin(Math.PI * k);
     root.quaternion.slerp(_q, off);
     for (let i = 0; i < F.q.length; i++) pose.q[i].slerp(F.q[i], off);
     pose.hips.lerp(F.hips, off);
@@ -219,6 +321,21 @@ export class Mount {
     }
     m.mp.fk(pose);
     root.updateMatrixWorld(true);
+  }
+
+  // How high he has to climb: over the machine if he goes across it, over a wall
+  // or round nothing else if there is one between. (d: from where he will be to
+  // where he was.)
+  _way(pose, d) {
+    this.rise = LIFT;
+    const v = this.other;
+    if (!v?.world || v.def.kind === 'tracked') return;
+    const b = _q3.copy(pose.hips).applyQuaternion(this.m.root.quaternion).add(this.m.root.position),
+      a = b.clone().add(d);
+    const xa = v.worldToModel(a, new THREE.Vector3()).x,
+      xb = v.worldToModel(b, new THREE.Vector3()).x;
+    const least = !v.isBike && xa * xb < 0 && Math.max(Math.abs(xa), Math.abs(xb)) > v.def.dims[0] / 2 ? 0.55 : LIFT;
+    this.rise = riseFor(v.world, a, b, least, v);
   }
 
   // Killed in his seat: his head and back go forward, his arms drop, and he goes
@@ -251,18 +368,11 @@ export class Mount {
     root.updateMatrixWorld(true);
     if (!(u > 0)) return;
     // (No part of him goes into the ground.)
-    let low = 0;
-    for (const b of [B.footL, B.footR, B.thighL + 1, B.thighR + 1, B.handL, B.handR]) {
-      const p = _p.copy(m.mp.p[b]).applyMatrix4(root.matrixWorld);
-      low = Math.max(low, (m._groundFn?.(p.x, p.z) ?? -Infinity) + 0.09 - p.y);
-    }
-    if (low > 0) {
-      root.position.y += low;
-      root.updateMatrixWorld(true);
-    }
+    settle(m, pose);
   }
 }
 
+const _q3 = new THREE.Vector3();
 const _qy = new THREE.Quaternion(),
   _ey = new THREE.Euler();
 const _e2q = (yaw) => _qy.setFromEuler(_ey.set(0, yaw, 0));

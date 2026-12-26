@@ -8,20 +8,28 @@
 //
 // Kinds:
 //   turning     a wheel, sprocket, idler or roller whose rim does not keep up with
-//               the ground or the track under it (cm lost for each metre)
+//               the ground or the track under it (cm lost for each metre; not
+//               while a driven wheel really slips or a wheel is off the ground)
 //   track       links that slide over the ground (cm for each metre, beyond
 //               what the tank really slips)
 //   ground      a tire or track above the ground, or in it (cm)
 //   bodywork    a tire inside a mudguard, a mount or the body (cm)
 //   gun         a tank's barrel that does not run back, or takes its shield with
 //               it, or a muzzle that is not where the shot leaves from (cm)
+//   laid        a tank's barrel, as low as it goes, drawn in its own hull (cm)
 //   jump        a man's body moved in one frame (cm, getting in and out, killed)
 //   head        a driver looking dead ahead in a turn (degrees he ought to turn)
+//   thrown      a man thrown off a machine that goes down, or out of a car that
+//               rolls over: some of him in the ground or still in the car (cm)
+//   beside      getting out, or killed in his seat, with a wall close by one side
+//               of the machine: some of him in the wall (cm)
 //   dead        a dead man left inside the machine, or standing beside it (cm)
 import * as THREE from 'three';
 import { pathToFileURL } from 'node:url';
 import { Ride, RIDES, TANKS, makeGame, makeVehicle, theGround, crewOne } from './seatScene.mjs';
+import { Box } from '../src/physics/collision.js';
 import { vehicleShape } from './seatShape.mjs';
+import { inHull } from './fit_guns.mjs';
 
 const DT = 1 / 60;
 const M = new THREE.Matrix4(),
@@ -65,22 +73,45 @@ class Watch {
     this.v = v;
     this.parts = Object.entries(v.model.parts)
       .filter(([n]) => WHEEL.test(n))
-      .map(([name, part]) => ({ name, part, ...pointsOf(v.def.id, name, part), q: part.quaternion.clone(), at: part.getWorldPosition(V()), lost: 0, run: 0, on: true }));
+      .map(([name, part]) => ({ name, part, ...pointsOf(v.def.id, name, part), lost: 0, run: 0, wheel: v.trackDist ? null : v.wheels.find((x) => x.part === part) }));
+    for (const w of this.parts) (w.q = this._way(w)), (w.at = this._foot(w));
     this.dist = v.trackDist?.slice();
     const T = v.trackRenderer;
     if (T) this.links = T.meshes.map((m) => ({ m, was: m.instanceMatrix.array.slice(), root: v.model.root.matrixWorld.clone(), lost: 0, run: 0 }));
   }
+  // How a part is turned: on a tank against its hull, else against the world (a
+  // wheel under a machine that pitches rolls that much less in its fork).
+  _way(w) {
+    return w.wheel ? w.part.getWorldQuaternion(new THREE.Quaternion()) : w.part.quaternion.clone();
+  }
+  // Where it is: a wheel's lowest point (leaning over in a turn, its middle goes a
+  // shorter way round than its tread).
+  _foot(w) {
+    const at = w.part.getWorldPosition(V());
+    if (!w.wheel) return at;
+    const axle = V().set(1, 0, 0).applyQuaternion(w.part.getWorldQuaternion(_q));
+    const up = V().set(0, 1, 0);
+    return at.addScaledVector(up.addScaledVector(axle, -axle.y).normalize(), -w.R);
+  }
+  // Turning faster or slower than the ground on purpose: a driven wheel that
+  // slips, one that is locked, one off the ground.
+  _slips(w) {
+    const x = w.wheel;
+    return x && (!(x.onGround ?? x.hit) || (x.slip || 0) > 0.02);
+  }
+
   // The angle a part turned about its axle since the last frame, times its radius.
   frame() {
     const v = this.v;
     const td = v.trackDist;
     for (const w of this.parts) {
-      _q.copy(w.q).invert().multiply(w.part.quaternion);
+      const way = this._way(w);
+      _q.copy(w.q).invert().multiply(way);
       const turned = -2 * Math.atan2(_q.x, _q.w);
       let ang = turned;
       if (ang > Math.PI) ang -= 2 * Math.PI;
       if (ang < -Math.PI) ang += 2 * Math.PI;
-      const now = w.part.getWorldPosition(V());
+      const now = this._foot(w);
       let gone, R;
       if (td) {
         const t = v.model.meta.track;
@@ -93,9 +124,15 @@ class Watch {
         gone = now.clone().sub(w.at).dot(f);
         R = w.R;
       }
-      w.lost += Math.abs(ang * R - gone);
-      w.run += Math.abs(gone);
-      w.q.copy(w.part.quaternion);
+      if (!v._puppet && this._slips(w)) (w.slid = (w.slid || 0) + Math.abs(ang * R - gone));
+      else {
+        // (Added up over 0.4 s: over a bump the tread meets the ground now ahead of
+        // the axle and now behind it.)
+        w.sum = (w.sum || 0) + ang * R - gone;
+        w.run += Math.abs(gone);
+        if ((w.n = (w.n || 0) + 1) % 24 === 0) (w.lost += Math.abs(w.sum)), (w.sum = 0);
+      }
+      w.q.copy(way);
       w.at.copy(now);
     }
     if (this.links) {
@@ -376,7 +413,113 @@ export function heads(id, out) {
   }
 }
 
-const LEAST = { turning: 3, track: 3, ground: 1.2, bodywork: 1.3, gun: 1, jump: 1, head: 2, dead: 1 };
+// How deep the men are in the ground (the worst of any part of any of them, cm).
+const zonesOf = (s) => s.model.getHitboxes([]);
+function sunk(s) {
+  let deep = 0;
+  // (Not the toes: kneeling he bends them, and his boot is one straight zone.)
+  for (const z of zonesOf(s)) deep = Math.max(deep, z.r - (z.ay - hf.getHeight(z.ax, z.az)), z.part.startsWith('foot') ? 0 : z.r - (z.by - hf.getHeight(z.bx, z.bz)));
+  return deep * 100;
+}
+const inBox = (z, b) => {
+  let deep = 0;
+  for (const k of [0, 0.5, 1]) {
+    const p = [z.ax + (z.bx - z.ax) * k - b.cx, z.ay + (z.by - z.ay) * k - b.cy, z.az + (z.bz - z.az) * k - b.cz];
+    const d = Math.min(...['ax', 'ay', 'az'].map((a, i) => [b.hx, b.hy, b.hz][i] - Math.abs(p[0] * b[a][0] + p[1] * b[a][1] + p[2] * b[a][2])));
+    if (d > -z.r) deep = Math.max(deep, d + z.r);
+  }
+  return deep * 100;
+};
+
+// Thrown: a car that rolls over (gently, on to its roof, and hard, over on to its
+// wheels again), a two-wheeler that goes down (fast, and at a stand).
+export function thrown(id, out, { army = 'US' } = {}) {
+  const n = new Ride(id, []).v.seats.length;
+  const seats = n > 6 ? [0, 1, 2, 5, 8, 11] : [...Array(n).keys()];
+  for (const hard of [0, 1]) {
+    const r = new Ride(id, Array.from({ length: n }, (_, i) => (seats.includes(i) ? crewOne(army, i) : null)));
+    const { v } = r;
+    r.run(hard && v.isBike ? 2.5 : 1, hard && v.isBike ? 1 : 0);
+    r.run(0.1, 0, 0, { draw: true });
+    if (v.isBike) v._fall(1, 'slide');
+    else {
+      v.body.velocity.set(6, 2.2, 0);
+      v.body.angular.set(0, 0, hard ? -6 : -4);
+    }
+    const state = hard ? 'hard' : 'gently';
+    let ground = 0,
+      who = 0,
+      car = 0,
+      whose = 0,
+      jump = 0,
+      jumps = 0;
+    const m = new Men(r);
+    for (let k = 0; k < 240; k++) {
+      v.driverInput(0, 0);
+      v.step(DT / 2);
+      v.step(DT / 2);
+      r.game.time += DT;
+      for (const s of r.men) {
+        if (!s || s.vehicle) continue;
+        const b = s.body;
+        (b.x += b.vx * DT), (b.z += b.vz * DT), (b.vx *= 0.93), (b.vz *= 0.93), (b.y = hf.getHeight(b.x, b.z));
+      }
+      r.draw(DT);
+      const [d, w] = m.frame(false);
+      if (d > jump) (jump = d), (jumps = w);
+      const e = v.model.root.matrixWorld.elements,
+        [W, H, L] = v.def.dims,
+        c = V().set(0, H / 2, 0).applyMatrix4(v.model.root.matrixWorld);
+      const box = { cx: c.x, cy: c.y, cz: c.z, ax: [e[0], e[1], e[2]], ay: [e[4], e[5], e[6]], az: [e[8], e[9], e[10]], hx: W / 2 - 0.1, hy: H / 2 - 0.1, hz: L / 2 - 0.1 };
+      r.men.forEach((s, i) => {
+        if (!s) return;
+        const g = sunk(s);
+        if (g > ground) (ground = g), (who = i);
+        // (Clear of it once he has had the time, while it is not on its wheels.)
+        if (!v.isBike && k > 60 && e[5] < 0.5) for (const z of zonesOf(s)) if (inBox(z, box) > car) (car = inBox(z, box)), (whose = i);
+      });
+    }
+    out.push({ kind: 'thrown', what: `seat ${who} in the ground`, state, n: ground });
+    out.push({ kind: 'thrown', what: `seat ${whose} still in it`, state, n: car });
+    // (Flung, he goes faster than one who climbs.)
+    out.push({ kind: 'thrown', what: `${jumps} leaps`, state, n: jump > 30 ? jump - 30 : 0 });
+  }
+}
+
+// A wall close by its left or its right side: they get out, or are shot.
+export function beside(id, out, { army = 'GE' } = {}) {
+  const n = new Ride(id, []).v.seats.length;
+  const seats = n > 6 ? [0, 1, 4, 9] : [...Array(n).keys()];
+  for (const side of [-1, 1])
+    for (const dead of [false, true]) {
+      const r = new Ride(id, Array.from({ length: n }, (_, i) => (seats.includes(i) ? crewOne(army, i) : null)));
+      const { v } = r;
+      r.run(1).run(0.2, 0, 0, { draw: true });
+      const at = v.def.sidecar && side > 0 ? 2 : v.isBike ? 0.75 : v.def.dims[0] / 2 + 0.55;
+      const c = v.body.position;
+      const wall = new Box(c.x + side * (at + 0.15), c.y + 1, c.z, 0.15, 2, 4);
+      r.game.world.collision.add(wall);
+      for (const s of r.men) {
+        if (!s) continue;
+        if (!dead) v.exit(s), (s.body.vx = s.body.vz = 0);
+        else (v.occupants[v.occupants.indexOf(s)] = null), Object.assign(s, { alive: false, deathTime: 0, vehicle: null, seat: -1, lastHitDir: { x: 0.6, z: 0.8 } });
+      }
+      let deep = 0,
+        who = 0;
+      for (let k = 0; k < 150; k++) {
+        r.game.time += DT;
+        for (const s of r.men) if (s && !s.alive) s.deathTime += DT;
+        r.draw(DT);
+        r.men.forEach((s, i) => {
+          if (!s) return;
+          for (const z of zonesOf(s)) if (inBox(z, wall) > deep) (deep = inBox(z, wall)), (who = i);
+        });
+      }
+      out.push({ kind: 'beside', what: `seat ${who}, ${dead ? 'killed' : 'getting out'}`, state: `wall on the ${side < 0 ? 'left' : 'right'}`, n: deep });
+    }
+}
+
+const LEAST = { thrown: 4, beside: 2, turning: 3, track: 3, ground: 1.2, bodywork: 1.3, gun: 1, laid: 1, jump: 1, head: 2, dead: 1 };
 export function motion(id) {
   const out = [];
   const tank = TANKS.includes(id);
@@ -430,11 +573,14 @@ export function motion(id) {
       v.game.projectiles = game.projectiles;
       const at = () => v.fireMain({})?.at;
       recoil(v, at, 'fired', out);
+      for (let a = 0; a < 360; a += 7.5) out.push({ kind: 'laid', what: 'barrel in the hull', state: `turned ${a} degrees`, n: inHull(v, a) * 100 });
     } else bodywork(r.v, out);
   }
   if (!tank) {
     men(id, out);
     heads(id, out);
+    thrown(id, out);
+    beside(id, out);
   }
   // The worst of each kind and thing (the wheels of a side stand for each other).
   const worst = new Map();

@@ -81,8 +81,11 @@ export class TrackRenderer {
     for (const list of this.wheels) list.sort((a, b) => a.model.z - b.model.z);
     this.work = this.path.map(() => [0, 0]);
     this.cum = new Float32Array(this.path.length + 1);
-    // How far along the path the first link of each side is, and the track's run
-    // when it was last put there. (Taken from the whole run each time, modulo a
+    this.lowest = lowest;
+    // How many links the first of each side is past the middle of the run on the
+    // ground, and the track's run when it was last put there. (Counted from
+    // there, so that the ones on the ground lie still when the path grows or
+    // shrinks somewhere else as the springs work. Taken from the whole run each time, modulo a
     // length that changes a little as the springs work, the links of a tank that
     // had come a few kilometres jumped about under it.)
     this.off = [0, 0];
@@ -102,13 +105,17 @@ export class TrackRenderer {
       }
       const total = cum[n];
       const spacing = total / this.count;
-      const off = (this.off[side] = (((this.off[side] + (v.trackDist[side] - this.ran[side]) * this.dirSign) % total) + total) % total);
+      const N = this.count;
+      const off = (this.off[side] = (((this.off[side] + ((v.trackDist[side] - this.ran[side]) * this.dirSign) / spacing) % N) + N) % N);
+      const from = (cum[this.lowest] + cum[this.lowest + 1]) / 2;
       this.ran[side] = v.trackDist[side];
       const mesh = this.meshes[side];
       const x = (side === 0 ? -1 : 1) * this.offsetX;
       let seg = 0;
       for (let k = 0; k < this.count; k++) {
-        const s = (off + k * spacing) % total;
+        let at = (k + off) % N;
+        if (at > N / 2) at -= N;
+        const s = (from + at * spacing + total) % total;
         while (seg > 0 && cum[seg] > s) seg--;
         while (cum[seg + 1] < s && seg < n - 1) seg++;
         const a = pts[seg],
@@ -140,6 +147,9 @@ export class TrackRenderer {
   // Bottom run follows the road wheels' suspension travel.
   _deform(side) {
     const list = this.wheels[side];
+    // (An idler that runs on the ground behind them, as the Stuart's, is one more.)
+    const tail = this.vehicle.trailing?.[side];
+    if (tail && list[list.length - 1] !== tail) list.push(tail);
     const out = this.work;
     for (let i = 0; i < this.path.length; i++) {
       const [z, y] = this.path[i];

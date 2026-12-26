@@ -140,6 +140,13 @@ const PUSHING = new Set(['cruise', 'sprint', 'spent']);
 const MAN = 75;
 const MAN_CG = { bicycle: [0, 0.22, -0.16], motorcycle: [0, 0.24, -0.08], pillion: [0, 0.24, -0.04], sidecar: [0, 0.18, -0.12] };
 
+function ridersOf(v, s, seat) {
+  const who = s.style === 'pillion' ? 'pillion' : s.style === 'sidecar' ? v.def.id : v.def.id.replace('_sidecar', '');
+  return { who, R: (v.rig && seat === 0 && RIDERS[`${who}_rig`]) || RIDERS[who] || RIDERS.wla };
+}
+
+const SWAY = 1.45; // (so that his head goes as far as if all of him leaned so)
+
 export class Bike extends Vehicle {
   constructor(game, def, model, x, z, yaw) {
     super(game, def, model, x, z, yaw);
@@ -1817,8 +1824,11 @@ export class Bike extends Vehicle {
     this.px = ox + (this.cx * cyw + this.cz * syw);
     this.pz = oz + (-this.cx * syw + this.cz * cyw);
     // The wheels roll with the ground.
-    // (In a turn the sidecar's wheel rolls less far or further, and the front one further.)
-    for (const w of this.wheels) w.spin = (u + (w === this.wS ? this.yawRate * (this.partPivots?.wheelS?.x ?? 0) : 0)) / (w === this.wF ? Math.cos(this.steerG) : 1) / w.radius;
+    // (In a turn each goes by how far out it is from the middle of the weight:
+    // the sidecar's rolls less far or further, and so do those of a machine
+    // leaning into it. The front one rolls further.)
+    const out = -(_v.x * cyw - _v.z * syw);
+    for (const w of this.wheels) w.spin = (u + this.yawRate * (out + (w === this.wS ? (this.partPivots?.wheelS?.x ?? 0) : 0))) / (w === this.wF ? Math.cos(this.steerG) : 1) / w.radius;
     // The bars: the steer that gives the turn it makes (a single track rolls
     // where its front wheel points), held as it is when too slow to tell.
     const rider = this.occupants[0];
@@ -1913,7 +1923,9 @@ export class Bike extends Vehicle {
     const anchors = this.model.anchors || {};
     out.style = s.style;
     // (How he is drawn there: bikeDefs.js RIDERS.)
-    const R = RIDERS[s.style === 'pillion' ? 'pillion' : s.style === 'sidecar' ? this.def.id : this.def.id.replace('_sidecar', '')] || RIDERS.wla;
+    const known = ((this._riders ||= [])[seat] ||= ridersOf(this, s, seat));
+    out.who = known.who;
+    const R = known.R;
     out.hip = this.seatPos(seat, out.hip?.isVector3 ? out.hip : P.hip, 'hip').add(_v2.set(...R.hip).applyQuaternion(this.body.quaternion));
     out.how = R;
     const side = s.style === 'sidecar' ? R.hip[0] : 0; // (his feet go with him in the boat)
@@ -1922,11 +1934,12 @@ export class Bike extends Vehicle {
     out.pitch = this.pitch;
     const isRider = seat === 0;
     if (this.rig) {
-      // The outfit stays level; its people lean into the turn (the gunner only
-      // as far as the boat round him leaves room).
+      // The outfit stays level; its people lean into the turn from the hips up
+      // (the gunner only as far as the boat round him leaves room).
       const into = clamp(this.ay / G, -0.6, 0.6);
-      out.lean = this.lean + into * (s.style === 'sidecar' ? 0.3 : 0.45);
-    } else out.lean = this.lean;
+      out.lean = this.lean;
+      out.sway = into * (s.style === 'sidecar' ? 0.3 : 0.45) * SWAY;
+    } else (out.lean = this.lean), (out.sway = 0);
     out.pedal = isRider && this.pedal ? this.crank : null;
     out.footDown = isRider && !this.fallen ? this.footDown : 0;
     out.handL = out.handR = null;
@@ -1977,6 +1990,8 @@ export class Bike extends Vehicle {
         out.yaw = this.yaw + clamp(this.mgYaw, -0.9, 0.9) * 0.7;
         out.handR = this.mgPointWorld(anchors.mgGripR ? _v.copy(anchors.mgGripR) : _v.copy(this.mgPivot).add(_v2.set(0.02, 0.0, 0.32)), P.handR);
         out.handL = this.mgPointWorld(anchors.mgGripL ? _v.copy(anchors.mgGripL) : _v.copy(this.mgPivot).add(_v2.set(-0.1, 0.03, 0.18)), P.handL);
+        // (A little off the middle of each grip, so that his forearm clears the gun.)
+        if (R.hand) out.handL.add(_v2.set(R.hand[0], R.hand[1], R.hand[2]).applyQuaternion(this.body.quaternion)), out.handR.add(_v2.set(R.hand[3], R.hand[4], R.hand[5]).applyQuaternion(this.body.quaternion));
       }
       if (s.feet) {
         out.footL = foot(anchors.sideFootL || _v.set(...s.feet[0]), 0, P.footL);

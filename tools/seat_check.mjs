@@ -14,6 +14,7 @@
 //   in vehicle   a part of him inside its metal, or 4 cm into a cushion
 //   in man       a part of him inside another man
 //   gun in ...   his gun inside himself (not the hands), another man or the vehicle
+//   gun out of roof   his gun through the roof or the wall of the cab he sits in
 //   feet, hands  a foot off the floor, peg or pedal; a hand holding nothing
 //   hips         above the seat with nothing under him
 // A man is measured by his hit zones (actors/soldierHitbox.js), which follow
@@ -22,7 +23,7 @@
 import { pathToFileURL } from 'node:url';
 import * as THREE from 'three';
 import { Ride, RIDES, GUNS, CLASSES, DRIVES } from './seatScene.mjs';
-import { vehicleShape, gunPoints } from './seatShape.mjs';
+import { vehicleShape, gunPoints, ROOFED } from './seatShape.mjs';
 
 const SOFT = 0.04; // how far he may sink into a cushion (m)
 const LEAST = 0.01; // less than this is not counted (m)
@@ -69,9 +70,11 @@ export class Look {
       if (v.rig) ride.chests.push(ride.chests[1].clone().add(new THREE.Vector3(0, -0.35, 0)));
       ride.box.min.add(new THREE.Vector3(-0.75, -0.95, -1));
       ride.box.max.add(new THREE.Vector3(0.75, 1.0, 0.7));
+      if (ROOFED.has(id)) ride.box.max.y += 0.3;
       ride.shape = vehicleShape(id, v.model, { chests: ride.chests, box: ride.box });
     }
     this.parts = ride.shape.parts.map((s) => ({ ...s, inv: _m.copy(v.model.parts[s.name].matrixWorld).invert().clone() }));
+    this.body = _m.copy(v.model.parts.body.matrixWorld).invert().clone();
     this.men = ride.men.map((s, i) => {
       if (!s) return null;
       const zones = Object.fromEntries(s.model.getHitboxes([]).map((h) => [h.part, { ...h }]));
@@ -107,12 +110,13 @@ function along(z, n, fn) {
 }
 
 // Every fault of one look: [{ seat, kind, what, cm }] (cm over 0; not yet cut at LEAST).
-export function faults(look) {
+// only: a seat, if just the man in it is wanted.
+export function faults(look, only = -1) {
   const out = [];
   const add = (seat, kind, what, d) => d > 0 && out.push({ seat, kind, what, cm: d * 100 });
   const men = look.men;
   for (const m of men) {
-    if (!m) continue;
+    if (!m || (only >= 0 && m.i !== only)) continue;
     for (const z of Object.values(m.zones)) {
       const hand = HANDS.has(z.part);
       let deep = 0, into = '', near = 9;
@@ -165,6 +169,17 @@ export function faults(look) {
         }
       add(m.i, 'in man', what, deep);
     }
+    if (look.ride.shape.roof) {
+      // (His helmet, about 4 cm all round his head, under a roof if he is.)
+      const R = look.ride.shape.roof,
+        h = m.zones.head;
+      _q.set((h.ax + h.bx) / 2, (h.ay + h.by) / 2, (h.az + h.bz) / 2).applyMatrix4(look.body);
+      const { x, y, z } = _q;
+      if (R.room.at(x, y, z) < 0) {
+        const out = Math.max(...[[0, 0.17, 0], [0, 0.05, 0.155], [0, 0.05, -0.155], [0.14, 0.05, 0], [-0.14, 0.05, 0]].map(([a, b, c]) => (R.isWall(x + a, y + b, z + c) ? R.room.at(x + a, y + b, z + c) : 0)));
+        add(m.i, 'helmet out of roof', 'it', out);
+      }
+    }
     if (!m.gun) continue;
     let self = 0, part = '', veh = 0, vp = '';
     for (const p of m.gun) {
@@ -176,6 +191,21 @@ export function faults(look) {
       look.off(p, _o);
       if (-_o.hard > veh) (veh = -_o.hard), (vp = _o.part);
       if (-_o.soft - 0.03 > veh) (veh = -_o.soft - 0.03), (vp = 'cushion');
+    }
+    const roof = look.ride.shape.roof;
+    if (roof) {
+      const at = (p) => (_q.copy(p).applyMatrix4(look.body), roof.room.at(_q.x, _q.y, _q.z));
+      const c = m.zones.chest,
+        h = m.zones.head;
+      // (His head under it will do: beside the front seats it is open below.)
+      if (at(_p.set((c.ax + c.bx) / 2, c.ay, (c.az + c.bz) / 2)) < 0 || at(_p.set((h.ax + h.bx) / 2, (h.ay + h.by) / 2, (h.az + h.bz) / 2)) < 0) {
+        let out = 0;
+        for (const p of m.gun) {
+          const d = at(p);
+          if (d > -0.012 && d + 0.012 > out && roof.isWall(_q.x, _q.y, _q.z)) out = d + 0.012; // (clear of it by so much)
+        }
+        add(m.i, 'gun out of roof', 'its end', out);
+      }
     }
     add(m.i, 'gun in him', part, self);
     add(m.i, 'gun in vehicle', vp, veh);

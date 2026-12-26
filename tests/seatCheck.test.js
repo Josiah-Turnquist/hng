@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { Ride, RIDES } from '../tools/seatScene.mjs';
+import { Ride, RIDES, DRIVES } from '../tools/seatScene.mjs';
 import { checkRide, crew, total } from '../tools/seat_check.mjs';
 import { FINE } from '../tools/seatShape.mjs';
 import { CAR_SEATS } from '../src/vehicles/carSeats.js';
@@ -34,6 +34,22 @@ test('every seat of every vehicle, still, driving, turning and on bumps', () => 
     assert.ok(cm / n < PER_MAN, `${id}: ${(cm / n).toFixed(1)} cm of faults a man`);
   });
   assert.ok(all < ALL, `${all.toFixed(0)} cm in all`);
+});
+
+test('launchers, machine guns and tall rifles stay out of everybody, the car and its roof', () => {
+  const cm = (id, guns, seats) => {
+    const n = new Ride(id, []).v.seats.length;
+    const men = Array.from({ length: n }, (_, i) => (seats.includes(i) ? { army: ARMY[i % 3], cls: 'infantry', gun: guns[i % guns.length] } : null));
+    const f = checkRide(id, men, { drives: [DRIVES[0]] }).filter((x) => x.kind.startsWith('gun'));
+    return Math.max(0, ...f.map((x) => x.cm));
+  };
+  const TUBES = ['panzerschreck', 'bazooka_m1a1', 'panzerfaust60'];
+  for (const id of ['willys_mb', 'gaz67', 'kubelwagen', 'opel_blitz']) {
+    const seats = id === 'opel_blitz' ? [0, 1, 2, 3, 4, 8, 9] : [0, 1, 2, 3];
+    assert.ok(cm(id, TUBES, seats) < 5.5, `${id}, launchers`);
+    assert.ok(cm(id, ['mosin_9130', 'dp28', 'svt40', 'mg42'], seats) < 5.5, `${id}, long guns`);
+  }
+  for (const id of ['r75_sidecar', 'm72_sidecar', 'wla_sidecar']) assert.ok(cm(id, TUBES, [0, 1, 2]) < 7, `${id}, launchers`);
 });
 
 test('the drawn man stays by the seat the game has him in, and pitches and rolls with the car', () => {
