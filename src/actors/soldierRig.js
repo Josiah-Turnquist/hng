@@ -184,8 +184,8 @@ const SPREAD = { index: 0.1, middle: 0.02, ring: -0.06, pinky: -0.14 };
 // the cylinder crosses the hand (from the wrist; -0.083 at the finger roots, as
 // a grip is held, about -0.06 for a fore-end lying in the palm); cup: how far it
 // sinks into the palm's flesh.
-const WRAP = { thumb: new Map(), index: new Map(), middle: new Map(), ring: new Map(), pinky: new Map() };
-const FINGER_R = { thumb: 0.0095, index: 0.0088, middle: 0.009, ring: 0.0086, pinky: 0.0078 };
+const WRAP = { index: new Map(), middle: new Map(), ring: new Map(), pinky: new Map() };
+const FINGER_R = { index: 0.0088, middle: 0.009, ring: 0.0086, pinky: 0.0078 };
 function wrapAngles(name, r, cy = -0.083, cup = 0) {
   // (Kept once worked out, by its three sizes to half a millimetre, packed in one number.)
   const known = WRAP[name];
@@ -219,15 +219,6 @@ function wrapAngles(name, r, cy = -0.083, cup = 0) {
     }
     return best;
   };
-  if (name === 'thumb') {
-    // The thumb starts above the grip and reaches over it: its metacarpal
-    // turns until the base knuckle meets the grip, the last joints stay
-    // nearly straight along it. Angles from the thumb's own rest direction.
-    const a0 = Math.atan2(-(Pj[0] - M[0]), -(Pj[1] - M[1]));
-    const p1 = reach(M, L1, a0);
-    const p2 = reach(p1.p, L2, p1.a - 0.4);
-    return keep([Math.min(1.2, p1.a - a0), Math.max(-0.3, Math.min(0.9, p2.a - p1.a))]);
-  }
   const p1 = reach(M, L1, 0);
   const p2 = reach(p1.p, L2, p1.a);
   // The rigid middle + last phalanx is built straight: aim its tip at the
@@ -271,21 +262,21 @@ export function poseHand(pose, side, curl = 0.3, index = curl, thumb = curl, spr
     const sp = SPREAD[name] * (spread + 0.3 * (1 - cc));
     fingerRotations(side, cc * a1, cc * a2, sp, pose.q[b[0]], pose.q[b[1]]);
   }
-  // Thumb: reaches its tip by a small two-bone solve to a point over the
-  // fingers' middle joints on the far side of the grip (or of the fist).
-  const [t1, t2] = fb.thumb;
-  const T = wrap > 0 ? _ht.set(-(PALM_X + 2 * wrap) - 0.004, -0.072, -0.012) : _ht.set(-0.045, -0.104, -0.012);
-  // Along the cylinder: on its flank toward the wrist, 7 cm ahead of the hand.
-  if (wrap > 0 && thumbAlong) T.set(-(PALM_X + wrap - cup) - 0.2 * wrap, cy - 0.07 * tilt + wrap + 0.008, -0.07);
-  thumbIK(T, _tq1, _tq2);
-  const k = Math.min(1, thumb / (wrap > 0 ? 0.8 : 1));
-  _hq.identity().slerp(_tq1, k);
-  _hq2.identity().slerp(_tq2, k);
-  mirrorQ(side, _hq, pose.q[t1]);
-  mirrorQ(side, _hq2, pose.q[t2]);
+  // Thumb: from its rest beside the index finger to where it closes.
+  let k = thumb / PINCH_AT,
+    to = THUMB_PINCH;
+  if (wrap > 0) {
+    // Round a grip opposite the fingers, just ahead of them; or along a
+    // fore-end's near side, 7 cm ahead of the hand.
+    k = thumb / 0.8;
+    to = thumbAlong ? thumbReach(-(PALM_X + wrap - cup) - 0.2 * wrap, cy - 0.07 * tilt + wrap + 0.008, -0.07) : THUMB_ROUND;
+  }
+  k = Math.min(1, k);
+  const R = THUMB_REST;
+  thumbRotations(side, R[0] + (to[0] - R[0]) * k, R[1] + (to[1] - R[1]) * k, R[2] + (to[2] - R[2]) * k, pose.q[fb.thumb[0]], pose.q[fb.thumb[1]]);
 }
 // The fingers laid on a weapon as fitted to it (handFit.js): row has each
-// finger's bends and the thumb's tip; on: how far the shooting finger has gone
+// finger's bends and the thumb's three turns; on: how far the shooting finger has gone
 // from the frame to the trigger (0..1); w: how far the hand has closed on it
 // from the pose the fingers are in (1: all the way).
 const _fq = new THREE.Quaternion(),
@@ -315,42 +306,95 @@ export function poseFitted(pose, side, row, on = 0, w = 1) {
     closeTo(pose.q[b[0]], _fq, w);
     closeTo(pose.q[b[1]], _fq2, w);
   }
-  thumbIK(_ht.set(row[ROW.thumb], row[ROW.thumb + 1], row[ROW.thumb + 2]), _tq1, _tq2);
-  closeTo(pose.q[fb.thumb[0]], mirrorQ(side, _tq1, _fq), w);
-  closeTo(pose.q[fb.thumb[1]], mirrorQ(side, _tq2, _fq), w);
+  thumbRotations(side, row[ROW.thumb], row[ROW.thumb + 1], row[ROW.thumb + 2], _fq, _fq2);
+  closeTo(pose.q[fb.thumb[0]], _fq, w);
+  closeTo(pose.q[fb.thumb[1]], _fq2, w);
 }
-// Two-bone solve of the right thumb in the hand's frame: local rotations of
-// its two bones that put the tip at T, the base knuckle bulging out.
-const _ht = new THREE.Vector3(),
-  _tq1 = new THREE.Quaternion(),
-  _tq2 = new THREE.Quaternion();
+
+// ---------------------------------------------------------------------------
+// The thumb. It is told by three turns from where it lies at rest (rad), never
+// by a point its tip must be at: off (its root bone out of the palm's plane, away
+// from the palm), across (toward the little finger; less than 0: open, away from
+// the index) and bend (its other joint, a hinge). Any mix of two thumbs is then a
+// thumb as well, and THUMB keeps each turn to what a person's can do. (It was
+// placed by a two-bone solve to a point, the knuckle pushed out to the side: a
+// point near the wrist folded it double, and most of them were near.)
+const D = Math.PI / 180;
+export const THUMB = { off: [-13 * D, 42 * D], across: [-44 * D, 32 * D], bend: [-12 * D, 50 * D] };
+const inside = (x, [lo, hi]) => (x < lo ? lo : x > hi ? hi : x);
 const TH = HAND_JOINTS.thumb.map((p) => new THREE.Vector3(...p));
-const TH_L1 = TH[0].distanceTo(TH[1]),
-  TH_L2 = TH[1].distanceTo(TH[3]);
-const TH_POLE = new THREE.Vector3(0.45, 0.2, -0.87);
-export function thumbIK(T, q1, q2) {
-  const A = TH[0];
-  const d = _hv.copy(T).sub(A);
-  let dist = d.length();
-  dist = Math.min(TH_L1 + TH_L2 - 1e-4, Math.max(Math.abs(TH_L1 - TH_L2) + 1e-4, dist));
-  d.normalize();
-  const along = (TH_L1 * TH_L1 - TH_L2 * TH_L2 + dist * dist) / (2 * dist);
-  const h = Math.sqrt(Math.max(0, TH_L1 * TH_L1 - along * along));
-  const perp = _hv2.copy(TH_POLE).addScaledVector(d, -TH_POLE.dot(d)).normalize();
-  const E = _hv3.copy(A).addScaledVector(d, along).addScaledVector(perp, h);
-  q1.setFromUnitVectors(_hv4.copy(TH[1]).sub(A).normalize(), _hv2.copy(E).sub(A).normalize());
-  // Second bone: its rest direction carried by the first, onto E -> T.
-  const tip = _hv.multiplyScalar(dist).add(A); // (d itself: not needed any more)
-  const r0 = _hv4.copy(TH[3]).sub(TH[1]).applyQuaternion(q1).normalize();
-  _hq3.setFromUnitVectors(r0, _hv2.copy(tip).sub(E).normalize());
-  // Local to the first bone: q1^-1 * (qd * q1).
-  q2.copy(q1).invert().multiply(_hq3).multiply(q1);
+const TH_DIR = TH[1].clone().sub(TH[0]).normalize();
+// Its root bone's line in the palm's plane, and what it turns about to come off it.
+const TH_FLAT = new THREE.Vector3(0, TH_DIR.y, TH_DIR.z).normalize();
+const TH_OFF = new THREE.Vector3(0, -TH_FLAT.z, TH_FLAT.y);
+// The way its nail faces, and the hinge of its other joint (the tip goes over to the pad's side).
+const TH_NAIL = new THREE.Vector3(0.5, 0, -0.85);
+TH_NAIL.addScaledVector(TH_DIR, -TH_NAIL.dot(TH_DIR)).normalize();
+const TH_HINGE = new THREE.Vector3().crossVectors(TH_NAIL, TH_DIR);
+// As it comes off the palm it also turns about itself, its pad to face the fingers.
+const TH_TURN = 1.5;
+const turnedBy = (q, v, a) => {
+  const s = Math.sin(a / 2);
+  return q.set(v.x * s, v.y * s, v.z * s, Math.cos(a / 2));
+};
+export function thumbRotations(side, off, across, bend, q1, q2) {
+  off = inside(off, THUMB.off);
+  turnedBy(q1, TH_OFF, off).multiply(turnedBy(_tq, TH_DIR, -TH_TURN * Math.max(0, off)));
+  // (Then across: about x.)
+  const a = inside(across, THUMB.across) / 2;
+  q1.premultiply(_tq.set(-Math.sin(a), 0, 0, Math.cos(a)));
+  turnedBy(q2, TH_HINGE, inside(bend, THUMB.bend));
+  if (side < 0) {
+    mirrorQ(side, q1, q1);
+    mirrorQ(side, q2, q2);
+  }
 }
-const _hv = new THREE.Vector3(),
-  _hv2 = new THREE.Vector3(),
-  _hv3 = new THREE.Vector3(),
-  _hv4 = new THREE.Vector3(),
-  _hq3 = new THREE.Quaternion();
+// The three turns that bring its tip nearest to a point (the right hand's frame,
+// m): out of reach, it stops at the nearest it can get to. Kept once worked out,
+// by the point to half a millimetre.
+const REACHED = new Map();
+const _tq = new THREE.Quaternion(),
+  _tq1 = new THREE.Quaternion(),
+  _tq2 = new THREE.Quaternion(),
+  _ht = new THREE.Vector3(),
+  TH_L2 = TH[3].clone().sub(TH[1]),
+  TH_L1 = TH[1].clone().sub(TH[0]);
+function thumbReach(x, y, z) {
+  const key = ((Math.round(x * 2000) & 1023) << 20) | ((Math.round(y * 2000) & 1023) << 10) | (Math.round(z * 2000) & 1023);
+  const was = REACHED.get(key);
+  if (was) return was;
+  // (How far off the tip is, and a little for each turn away from rest.)
+  const cost = (a) => {
+    thumbRotations(1, a[0], a[1], a[2], _tq1, _tq2);
+    _ht.copy(TH_L2).applyQuaternion(_tq2).add(TH_L1).applyQuaternion(_tq1).add(TH[0]);
+    return Math.hypot(_ht.x - x, _ht.y - y, _ht.z - z) + 0.002 * (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+  };
+  const box = [THUMB.off, THUMB.across, THUMB.bend];
+  const a = [0.2, 0, 0.2];
+  let best = cost(a);
+  for (let step = 0.3; step > 0.004; step /= 2)
+    for (let again = 0; again < 12; again++) {
+      const had = best;
+      for (let i = 0; i < 3; i++)
+        for (const d of [step, -step]) {
+          const x0 = a[i];
+          a[i] = inside(x0 + d, box[i]);
+          const c = cost(a);
+          if (c < best) best = c;
+          else a[i] = x0;
+        }
+      if (best === had) break;
+    }
+  REACHED.set(key, a);
+  return a;
+}
+// With nothing to hold: beside the index finger; and closed on something small,
+// its tip against the side of the bent index (as on a key), where it is clear of
+// the fingers however far they are bent. PINCH_AT: how far closed it is then.
+const THUMB_REST = [0.02, -0.05, 0.05],
+  THUMB_PINCH = [25 * D, -7 * D, 13 * D],
+  THUMB_ROUND = [34 * D, -18 * D, 24 * D],
+  PINCH_AT = 0.62;
 // A rotation worked out for the right hand, for either hand.
 function mirrorQ(side, q, out) {
   return side < 0 ? out.set(q.x, -q.y, -q.z, q.w) : out.copy(q);

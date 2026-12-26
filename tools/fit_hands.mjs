@@ -4,6 +4,7 @@
 //
 //   node tools/fit_hands.mjs              all weapons
 //   node tools/fit_hands.mjs kar98k mp40  only these, the others kept
+//   THUMBS=1 node tools/fit_hands.mjs     the thumbs again, all else as it is
 //
 // The hands' way of holding (soldierArms.js) has the hand lying round a plain
 // cylinder. A real stock is not one. So for each weapon, and for each turn of
@@ -19,9 +20,9 @@ import { gunShape } from './gunShape.mjs';
 import { MODELS, buildGun } from '../src/weapons/models/index.js';
 import { WEAPONS } from '../src/weapons/defs.js';
 import { handMesh } from '../src/actors/handMesh.js';
-import { HAND_JOINTS, PALM_X, thumbIK } from '../src/actors/soldierRig.js';
+import { HAND_JOINTS, PALM_X, THUMB, thumbRotations } from '../src/actors/soldierRig.js';
 import { weaponInfo, handFromGun, SoldierArms, Xf } from '../src/actors/soldierArms.js';
-import { HOLD, encodeHold } from '../src/actors/handFit.js';
+import { HOLD, ROW, ROW_R, ROW_L, decode, encodeHold } from '../src/actors/handFit.js';
 
 const mats = new Proxy({}, { get: (t, k) => (t[k] ??= new THREE.MeshStandardMaterial()) });
 const FINGERS = ['index', 'middle', 'ring', 'pinky'];
@@ -84,14 +85,14 @@ function fingerMats(a1, a2, sp) {
 }
 const _m = new THREE.Matrix4(),
   _q1 = new THREE.Quaternion(),
-  _q2 = new THREE.Quaternion(),
-  _T = new THREE.Vector3();
+  _q2 = new THREE.Quaternion();
 const rows = (q) => {
   const e = _m.makeRotationFromQuaternion(q).elements;
   return [e[0], e[4], e[8], e[1], e[5], e[9], e[2], e[6], e[10]];
 };
-function thumbMats(x, y, z) {
-  thumbIK(_T.set(x, y, z), _q1, _q2);
+// The thumb by its three turns: off the palm, across it and bent.
+function thumbMats(off, across, bend) {
+  thumbRotations(1, off, across, bend, _q1, _q2);
   return [rows(_q1), rows(_q2)];
 }
 const mul = (R, x, y, z, o) => {
@@ -254,22 +255,97 @@ const nearest = (a, b) => {
   for (const p of a) for (const q of b) m = Math.min(m, Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]));
   return m * mm;
 };
-function fitThumb(X, S, want, lines, from) {
-  const cost = (p) => {
-    const m = thumbMats(p[0] / mm, p[1] / mm, p[2] / mm);
+// The thumb's three turns that lay it on the weapon, clear of the fingers, its
+// tip near the point wanted (mm; pull: how much that counts). It never leaves what a thumb can do, and of two
+// that lie as well the less bent is taken.
+const BOX = [THUMB.off, THUMB.across, THUMB.bend];
+function thumbCost(X, S, want, lines, { pull = 0.012, off = BOX[0], open = BOX[1][0], clear = 6 } = {}) {
+  return (p) => {
+    if (p[0] < off[0] || p[0] > off[1] || p[1] < open) return 1e6;
+    for (let i = 1; i < 3; i++) if (p[i] < BOX[i][0] || p[i] > BOX[i][1]) return 1e6;
+    const m = thumbMats(...p);
     const t = lay('thumb', m, X, S);
-    const apart = nearest(line('thumb', m), lines);
-    const far = Math.hypot(p[0] - want[0], p[1] - want[1], p[2] - want[2]);
-    return 6 * over(t.deep, DEEP) + 1.2 * t.gap * t.gap + 1.5 * t.off + 1.5 * over(16.5, apart) + 0.012 * far * far;
+    const L = line('thumb', m),
+      tip = L[L.length - 1];
+    const apart = nearest(L, lines);
+    const far = Math.hypot(tip[0] * mm - want[0], tip[1] * mm - want[1], tip[2] * mm - want[2]);
+    // (Its end in the flesh of the palm.)
+    let palm = 0;
+    for (const [x, y, z] of L.slice(3)) if (z > -0.026 && y > -0.088) palm = Math.max(palm, x * mm + 22);
+    return 6 * over(t.deep, DEEP) + 1.2 * t.gap * t.gap + 1.5 * t.off + clear * over(16.5, apart) + 6 * over(palm, 0) + pull * far * far + 6 * p[2] * p[2];
   };
+}
+function fitThumb(X, S, want, lines, from, opts = {}) {
+  const { near = 25, off = BOX[0], open = BOX[1][0] } = opts;
+  const cost = thumbCost(X, S, want, lines, opts);
+  // (Tried from all over, and rather near the thumb of the hold beside it, as
+  // the hand goes from one to the other.)
   let best = null;
   const starts = from ? [from] : [];
-  if (!from) for (const dx of [-25, 0, 25]) for (const dy of [-15, 10, 30]) for (const dz of [-20, 0]) starts.push([want[0] + dx, want[1] + dy, want[2] + dz]);
+  for (const o of [0, 0.35, 0.7]) for (const across of [-0.7, -0.35, 0, 0.35, 0.7]) for (const bend of [0.1, 0.6]) starts.push([Math.min(off[1], Math.max(off[0], o)), Math.max(open, across), bend]);
   for (const s of starts) {
-    const r = climb(s, [6, 6, 6], cost, 4);
+    const r = climb(s, [0.12, 0.12, 0.12], cost, 5);
+    if (from) r.cost += near * Math.hypot(...r.p.map((x, k) => x - from[k]));
     if (!best || r.cost < best.cost) best = r;
   }
   return best;
+}
+
+// The shooting hand's thumb belongs on the far side of the grip, opposite the
+// fingers. Where the metal behind a grip is in its way it lies along the near side
+// instead (never up over the back of a pistol's slide). One or the other for all the turns of the hand, as between two turns it
+// would go through the palm. ([far, near]: a fit, starting from the turn beside it.)
+// The support hand's the same: up over the wood, or low along its side.
+const twoWays = (X, S, want, lines, side) =>
+  (side > 0 ? [[20, 90], [-90, 4]] : [[14, 90], [-90, 14]]).map(([lo, hi]) => (from) => {
+    const D = Math.PI / 180;
+    const r = fitThumb(X, S, want, lines, from, { pull: side > 0 ? 0.03 : 0.012, near: 12, off: [Math.max(lo * D, BOX[0][0]), Math.min(hi * D, BOX[0][1])], open: side > 0 && lo > 0 ? -0.35 : BOX[1][0], clear: side > 0 ? 1.5 : 6 });
+    return { ...r, report: { ...lay('thumb', thumbMats(...r.p), X, S), pad: null } };
+  });
+function oneWay(right, order, turns) {
+  const mid = order[0];
+  const ways = [0, 1].map((w) => {
+    const out = [];
+    for (const i of order) out[i] = right[i].thumbs[w](out[i + (i > mid ? -1 : 1)]?.p || null);
+    // (The deepest it goes into the metal in the turns that are used.)
+    return { out, deep: Math.max(...out.slice(turns[0], turns[1] + 1).map((t) => t.report.deep)) };
+  });
+  const way = ways[0].deep < Math.max(4.4, ways[1].deep) ? ways[0] : ways[1];
+  for (const i of order) {
+    right[i].thumb = way.out[i].p;
+    right[i].report.thumb = way.out[i].report;
+  }
+}
+
+// The support hand slides and turns between the places it is fitted at, so its
+// thumb is also kept out of the metal half way from each to the next. between:
+// [{ of: the places it lies between, X }].
+function oneWayLeft(fits, before, between, S) {
+  const mean = (all) => [0, 1, 2].map((k) => all.reduce((a, p) => a + p[k], 0) / all.length);
+  const mid = (B, out) => 6 * over(lay('thumb', thumbMats(...mean(B.of.map((i) => out[i]))), B.X, S).deep, DEEP);
+  const near = fits.map((F, i) => between.filter((B) => B.of.includes(i)));
+  const ways = [0, 1].map((w) => {
+    const out = [];
+    for (let i = 0; i < fits.length; i++) out[i] = fits[i].thumbs[w](out[before(i)]?.p || null);
+    const P = out.map((t) => t.p);
+    for (let again = 0; again < 3; again++)
+      for (let i = 0; i < P.length; i++) {
+        const cost = (p) => {
+          let c = fits[i].cost1(p);
+          if (c > 1e5) return c;
+          P[i] = p;
+          for (const B of near[i]) c += mid(B, P);
+          return c;
+        };
+        P[i] = climb(P[i], [0.12, 0.12, 0.12], cost, 4).p;
+      }
+    return { P, cost: P.reduce((a, p, i) => a + fits[i].cost1(p), 0) + between.reduce((a, B) => a + mid(B, P), 0) };
+  });
+  const { P } = ways[0].cost < ways[1].cost ? ways[0] : ways[1];
+  fits.forEach((F, i) => {
+    F.thumb = P[i];
+    F.report.thumb = { ...lay('thumb', thumbMats(...P[i]), F.X, S), pad: null };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -325,9 +401,29 @@ function fitIndex(spots, X, S, on, from) {
 
 const SHIFT = 60; // the furthest a hand is moved off its plain place (mm)
 // One hold: the hand's shift and its fingers. from: a hold near it already fitted.
-function fitHold(S, H, side, { spots, want, from, slack = [8, 6], indexOn = false }) {
+// row: this hold as it was fitted before, of which only the thumb is fitted again.
+function fitHold(S, H, side, { spots, want, from, slack = [8, 6], indexOn = false, row = null }) {
   const kinds = spots ? ['middle', 'ring', 'pinky'] : FINGERS;
   const fist = !!spots;
+  if (row) {
+    const two = (o) => [row[o], row[o + 1]];
+    const three = (o) => [row[o], row[o + 1], row[o + 2]];
+    const fit = { shift: [0, 1, 2].map((k) => row[k] * mm), fingers: { middle: two(ROW.middle), ring: two(ROW.ring), pinky: two(ROW.pinky) } };
+    if (side < 0) fit.fingers.index = two(ROW.index);
+    else (fit.along = three(ROW.index)), (fit.on = three(ROW.on));
+    const X = placed(H, side, fit.shift);
+    const lines = [];
+    for (const f of ['middle', 'ring', 'pinky']) lines.push(...line(f, fingerMats(...fit.fingers[f], 0)));
+    lines.push(...line('index', fingerMats(...(side < 0 ? [...fit.fingers.index, 0] : fit.along))));
+    if (side > 0) lines.push(...line('index', fingerMats(...fit.on)));
+    fit.thumb = fitThumb(X, S, want, lines, from ? from.thumb : null).p;
+    fit.thumbs = twoWays(X, S, want, lines, side);
+    fit.cost1 = thumbCost(X, S, want, lines);
+    fit.X = X;
+    fit.report = { thumb: { ...lay('thumb', thumbMats(...fit.thumb), X, S), pad: null } };
+    fit.palm = palmOn(X, S);
+    return fit;
+  }
   // The palm first: out along the way it faces until it touches.
   let sx = from ? from.shift[0] : 45;
   if (!from) while (sx > -SHIFT && palmOn(placed(H, side, [sx, 0, 0]), S).deep < 0.5) sx -= 1;
@@ -336,6 +432,7 @@ function fitHold(S, H, side, { spots, want, from, slack = [8, 6], indexOn = fals
   const trig = spots ? (from ? from.on : fitIndex(spots, placed(H, side, [sx, 0, 0]), S, true).p) : null;
   const now = { ...start };
   let on = trig;
+  let lie = null; // (the thumb lying along the near side, or on the far one)
   const cost = (s) => {
     if (Math.abs(s[1]) > slack[0] || Math.abs(s[2]) > slack[1] || Math.abs(s[0]) > SHIFT) return 1e6;
     const X = placed(H, side, s);
@@ -350,6 +447,17 @@ function fitHold(S, H, side, { spots, want, from, slack = [8, 6], indexOn = fals
       const r = climb(on, [0.08, 0.08, 0.05], (q) => indexCost(spots, q, X, S), 2);
       on = r.p;
       c += 0.6 * r.cost;
+    }
+    if (spots) {
+      // (Room for the thumb as well, on one side or the other: the shooting hand's.)
+      lie ||= [[0.6, 0, 0], [-0.1, 0, 0.3]];
+      let least = Infinity;
+      lie = lie.map((p) => {
+        const t = climb(p, [0.1, 0.1, 0.1], (q) => (q.some((a, i) => a < BOX[i][0] || a > BOX[i][1]) ? 1e6 : over(lay('thumb', thumbMats(...q), X, S).deep, 3)), 2);
+        least = Math.min(least, t.cost);
+        return t.p;
+      });
+      c += 3 * least;
     }
     return c;
   };
@@ -369,15 +477,14 @@ function fitHold(S, H, side, { spots, want, from, slack = [8, 6], indexOn = fals
     lines.push(...line('index', fingerMats(...fit.along)));
   } else if (indexOn) fit.on = fit.along = [...fit.fingers.index, 0];
   fit.thumb = fitThumb(X, S, want, lines, from ? from.thumb : null).p;
-  if (from) {
-    const fresh = fitThumb(X, S, want, lines, null);
-    if (Math.hypot(...fresh.p.map((x, k) => x - fit.thumb[k])) < 8) fit.thumb = fresh.p;
-  }
+  fit.thumbs = twoWays(X, S, want, lines, side);
+  fit.cost1 = thumbCost(X, S, want, lines);
+  fit.X = X;
   // What it came to, for the report.
   fit.palm = palmOn(X, S);
   fit.report = {};
   for (const f of kinds) fit.report[f] = { ...lay(f, fingerMats(...fit.fingers[f], 0), X, S), pad: null };
-  fit.report.thumb = { ...lay('thumb', thumbMats(...fit.thumb.map((x) => x / mm)), X, S), pad: null };
+  fit.report.thumb = { ...lay('thumb', thumbMats(...fit.thumb), X, S), pad: null };
   if (spots) {
     const t = lay('index', fingerMats(...fit.on), X, S);
     fit.ahead = (spots.z - t.pad[2]) * mm; // (its pad ahead of the trigger, on it)
@@ -400,7 +507,9 @@ function indexCost(spots, [a1, a2, sp], X, S) {
 const KIND = { atRifle: 'lmg', smg: 'smg', lmg: 'lmg', pistol: 'pistol', revolver: 'pistol', launcher: 'launcher', grenade: 'grenade', melee: 'melee', binoculars: 'binoculars' };
 const arms = SoldierArms.prototype;
 
-export function fitWeapon(id, gun = buildGun(id, mats), log = () => {}) {
+// was: the holds it has now (handHolds.js), to fit only the thumbs again.
+export function fitWeapon(id, gun = buildGun(id, mats), log = () => {}, was = null) {
+  const rowOf = (k, i) => (was ? decode(was[k]).subarray(i * (k === 'R' ? ROW_R : ROW_L), (i + 1) * (k === 'R' ? ROW_R : ROW_L)) : null);
   const kind = KIND[WEAPONS[id]?.type] || 'rifle';
   const info = weaponInfo(gun.root, kind, { fitted: false });
   const an = info.anchors;
@@ -429,16 +538,18 @@ export function fitWeapon(id, gun = buildGun(id, mats), log = () => {}) {
   for (const i of order) {
     handFromGun(G, info.qHG, info.tHG, H);
     arms._rollAboutGrip.call({ info }, H, G, HOLD.rolls[i]);
-    right[i] = fitHold(S, H, 1, { spots, want: wantR, from: right[i + (i > mid ? -1 : 1)] || null, slack: [12, 36], indexOn: true });
-    if (!spots) right[i].on = right[i].along = [...right[i].fingers.index, 0];
+    right[i] = fitHold(S, H, 1, { spots, want: wantR, from: right[i + (i > mid ? -1 : 1)] || null, slack: [12, 36], indexOn: true, row: rowOf('R', i) });
+    if (!spots && !was) right[i].on = right[i].along = [...right[i].fingers.index, 0];
   }
+  oneWay(right, order, was ? was.turn : [mid - 2, mid + 1]);
   out.R = right;
   // How far round either way the hand still holds it well: the palm and the
   // thumb out of the metal, the trigger in reach (not past it) and the finger straight along
   // the frame at least about as far as it.
   const good = (F) => F.palm.deep < 3.5 && F.report.thumb.deep < 3.5 && F.report.thumb.gap < 4 && (!spots || (F.report.on.gap < Math.max(6.5, right[mid].report.on.gap + 2) && F.ahead < Math.max(10.5, right[mid].ahead + 1.7) && F.behind < 20));
   out.turn = [mid, mid];
-  for (const [e, d] of [[0, -1], [1, 1]]) while (right[out.turn[e] + d] && good(right[out.turn[e] + d])) out.turn[e] += d;
+  if (was) out.turn = was.turn;
+  else for (const [e, d] of [[0, -1], [1, 1]]) while (right[out.turn[e] + d] && good(right[out.turn[e] + d])) out.turn[e] += d;
   log(`${id} right`, [`turns ${out.turn} behind ${right.map((F) => (F.behind ?? 0).toFixed(0))} ahead ${right.map((F) => (F.ahead ?? 0).toFixed(0))} bent ${right.map((F) => F.fingers.middle[0] + F.fingers.middle[1]).map((x) => x.toFixed(1))}`, ...right.map(say)]);
   // The left hand.
   const left = (h, key) => {
@@ -454,7 +565,8 @@ export function fitWeapon(id, gun = buildGun(id, mats), log = () => {}) {
     const at = (t, a, back) => arms._holdXf(h, h.th[0] + ((h.th[1] - h.th[0]) * t) / (T - 1), h.al[0] + ((h.al[1] - h.al[0]) * a) / (A - 1), back, H);
     // How far back it may slide: up to where the magazine or the trigger guard
     // would come through the hand that fits further out.
-    if (h.slide > 0) {
+    if (was && was[key] !== undefined) out[key] = len = was[key];
+    else if (h.slide > 0) {
       let free = len;
       for (const [t, a] of [[0, 0], [0, A - 1], [T - 1, 0], [T - 1, A - 1]]) {
         const F = fitHold(SL, at(t, a, 0), -1, { want: want(h.al[2]), from: null });
@@ -470,13 +582,28 @@ export function fitWeapon(id, gun = buildGun(id, mats), log = () => {}) {
     }
     const L = h.slide > 0 && len > 0.008 ? HOLD.slides : 1;
     const fits = [];
+    // (Each from the one beside it.)
+    const before = (i) => (i % A ? i - 1 : i % (T * A) ? i - A : i - T * A);
     for (let l = 0; l < L; l++)
       for (let t = 0; t < T; t++)
         for (let a = 0; a < A; a++) {
           at(t, a, L > 1 ? (len * l) / (L - 1) : 0);
-          const from = fits[l * T * A + t * A + a - 1] && a ? fits[l * T * A + t * A + a - 1] : t ? fits[l * T * A + (t - 1) * A + a] : l ? fits[(l - 1) * T * A + a] : null;
-          fits.push(fitHold(SL, H, -1, { want: want(h.al[0] + ((h.al[1] - h.al[0]) * a) / (A - 1)), from }));
+          const from = fits[before(fits.length)] || null;
+          fits.push(fitHold(SL, H, -1, { want: want(h.al[0] + ((h.al[1] - h.al[0]) * a) / (A - 1)), from, row: rowOf(key === 'slide' ? 'L' : 'F', fits.length) }));
         }
+    const between = [];
+    const back = (l) => (L > 1 ? (len * l) / (L - 1) : 0);
+    for (let l = 0; l < L; l++)
+      for (let t = 0; t < T; t++)
+        for (let a = 0; a < A; a++)
+          for (const [dl, dt, da] of [[0, 0, 1], [0, 1, 0], [0, 1, 1], [1, 0, 0]]) {
+            if (l + dl >= L || t + dt >= T || a + da >= A) continue;
+            const of = [];
+            for (let i = 0; i <= dl; i++) for (let j = 0; j <= dt; j++) for (let k = 0; k <= da; k++) of.push((l + i) * T * A + (t + j) * A + a + k);
+            at(t + dt / 2, a + da / 2, (back(l) + back(l + dl)) / 2);
+            between.push({ of, X: placed(H, -1, [0, 1, 2].map((k) => of.reduce((s, i) => s + fits[i].shift[k], 0) / of.length)) });
+          }
+    oneWayLeft(fits, before, between, SL);
     return fits;
   };
   if (info.hold) (out.L = left(info.hold, 'slide')), log(`${id} left`, [`slides back ${out.slide}`, ...out.L.map(say)]);
@@ -486,7 +613,7 @@ export function fitWeapon(id, gun = buildGun(id, mats), log = () => {}) {
     handFromGun(G, info.qLG, info.tLG, H);
     const c = an.gripL;
     const SL = gunShape(gun, ...around(c, [-0.12, -0.14, -0.14], [0.12, 0.14, 0.14]), 0.002, { tube, extra: kind === 'pistol' && c.z > 0 ? [handSkin(right, info)] : [] });
-    out.V = [fitHold(SL, H, -1, { want: [-(PALM_X + info.vertRadius) * mm - 10, -70, -45], from: null, slack: [14, 14] })];
+    out.V = [fitHold(SL, H, -1, { want: [-(PALM_X + info.vertRadius) * mm - 10, -70, -45], from: null, slack: [14, 14], row: rowOf('V', 0) })];
     log(`${id} left, upright`, out.V.map(say));
   }
   return out;
@@ -496,7 +623,7 @@ function handSkin(right, info) {
   const F = right[HOLD.rolls.indexOf(0)];
   const H = handFromGun(new Xf(), info.qHG, info.tHG, new Xf());
   const X = placed(H, 1, F.shift);
-  const R = { thumb: thumbMats(...F.thumb.map((x) => x / mm)), index: fingerMats(...F.on) };
+  const R = { thumb: thumbMats(...F.thumb), index: fingerMats(...F.on) };
   for (const f of ['middle', 'ring', 'pinky']) R[f] = fingerMats(...F.fingers[f], 0);
   const P = new Float32Array(M.count * 3);
   for (let i = 0; i < M.count; i++) {
@@ -528,20 +655,22 @@ const say = (F) => `shift ${F.shift.map(f0)} palm ${f0(F.palm.deep)}/${f0(F.palm
 function sameAs(a, b) {
   for (const k of ['R', 'L', 'F', 'V']) {
     if (!a[k] !== !b[k] || (a[k] && a[k].length !== b[k].length)) return false;
-    if (a[k]) for (let i = 0; i < a[k].length; i++) for (let j = 0; j < 3; j++) if (Math.abs(a[k][i].shift[j] - b[k][i].shift[j]) > 0.01 || Math.abs(a[k][i].thumb[j] - b[k][i].thumb[j]) > 0.01) return false;
+    if (a[k]) for (let i = 0; i < a[k].length; i++) for (let j = 0; j < 3; j++) if (Math.abs(a[k][i].shift[j] - b[k][i].shift[j]) > 0.01 || Math.abs(a[k][i].thumb[j] - b[k][i].thumb[j]) > 0.001) return false;
   }
   return true;
 }
 
 if (process.argv[1]?.endsWith('fit_hands.mjs')) {
   const file = new URL('../src/actors/handHolds.js', import.meta.url);
-  const quiet = !process.env.VERBOSE;
+  const quiet = !process.env.VERBOSE,
+    thumbs = !!process.env.THUMBS; // (only the thumbs)
   const want = process.argv.slice(2);
   const { HOLDS } = existsSync(file) ? await import(file) : { HOLDS: {} };
   const ids = want.length ? want : Object.keys(MODELS).filter((id) => WEAPONS[id] && !['firstaid', 'medkit', 'wrench'].includes(WEAPONS[id].type)).concat('m1_garand_downloaded');
-  const done = want.length ? { ...HOLDS } : {};
+  const done = want.length || thumbs ? { ...HOLDS } : {};
   const kept = [];
   for (const id of ids) {
+    if (thumbs && typeof HOLDS[id] !== 'object') continue; // (held as another one is)
     const t = performance.now();
     let gun;
     if (id === 'm1_garand_downloaded') {
@@ -551,8 +680,8 @@ if (process.argv[1]?.endsWith('fit_hands.mjs')) {
       if (!(await loadDownloadedGarand(['m1_garand_rookieray.glb']))) throw new Error('no downloaded Garand');
       gun = buildDownloadedGarand();
     }
-    const fit = fitWeapon(id, gun, quiet ? undefined : (n, s) => console.log(n + '\n  ' + s.join('\n  ')));
-    const twin = kept.find(([, f]) => sameAs(f, fit));
+    const fit = fitWeapon(id, gun, quiet ? undefined : (n, s) => console.log(n + '\n  ' + s.join('\n  ')), thumbs ? HOLDS[id] : null);
+    const twin = !thumbs && kept.find(([, f]) => sameAs(f, fit));
     if (twin) done[id] = twin[0];
     else {
       kept.push([id, fit]);

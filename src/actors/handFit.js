@@ -5,7 +5,8 @@
 // A fit is given for a few turns of the hand round what it holds; between them
 // it is mixed. Each is a row of numbers: where the hand lies off its plain
 // place (its own frame, m: out of the palm, up toward the wrist, away from the
-// thumb), each finger's two bends (rad) and the thumb's tip (its own frame, m).
+// thumb), each finger's two bends (rad) and the thumb's three turns (rad:
+// soldierRig.js thumbRotations).
 import { HOLDS } from './handHolds.js';
 
 export const HOLD = {
@@ -14,7 +15,7 @@ export const HOLD = {
   al: 3, // turns along it,
   slides: 3, // and places along it, back from its anchor
 };
-// The numbers in a row: [0..2] the shift, [3..5] the thumb's tip, then the
+// The numbers in a row: [0..2] the shift, [3..5] the thumb's turns, then the
 // middle, ring and little finger's bends, then the index: two bends and its
 // spread (the shooting hand: along the frame, then the same on the trigger).
 export const ROW = { shift: 0, thumb: 3, middle: 6, ring: 8, pinky: 10, index: 12, on: 15 };
@@ -33,7 +34,7 @@ export function encodeHold(fit) {
     const n = [];
     for (const F of fit[k]) {
       const f = F.fingers;
-      const row = [...F.shift.map((x) => x / 1000), ...F.thumb.map((x) => x / 1000), ...f.middle, ...f.ring, ...f.pinky];
+      const row = [...F.shift.map((x) => x / 1000), ...F.thumb, ...f.middle, ...f.ring, ...f.pinky];
       if (k === 'R') row.push(...F.along, ...F.on);
       else row.push(...f.index, 0);
       n.push(...row.map((x) => Math.round(x / UNIT)));
@@ -43,7 +44,7 @@ export function encodeHold(fit) {
   }
   return out;
 }
-function decode(s) {
+export function decode(s) {
   const bin = atob(s);
   const b = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
