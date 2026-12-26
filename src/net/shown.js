@@ -74,9 +74,13 @@ export class Shown {
     const dx = nb.x - na.x,
       dy = (nb.y || 0) - (na.y || 0),
       dz = nb.z - na.z;
-    // Put somewhere new between the two (a respawn, out of a seat): he is
-    // there at once, standing, not flown across at thousands of meters a second.
-    const jumped = dx * dx + dy * dy + dz * dz > JUMP * JUMP;
+    // Put somewhere new between the two (a respawn, into or out of a seat): he
+    // is there at once, standing, not flown across at thousands of meters a
+    // second. (The step from a seat to the ground beside it is short, but it is
+    // not his speed either: carried on with it when the next snapshot came late,
+    // he was shown up to a third of a meter past where he got out. How he gets
+    // from the seat to the ground is drawn by vehicles/mount.js.)
+    const jumped = (na.vehicle || 0) !== (nb.vehicle || 0) || dx * dx + dy * dy + dz * dz > JUMP * JUMP;
     let x = nb.x,
       y = nb.y || 0,
       z = nb.z,

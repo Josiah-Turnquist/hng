@@ -108,3 +108,61 @@ test('a man put somewhere new (a respawn) is there at once, and his legs are not
   assert.deepEqual([body.vx, body.vz], [0, 0]);
   assert.ok(Math.abs(body.x - 0.3) < 1e-9, 'but he is shown where he is');
 });
+
+// A man sits still in a car, gets out 1.6 m to its side and stands there. How
+// far past that place he is shown at the most, and how fast his legs were told he went.
+function getsOut({ spread = 25, stall = 120 } = {}) {
+  let seed = 11;
+  const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+  const snaps = [];
+  let hold = 0;
+  for (let tick = 0; tick < 60 * 12; tick += 2) {
+    const t = tick / 60;
+    if (rnd() < 1 / 30) hold = stall / 1000;
+    const sent = t + hold;
+    hold = Math.max(0, hold - 0.03);
+    // (Out for the first half of each second from 4 s on, then in again.)
+    const out = t >= 4 && t % 1 < 0.5;
+    snaps.push({ time: Math.round(t * 1000) / 1000, x: out ? 1.6 : 0, y: 0, z: 0, vehicle: out ? 0 : 7, arrive: sent + 0.04 + (spread / 1000) * -Math.log(1 - rnd() * 0.98) * 0.6 });
+  }
+  snaps.sort((a, b) => a.arrive - b.arrive);
+  const shown = new Shown();
+  const got = [];
+  const body = {};
+  let wall = 0,
+    k = 0,
+    past = 0,
+    legs = 0;
+  while (wall < 11.5) {
+    const dt = 1 / 60 + (rnd() - 0.5) * 0.004;
+    wall += dt;
+    while (k < snaps.length && snaps[k].arrive <= wall) {
+      const s = snaps[k++];
+      if (got.length && s.time <= got[got.length - 1].time) continue;
+      got.push(s);
+      if (got.length > 30) got.shift();
+      shown.arrived(s.time, wall);
+    }
+    if (!got.length) continue;
+    const at = shown.at(got, dt);
+    shown.place(body, at.a, at.b, at);
+    past = Math.max(past, body.x - 1.6, -body.x);
+    legs = Math.max(legs, Math.hypot(body.vx, body.vz));
+  }
+  return { past, legs };
+}
+
+test('a man getting out of a vehicle is shown where he got out, not carried on past it', () => {
+  for (const net of [
+    { spread: 8, stall: 0 },
+    { spread: 25, stall: 120 },
+    { spread: 60, stall: 250 },
+  ]) {
+    const r = getsOut(net);
+    const name = `${net.spread} ms late, held up ${net.stall} ms`;
+    // (Before: the step from seat to ground was read as his speed, and when the
+    // next snapshot came late he was carried on with it, up to 4 m past his place.)
+    assert.ok(r.past < 0.01, `${name}: ${r.past.toFixed(2)} m past his place`);
+    assert.equal(r.legs, 0, `${name}: his legs were told ${r.legs.toFixed(1)} m/s`);
+  }
+});

@@ -697,8 +697,9 @@ export class OnlineBattle {
         if (!nb.alive) s.deathTime = 5; // (fallen while out of sight: lying there)
       }
       // Where he is, and his speed for the walking and running of his legs.
-      this.shown.place(bd, na, nb, at);
-      bd.yaw = lerpAngle(na.yaw, nb.yaw, t);
+      const put = this.shown.place(bd, na, nb, at);
+      // (Put somewhere new, or out of a seat: he faces as he does there, too.)
+      bd.yaw = put ? nb.yaw : lerpAngle(na.yaw, nb.yaw, t);
       s.yaw = bd.yaw;
       s.pitch = lerp(na.pitch, nb.pitch, t);
       if (!s.alive && nb.alive) {
