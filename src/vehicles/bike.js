@@ -1817,7 +1817,8 @@ export class Bike extends Vehicle {
     this.px = ox + (this.cx * cyw + this.cz * syw);
     this.pz = oz + (-this.cx * syw + this.cz * cyw);
     // The wheels roll with the ground.
-    for (const w of this.wheels) w.spin = u / w.radius;
+    // (In a turn the sidecar's wheel rolls less far or further, and the front one further.)
+    for (const w of this.wheels) w.spin = (u + (w === this.wS ? this.yawRate * (this.partPivots?.wheelS?.x ?? 0) : 0)) / (w === this.wF ? Math.cos(this.steerG) : 1) / w.radius;
     // The bars: the steer that gives the turn it makes (a single track rolls
     // where its front wheel points), held as it is when too slow to tell.
     const rider = this.occupants[0];

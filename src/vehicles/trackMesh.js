@@ -81,6 +81,12 @@ export class TrackRenderer {
     for (const list of this.wheels) list.sort((a, b) => a.model.z - b.model.z);
     this.work = this.path.map(() => [0, 0]);
     this.cum = new Float32Array(this.path.length + 1);
+    // How far along the path the first link of each side is, and the track's run
+    // when it was last put there. (Taken from the whole run each time, modulo a
+    // length that changes a little as the springs work, the links of a tank that
+    // had come a few kilometres jumped about under it.)
+    this.off = [0, 0];
+    this.ran = [0, 0];
   }
 
   update(v) {
@@ -96,7 +102,8 @@ export class TrackRenderer {
       }
       const total = cum[n];
       const spacing = total / this.count;
-      let off = ((v.trackDist[side] * this.dirSign) % total) + total;
+      const off = (this.off[side] = (((this.off[side] + (v.trackDist[side] - this.ran[side]) * this.dirSign) % total) + total) % total);
+      this.ran[side] = v.trackDist[side];
       const mesh = this.meshes[side];
       const x = (side === 0 ? -1 : 1) * this.offsetX;
       let seg = 0;

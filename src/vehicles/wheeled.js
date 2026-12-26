@@ -70,6 +70,9 @@ export class WheeledVehicle extends Vehicle {
         this.samples.push({ p: new THREE.Vector3(ex, 0.5 - cy, ez), r: 0.25 });
         this.samples.push({ p: new THREE.Vector3(ex * 0.95, 1.0 - cy, ez * 0.95), r: 0.3 });
       }
+    // The tires as drawn, a little smaller than the wheels that carry it on some:
+    // drawn that much lower, to stand on the ground, and turning that much quicker.
+    this.tireR = Math.min(r, model.meta?.wheelRadius || r);
     this.wheelSpin = 0;
     this.clutchSlip = 0;
     this.setupArmor();
@@ -235,7 +238,6 @@ export class WheeledVehicle extends Vehicle {
     const real = Math.atan(Math.tan(Math.abs(a)) * TURN_CIRCLE);
     this.steer = clamp((-Math.sign(a) * real) / (d.steerMax || 0.6), -1, 1);
     for (const w of this.wheels) {
-      w.spin = u / w.radius;
       let steerAngle = 0;
       if (w.steer && Math.abs(a) > 1e-4) {
         const R = d.wheelbase / Math.tan(Math.abs(a));
@@ -243,6 +245,8 @@ export class WheeledVehicle extends Vehicle {
         steerAngle = Math.sign(a) * Math.atan(d.wheelbase / (R + (inner ? -1 : 1) * (d.track / 2)));
       }
       w.steerAngle = steerAngle;
+      // (In a turn the outer wheels roll further than the inner ones.)
+      w.spin = (u + this.yawRate * w.model.x) / Math.cos(steerAngle) / w.radius;
     }
     this.wheelSpin = u / d.wheelRadius;
   }
@@ -251,10 +255,10 @@ export class WheeledVehicle extends Vehicle {
     if (super.syncModel() === false) return;
     for (const w of this.wheels) {
       if (!w.part) continue;
-      w.angle += w.spin * dt;
+      w.angle += (w.spin * dt * w.radius) / this.tireR;
       // Suspension travel moves the wheel up and down relative to the body.
       const travel = w.compression - w.droop;
-      w.part.position.set(w.model.x, w.model.y + clamp(travel, -w.droop, w.bump + 0.05), w.model.z);
+      w.part.position.set(w.model.x, w.model.y + clamp(travel, -w.droop, w.bump + 0.05) - (w.radius - this.tireR), w.model.z);
       w.part.rotation.set(-w.angle, w.steerAngle, 0, 'YXZ');
     }
     const sw = this.model.parts?.steeringWheel;

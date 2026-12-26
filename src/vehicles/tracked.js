@@ -19,6 +19,7 @@ import { Vehicle } from './vehicle.js';
 import { SHELLS, isHE } from './defs.js';
 import { clamp, approach, DEG, wrapAngle, gaussRandom } from '../core/math.js';
 import { solveZero } from '../ballistics/solver.js';
+import { GunRecoil } from './gunRecoil.js';
 
 // How the tanks handle, asked for by the players on top of the real figures:
 // heavy machines. Every tank tops out at TANK_TOP; they pick up speed nearer
@@ -43,12 +44,16 @@ export function turnRateOf(def) {
 
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
+const _v3 = new THREE.Vector3();
 const _fwd = new THREE.Vector3();
 const _vel = new THREE.Vector3();
 const _wr = new THREE.Vector3();
 const _wf = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _m = new THREE.Matrix4();
+
+// What rides on the gun (vehicle.js ANCHOR_PART).
+const ON_GUN = new Set(['muzzle', 'coaxMuzzle']);
 
 export class TrackedVehicle extends Vehicle {
   constructor(game, def, model, x, z, yaw) {
@@ -137,6 +142,9 @@ export class TrackedVehicle extends Vehicle {
     this.bowMg = new MountedGun(def.bowMg);
     this.bowAim = { yaw: 0, pitch: 0 };
     this.recoil = 0;
+    // (How the barrel is seen to run back: only where there is a screen.)
+    const muzzle = model.anchors?.muzzle;
+    this.gunRecoil = parts.gun && muzzle && !game.headless ? new GunRecoil(parts.gun, muzzle.z - this.partPivots.gun.z, model.meta?.gun?.caliber < 50) : null;
     this.setupArmor();
     this.setupProxies();
     this.setSightRange(this.sightRange);
@@ -147,8 +155,13 @@ export class TrackedVehicle extends Vehicle {
   // his whole view a foot backwards and forwards again.)
   anchorWorld(name, out = new THREE.Vector3()) {
     const p = super.anchorWorld(name, out);
-    if (p && name === 'gunnerEye' && this.gunBack > 0 && (this.model.meta?.anchorParts?.gunnerEye ?? 'gun') === 'gun') p.addScaledVector(this.boreDir(_fwd), this.gunBack);
-    return p;
+    if (!p || !(this.gunBack > 0)) return p;
+    const eye = name === 'gunnerEye';
+    if (eye ? (this.model.meta?.anchorParts?.gunnerEye ?? 'gun') !== 'gun' : !ON_GUN.has(name)) return p;
+    // (Drawn, the shield stays where it is and only the barrel runs back: the
+    // machine gun beside it still shoots from where it always did.)
+    if (this.gunRecoil) return eye ? p : p.addScaledVector(this.boreDir(_fwd), -this.gunBack);
+    return eye ? p.addScaledVector(this.boreDir(_fwd), this.gunBack) : p;
   }
 
   _hullYaw() {
@@ -496,6 +509,8 @@ export class TrackedVehicle extends Vehicle {
     }
     const u = this.followSpeed,
       turn = this.yawRate * this._halfTrack;
+    // (Its gun was heard to fire, net/online.js: it comes to rest as in step.)
+    this.recoil = Math.max(0, this.recoil - dt * 2.5);
     this.trackSpeed[0] = u - turn;
     this.trackSpeed[1] = u + turn;
     for (let i = 0; i < 2; i++) this.trackDist[i] += this.trackSpeed[i] * dt;
@@ -687,34 +702,52 @@ export class TrackedVehicle extends Vehicle {
   syncModel(dt = 0) {
     if (super.syncModel() === false) return;
     const parts = this.model.parts || {};
+    let platesDone = false;
     if (parts.turret) parts.turret.rotation.y = this.turretYaw;
     if (parts.gun) {
       parts.gun.rotation.x = this.gunElev;
       // The barrel runs back in its cradle when it fires.
       const back = this.recoil > 0.5 ? (this.recoil - 0.5) * 2 * 0.3 : 0;
       this.gunBack = back;
-      const piv = this.partPivots.gun.clone().sub(this.partPivots.turret);
+      const piv = _v3.copy(this.partPivots.gun).sub(this.partPivots.turret);
       parts.gun.position.copy(piv).add(_v.set(0, Math.sin(this.gunElev), -Math.cos(this.gunElev)).multiplyScalar(-back));
+      const R = this.gunRecoil;
+      if (R) {
+        if (this.recoil > (this._recoilWas ?? 0)) R.fired();
+        this._recoilWas = this.recoil;
+        if (back > 0) {
+          // (The plates of the shield go back with it as they always did, but it is
+          // drawn where it stands: see anchorWorld.)
+          this.model.root.updateMatrixWorld(true);
+          this.updateArmor();
+          platesDone = true;
+          parts.gun.position.copy(piv);
+        }
+        R.update(dt);
+      }
     }
     // Road wheels follow the suspension and spin with the track.
     for (const w of this.wheels) {
       if (!w.part) continue;
       const travel = clamp(w.compression - w.droop, -w.droop, w.bump + 0.05);
       w.part.position.set(w.model.x, w.model.y + travel, w.model.z);
-      w.part.rotation.x = -this.trackDist[w.track] / w.radius;
+      w.part.rotation.x = -this.trackDist[w.track] / this.def.roadWheelRadius;
     }
-    for (const [name, i, rad] of [
-      ['sprocketL', 0, this.def.sprocketRadius],
-      ['sprocketR', 1, this.def.sprocketRadius],
-      ['idlerL', 0, this.def.sprocketRadius * 0.9],
-      ['idlerR', 1, this.def.sprocketRadius * 0.9],
-    ]) {
-      const p = parts[name];
-      if (p) p.rotation.x = -this.trackDist[i] / rad;
-    }
+    // (Each turns by its own size, so that its rim keeps up with the track.)
+    const T = this.model.meta?.track;
+    for (const [name, rad] of [
+      ['sprocket', T?.sprocketRadius || this.def.sprocketRadius],
+      ['idler', T?.idlerRadius || this.def.sprocketRadius * 0.9],
+    ])
+      for (const i of [0, 1]) {
+        const p = parts[name + 'LR'[i]];
+        if (p) p.rotation.x = -this.trackDist[i] / rad;
+      }
+    if (T?.rollerRadius)
+      for (const i of [0, 1]) for (let k = 0, p; (p = parts[`roller${'LR'[i]}${k}`]); k++) p.rotation.x = -this.trackDist[i] / T.rollerRadius;
     this.model.root.updateMatrixWorld(true);
     this.trackRenderer?.update(this);
-    this.updateArmor();
+    if (!platesDone) this.updateArmor();
   }
 }
 

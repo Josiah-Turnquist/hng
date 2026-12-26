@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import { clamp, damp, DEG, wrapAngle } from '../core/math.js';
 import { FLAG_SIGHT, RayHit } from '../physics/collision.js';
 import { seatTurn } from '../vehicles/carSeats.js';
+import { B } from '../actors/soldierRig.js';
 
 const BASE_SENS = 0.0022;
 const NATURAL_FOV = 31.6;
@@ -26,6 +27,7 @@ const _hit = new RayHit();
 // The camera this far from the middle of his head, the way he looks: 14 cm in
 // front of his eyes, clear of his face and helmet (m).
 const CLEAR = 0.224;
+const HEAD_MIDDLE = new THREE.Vector3(0, 1.648, 0); // (level with his eyes, in the space his model is made in)
 
 export class VehicleController {
   constructor(player) {
@@ -317,7 +319,9 @@ export class VehicleController {
       // Seat view: turn your head inside the vehicle. On a bike the head follows
       // the heading and the slope but stays nearer level than the leaning machine.
       const head = v.isBike ? _qh.setFromEuler(_e2.set(v.pitch, v.yaw, -v.lean * (v.rig ? 1 : 0.7), 'YXZ')) : v.body.quaternion;
-      _q.setFromEuler(_e.set(this.look.pitch, this.look.yaw, 0, 'YXZ')).premultiply(head);
+      // (Riding, he looks a little into the bend by himself.)
+      const bend = v.isBike && this.soldier.seat === 0 ? (this.soldier.model?.anim?.mount?.look ?? 0) : 0;
+      _q.setFromEuler(_e.set(this.look.pitch, this.look.yaw + bend, 0, 'YXZ')).premultiply(head);
       cam.quaternion.copy(_q);
       this._headEye(v, cam.position).addScaledVector(_v3.set(0, 0, -1).applyQuaternion(cam.quaternion), CLEAR);
       // A rider sees the lamp, bars and tank at the edge of his vision: a little
@@ -400,16 +404,15 @@ export class VehicleController {
 
   // The middle of his head, level with his eyes: of the drawn man's, wherever his
   // seat or leaning to the bars put it. Last frame's head (he is posed after the
-  // camera), carried along with the machine; the seat's eye point until there is one. (The camera goes
-  // from there out the way he looks, as his eyes do when he turns his head, so
-  // that his own face is never in the way.)
+  // camera), carried along with the machine; the seat's eye point until there is
+  // one. (The camera goes from there out the way he looks, as his eyes do when he
+  // turns his head, so that his own face is never in the way.)
   _headEye(v, out) {
     const m = this.soldier.model;
     const T = (this._headT ??= { p: new THREE.Vector3(), q: new THREE.Quaternion(), ok: false });
     if (m?.eyeWorld && T.ok) {
-      const e = (this._eyeLocal ||= new THREE.Vector3()).copy(m.eyeWorld).addScaledVector(m.aimDir, -0.084);
-      const right = _v3.set(0, 1, 0).applyQuaternion(T.q).cross(m.aimDir).normalize().negate();
-      e.addScaledVector(right, -0.032); // (that was his right eye)
+      const e = (this._eyeLocal ||= new THREE.Vector3());
+      m.mp.point(B.head, HEAD_MIDDLE, e).applyMatrix4(m.root.matrixWorld);
       e.sub(T.p).applyQuaternion(_qh.copy(T.q).invert());
     }
     T.p.copy(v.body.position);

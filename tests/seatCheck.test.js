@@ -53,7 +53,7 @@ test('the drawn man stays by the seat the game has him in, and pitches and rolls
     // Out of it he stands upright again.
     const s = r.men[1];
     r.v.exit(s);
-    r.draw();
+    for (let i = 0; i < 16; i++) r.draw(); // (it takes him 0.45 s)
     assert.ok(new THREE.Vector3(0, 1, 0).applyQuaternion(s.model.root.quaternion).y > 0.9999);
   }
 });

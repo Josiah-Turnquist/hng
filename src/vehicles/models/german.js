@@ -1420,7 +1420,10 @@ export function kubelwagen(b) {
   b.body();
 
   // ---- Chassis: platform floor pan, front beam axle, rear swing axles with portal hubs ----
-  b.span({ z0: -1.7, z1: 1.84, y0: 0.4, y1: 0.445, w: 1.3, mat: P, r: 0.01 });
+  // (Narrower between the wheels, the front ones most: they swing in on full lock.)
+  b.span({ z0: -1.7, z1: -0.7, y0: 0.4, y1: 0.445, w: 0.82, mat: P, r: 0.01 });
+  b.span({ z0: -0.7, z1: zR - 0.45, y0: 0.4, y1: 0.445, w: 1.3, mat: P, r: 0.01 });
+  b.span({ z0: zR - 0.45, z1: 1.84, y0: 0.4, y1: 0.445, w: 1.14, mat: P, r: 0.01 });
   b.span({ z0: -0.25, z1: 1.2, y0: 0.36, y1: 0.45, w: 0.2, mat: P, r: 0.02 }); // backbone tunnel
   for (const dz of [-0.07, 0.07]) b.cylAxis({ axis: 'x', x: 0, y: 0.44, z: zF + dz, len: 1.12, r: 0.035, mat: P });
   for (const s of [-1, 1]) {
@@ -1486,8 +1489,8 @@ export function kubelwagen(b) {
       [-0.62, 0.96],
       [-1.8, 0.66],
     ],
-    x0: -0.52,
-    x1: 0.52,
+    x0: -0.42,
+    x1: 0.42,
     mat: P,
     bevel: 0.01,
   });
@@ -1761,7 +1764,7 @@ export function opel_blitz(b) {
     bw = 1.1,
     fy = 1.17;
   b.span({ z0: bz0, z1: bz1, y0: 1.1, y1: fy, w: 2 * bw, mat: P, r: 0.008 });
-  for (let i = 0; i < 6; i++) b.span({ z0: 0.2 + i * 0.6, z1: 0.28 + i * 0.6, y0: 0.88, y1: 1.1, w: 2.1, mat: 'black', r: 0.01 });
+  for (let i = 0; i < 6; i++) b.span({ z0: 0.2 + i * 0.6, z1: 0.28 + i * 0.6, y0: 0.88, y1: 1.1, w: Math.abs(0.24 + i * 0.6 - zR) < 0.5 ? 1.1 : 2.1, mat: 'black', r: 0.01 }); // (short ones over the wheels)
   const planks = (fn) => {
     for (let k = 0; k < 3; k++) fn(fy + 0.01 + k * 0.155, fy + 0.155 + k * 0.155);
   };

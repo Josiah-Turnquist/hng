@@ -175,8 +175,60 @@ if (get('live') === '1') {
 } else {
   for (let i = 0; i < 20; i++) ride.draw(1 / 30);
   draw();
-  setTimeout(draw, 1500); // (once the textures are in)
+  if (!get('strip')) setTimeout(draw, 1500); // (once the textures are in)
 }
+// A strip of moments: act=in|out|die|fire|crash (and with none, just driving on as
+// do= has it), strip=0,0.1,0.2: seconds after it began, one picture each.
+if (get('strip')) setTimeout(() => {
+  const times = get('strip').split(',').map(Number);
+  const cols = Number(get('cols', Math.min(4, times.length)));
+  const w = Math.floor(W / cols), h = Math.round((w * H) / W);
+  const sheet = Object.assign(document.createElement('canvas'), { width: W, height: h * Math.ceil(times.length / cols) });
+  const ink = sheet.getContext('2d');
+  ink.font = '14px sans-serif';
+  ink.fillStyle = '#fff';
+  const act = get('act');
+  const crew = ride.men.filter(Boolean);
+  const seat = new Map(crew.map((s) => [s, s.seat]));
+  const move = (secs) => {
+    for (let k = 0; k < Math.round(secs * 60); k++) {
+      v.driverInput(want !== 'still' && v.occupants[0] && Math.abs(v.speed) < 6 ? 1 : 0, want === 'left' ? -1 : want === 'right' ? 1 : 0, act === 'die');
+      v.step(1 / 120);
+      v.step(1 / 120);
+      game.time += 1 / 60;
+      for (const s of crew) if (!s.alive) s.deathTime += 1 / 60;
+      ride.draw(1 / 60);
+    }
+  };
+  const out = (s) => (v.exit(s), (s.body.vx = s.body.vy = s.body.vz = 0));
+  if (act === 'in') {
+    crew.forEach(out);
+    move(1.2);
+    for (const s of crew) v.enter(s, seat.get(s));
+  } else if (act === 'out') crew.forEach(out);
+  else if (act === 'crash') v.isBike ? v._fall(1, 'rollover') : v.body.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -1.5));
+  else if (act === 'fire') {
+    game.projectiles = { fire: () => ({}) };
+    v.occupants[0] ??= { alive: true, faction: army, seat: 0, body: {}, damage() {} };
+    v.fireMain({});
+  } else if (act === 'die')
+    for (const s of crew) {
+      v.occupants[v.occupants.indexOf(s)] = null;
+      Object.assign(s, { alive: false, deathTime: 0, vehicle: null, seat: -1 });
+    }
+  let at = 0;
+  times.forEach((t, i) => {
+    move(t - at);
+    at = t;
+    place();
+    scene.updateMatrixWorld(true);
+    renderer.render(scene, cam);
+    const x = (i % cols) * w, y = Math.floor(i / cols) * h;
+    ink.drawImage(renderer.domElement, x, y, w, h);
+    ink.fillText(`${t} s`, x + 8, y + h - 8);
+  });
+  renderer.domElement.replaceWith(sheet);
+}, 2500);
 window.ride = ride;
 window.redraw = draw;
 </script>

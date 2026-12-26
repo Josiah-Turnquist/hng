@@ -874,6 +874,8 @@ export class OnlineBattle {
           pz = z / 100;
         g.projectiles.fire({ x: px, y: py, z: pz, vx: vx / 10, vy: vy / 10, vz: vz / 10, ammo, owner: s || null, weapon: def || { name: wid }, tracer: !!tracer, visual: true });
         if (s?.view && !mine) s.view.recoil = 1;
+        // (A tank's gun: seen to run back, unless it was fired here.)
+        if (s?.vehicle && s.vehicle !== this.driving && s.vehicle.ammoTypes?.includes(String(aref).slice(2))) s.vehicle.recoil = 1;
         const sp = Math.hypot(vx, vy, vz) || 1;
         if (!ammo.thrown) {
           g.effects.muzzle(px, py, pz, vx / sp, vy / sp, vz / sp, 0.8);

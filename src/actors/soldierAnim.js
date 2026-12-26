@@ -293,7 +293,9 @@ export class SoldierAnimator {
     // weight forward, the other arm up as a guard.)
     ease(sm, V, 'fight', this.fighting && !s.seated ? 1 : 0, 6, dt);
     ease(sm, V, 'sprint', s.sprinting && sm.speed > 2.5 ? 1 : 0, 6, dt);
-    sm.seated = s.seated ? Math.min(1, sm.seated + dt * 4) : Math.max(0, sm.seated - dt * 4);
+    // (In the game vehicles/mount.js brings him from the one to the other, root and all.)
+    if (this.mount) sm.seated = s.seated ? 1 : 0;
+    else sm.seated = s.seated ? Math.min(1, sm.seated + dt * 4) : Math.max(0, sm.seated - dt * 4);
     sm.pitch = clamp(s.aimPitch || 0, -1.4, 1.4);
     sm.yaw = clamp(s.aimYawOffset || 0, -1.2, 1.2);
     sm.lean = damp(sm.lean, clamp(s.lean || 0, -1, 1), 20, dt);
@@ -1200,7 +1202,7 @@ export class SoldierAnimator {
     const prone = this.info.prone;
     // (Standing easy he looks about: a slow turn to one side, a pause, back.)
     const w = (sm.relax || 0) * (1 - weld);
-    const look = _q.setFromAxisAngle(AY, sm.yaw + w * this._glance()).multiply(qAxis(_q2, AX, sm.pitch - 0.42 * (this.lookDown || 0) - 0.03 * w * Math.sin(this.time * 0.37)));
+    const look = _q.setFromAxisAngle(AY, sm.yaw + w * this._glance() + (this.mount?.look || 0)).multiply(qAxis(_q2, AX, sm.pitch - 0.42 * (this.lookDown || 0) - 0.03 * w * Math.sin(this.time * 0.37)));
     // (Each man holds his head a little his own way.)
     const own = this.own(),
       mine = (1 - weld) * (1 - 0.5 * prone);
@@ -1235,6 +1237,7 @@ export class SoldierAnimator {
     }
     if (this.sit) this.sit.armsTo(this, pose, sm.seated); // (his hands where the seat has them)
     else if (this.rider?.how && this.rider.arms) this._riderArms(pose, this.rider.arms, this.rider.how);
+    this.mount?.apply(this, pose); // (getting in or out, or killed in his seat: vehicles/mount.js)
   }
 }
 const PLAIN_RIDER = { toe: 0, knee: 0.25 };

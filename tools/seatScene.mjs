@@ -8,12 +8,15 @@ import { Atmosphere } from '../src/ballistics/atmosphere.js';
 import { VEHICLES } from '../src/vehicles/defs.js';
 import { WheeledVehicle } from '../src/vehicles/wheeled.js';
 import { Bike } from '../src/vehicles/bike.js';
+import { TrackedVehicle } from '../src/vehicles/tracked.js';
+import { TrackRenderer } from '../src/vehicles/trackMesh.js';
 import { instanceVehicle } from '../src/vehicles/models/index.js';
 import { attachSoldierModel, updateSoldierView } from '../src/game/soldierView.js';
 import { WEAPONS } from '../src/weapons/defs.js';
 
 // Every vehicle whose men are drawn (not the tanks).
 export const RIDES = Object.keys(VEHICLES).filter((id) => VEHICLES[id].kind !== 'tracked');
+export const TANKS = Object.keys(VEHICLES).filter((id) => VEHICLES[id].kind === 'tracked');
 export const CLASSES = ['infantry', 'recon', 'paratrooper', 'tanker'];
 // The guns each army's men carry into them: long and short, light and heavy.
 export const GUNS = {
@@ -92,8 +95,9 @@ export function makeMan(game, { army = 'US', cls = 'infantry', gun = null } = {}
 export function makeVehicle(game, id, z = 0) {
   const def = { ...VEHICLES[id], id };
   const model = instanceVehicle(id, game.world.textures);
-  const V = def.kind === 'bike' ? Bike : WheeledVehicle;
+  const V = def.kind === 'bike' ? Bike : def.kind === 'tracked' ? TrackedVehicle : WheeledVehicle;
   const v = new V(game, def, model, 0, z, 0);
+  if (def.kind === 'tracked') v.trackRenderer = new TrackRenderer(v, new THREE.MeshStandardMaterial());
   game.world.scene.add(model.root);
   game.vehicles.push(v);
   return v;
@@ -149,3 +153,6 @@ export const DRIVES = [
   },
   { from: -75, looks: [['bumps', (r) => r.run(1.6, upTo(7)).run(0.4, upTo(7), 0, D)], ...[1, 2, 3, 4].map(() => ['bumps', (r) => r.run(0.17, upTo(7), 0, D)])] },
 ];
+
+// One man of an army for a seat, his class and gun by where he sits.
+export const crewOne = (army, i) => ({ army, cls: CLASSES[i % CLASSES.length], gun: GUNS[army][i % GUNS[army].length] });

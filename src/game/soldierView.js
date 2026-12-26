@@ -15,6 +15,7 @@ import { ShaderChunk } from 'three';
 import { addPatch, after } from '../render/materialPatch.js';
 import { FootShade } from './footShade.js';
 import { Sitting } from '../vehicles/carSeats.js';
+import { Mount } from '../vehicles/mount.js';
 
 const KIND = {
   rifle: 'rifle',
@@ -223,15 +224,21 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   const m = s.model;
   if (!m) return;
   const b = s.body;
-  const v = s.vehicle;
+  // Getting in and out, and killed in his seat (until he is out of it he is posed
+  // as if he still sat there).
+  const mount = (m.anim.mount ??= new Mount(m));
+  mount.watch(s, dt);
+  const v = s.vehicle || mount.dying?.v,
+    seat = mount.dying ? mount.dying.seat : s.seat,
+    alive = s.alive || !!mount.dying;
   // Hidden: the player's own body in first person, and crews inside tanks.
-  const hidden = (s.isPlayer && firstPersonPlayer && !v && s.alive) || (v && v.def.kind === 'tracked') || (!s.alive && s.deathTime > 90);
+  const hidden = mount.inside || (s.isPlayer && firstPersonPlayer && !v && s.alive) || (v && v.def.kind === 'tracked') || (!s.alive && s.deathTime > 90);
   m.root.visible = !hidden;
   // A hidden model isn't posed, so its skeleton can't stand in for the soldier's
   // hit zones (hitboxes.js builds them from his body instead).
   m.poseValid = !(hidden && s.alive);
   if (hidden) footShade(game.world).add(null);
-  if (hidden && s.alive) return;
+  if (hidden && s.alive) return mount.forget();
   // The gear on him follows what he carries: looked at twice a second (a
   // thrown grenade, a weapon picked up or put back at a crate).
   if (s.alive && (s.view.carryT -= dt) <= 0) {
@@ -271,12 +278,12 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   st.lean = b.lean;
   s.view.recoil = Math.max(0, s.view.recoil - dt * 6);
   st.recoil = s.view.recoil;
-  st.alive = s.alive;
-  st.deathT = s.alive ? 0 : s.deathTime;
+  st.alive = alive;
+  st.deathT = alive ? 0 : s.deathTime;
   st.hitDir = s.lastHitDir ? { x: -s.lastHitDir.x, z: -s.lastHitDir.z } : null;
   st.seated = !!v;
   // Bicycles and motorcycles pose their riders (saddle, grips, pedals, lean).
-  st.ride = v?.riderPose && s.alive ? v.riderPose(s.seat, s.view.ride) : null;
+  st.ride = v?.riderPose && alive ? v.riderPose(seat, s.view.ride) : null;
   // A close-combat weapon's carry and blow (soldierArms.js).
   const md = s.weapon?.def;
   st.meleeStyle = md?.type === 'melee' ? md.style : null;
@@ -286,8 +293,8 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
     st.ride.arms = m.arms;
   }
   // In a car: as that seat has him (vehicles/carSeats.js).
-  const sit = v && !st.ride && s.alive ? (s.view.sit ??= new Sitting()) : null;
-  st.sit = sit?.take(v, s.seat) ? sit : null;
+  const sit = v && !st.ride && alive ? (s.view.sit ??= new Sitting()) : null;
+  st.sit = sit?.take(v, seat) ? sit : null;
   // Actions.
   const w = s.weapon;
   st.action = null;
@@ -304,7 +311,7 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
     const u = (s.actionT * 0.4) % 1;
     st.action = 'use';
     st.actionT = 0.3 + 0.4 * (u < 0.5 ? u * 2 : 2 - u * 2);
-  } else if (v && s.seat === 0 && !st.ride) {
+  } else if (v && seat === 0 && !st.ride) {
     st.action = 'use';
   } else if (s.throwing) {
     st.action = 'throw';
@@ -331,22 +338,23 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   } else if (st.sit) {
     // (He pitches and rolls with the car.)
     sit.arms = m.arms;
-    sit.busy = !!st.action && !(s.seat === 0 && st.action === 'use');
+    sit.busy = !!st.action && !(seat === 0 && st.action === 'use');
     m.root.position.copy(sit.at);
     m.root.quaternion.copy(sit.q);
     st.yaw = undefined;
     st.aimPitch = 0;
   } else if (v) {
-    const p = v.seatPos(s.seat, m.root.position, 'hip');
+    const p = v.seatPos(seat, m.root.position, 'hip');
     m.root.position.copy(p);
     const f = v.forward;
     st.yaw = Math.atan2(-f.x, -f.z);
-  } else m.root.position.set(b.x, b.y, b.z);
-  if (!st.sit && s.view.tilted) {
+  } else if (mount.fell) mount.falls(st);
+  else m.root.position.set(b.x, b.y, b.z);
+  if (!st.sit && s.view.tilted && !mount.fell) {
     m.root.rotation.set(0, st.yaw, 0); // (out of the car: upright again)
     m.anim.prevYaw = null;
   }
-  s.view.tilted = !!st.sit;
+  s.view.tilted = !!st.sit || mount.t < mount.T || !!mount.dying;
   // Detail by how big he looks, with a little hysteresis so it doesn't flicker:
   // through a scope's magnification he is as near as he looks. (Picked by the
   // bare distance, a man 150 m off seen through a 4x scope kept the far,

@@ -162,9 +162,14 @@ export function willys_mb(b) {
     [-0.62, 0.975],
   ];
   for (const s of [-1, 1]) b.prismX({ points: sideOutline, x0: s * 0.69, x1: s * 0.72, mat: P, bevel: 0.006 });
-  b.span({ z0: -0.62, z1: 1.43, y0: 0.47, y1: 0.5, w: 1.4, mat: P, r: 0.004 }); // floor
+  b.span({ z0: -0.62, z1: zR - 0.4, y0: 0.47, y1: 0.5, w: 1.4, mat: P, r: 0.004 }); // floor
+  b.span({ z0: zR - 0.4, z1: 1.43, y0: 0.47, y1: 0.5, w: 1.0, mat: P, r: 0.004 }); // (between the rear wheels)
   b.span({ z0: 1.4, z1: 1.43, y0: 0.47, y1: 0.9, w: 1.44, mat: P, r: 0.01 }); // rear panel
-  for (const s of [-1, 1]) b.box({ x: s * 0.6, y: 0.63, z: zR, w: 0.2, h: 0.32, d: 0.8, r: 0.06, mat: P }); // wheel houses
+  // Wheel houses: hollow, with the tires inside them.
+  for (const s of [-1, 1]) {
+    b.prismX({ points: ribbon(arch, 0.014), x0: s * 0.5, x1: s * 0.7, mat: P, bevel: 0 });
+    b.prismX({ points: arch, x0: s * 0.5, x1: s * 0.514, mat: P, bevel: 0 });
+  }
   b.box({ x: 0, y: 0.94, z: -0.52, w: 1.44, h: 0.07, d: 0.2, r: 0.02, mat: P }); // cowl
   b.span({ z0: -0.64, z1: -0.62, y0: 0.47, y1: 0.94, w: 1.3, mat: P }); // firewall
   b.span({ z0: -0.47, z1: -0.44, y0: 0.62, y1: 0.95, w: 1.34, mat: P }); // instrument panel
