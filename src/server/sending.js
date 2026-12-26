@@ -28,6 +28,9 @@
 // to him. When an enemy stops being sent, the player is told once (h: his id),
 // and his browser puts that soldier away until a row for him comes again.
 //
+// What the soldiers he is sent are doing with their hands (a reload, a throw)
+// goes with it, for those near enough to be seen at it: net/doing.js.
+//
 //   const sending = new Sending(game, { sendAll })   // sendAll: everyone sent every soldier (SEND_ALL=1)
 //   sending.step(soldiers)                          // each step: the players' soldiers (the sight checks)
 //   sending.begin(tick, { events, sent, full })      // once a snapshot: the parts everyone shares
@@ -35,6 +38,7 @@
 //                                                   // and again when he joins or comes back
 //   sending.rays                                    // rays cast so far (for the measuring tool)
 import { soldierRow, vehicleRows, pointRows, clockOf } from '../net/protocol.js';
+import { Doings } from '../net/doing.js';
 import { FLAG_SIGHT, RayHit } from '../physics/collision.js';
 import * as THREE from 'three';
 
@@ -60,6 +64,7 @@ export class Sending {
     this.g = game;
     this.sendAll = sendAll;
     this.sight = sendAll ? null : new Sight(game);
+    this.doings = new Doings();
   }
 
   get rays() {
@@ -78,6 +83,7 @@ export class Sending {
     // sees it, and as the other side does (no health).
     this.rows = g.soldiers.map((x) => ({ x, id: x.id, own: JSON.stringify(soldierRow(x)), enemy: JSON.stringify(soldierRow(x, true)) }));
     this.ids = new Set(this.rows.map((r) => r.id));
+    this.doings.look(g.soldiers, g.time);
     // The blows a player took (h) are his alone; every other event goes to everyone.
     this.common = [];
     this.hurt = new Map();
@@ -99,6 +105,7 @@ export class Sending {
   textFor(memory, me, ack) {
     const fresh = !memory.rows;
     const sentRows = (memory.rows ??= new Map());
+    if (fresh) memory.doing = new Map();
     const out = [];
     const away = [];
     for (const r of this.rows) {
@@ -119,10 +126,11 @@ export class Sending {
         sentRows.delete(id);
         away.push(id);
       }
+    const doing = this.doings.textFor(memory.doing, me, sentRows);
     const hurt = this.hurt.get(me.id);
     const events = hurt ? [this.commonText, JSON.stringify(hurt).slice(1, -1)].filter(Boolean).join(',') : this.commonText;
     const points = fresh || memory.points !== this.points ? `,"p":${(memory.points = this.points)}` : '';
-    return `${this.head}${out.join(',')}]${fresh ? '' : ',"sd":1'}${away.length ? `,"h":[${away.join(',')}]` : ''}${this.vehicles}${points}${this.tail},"e":[${events}],"a":${ack | 0}}`;
+    return `${this.head}${out.join(',')}]${fresh ? '' : ',"sd":1'}${away.length ? `,"h":[${away.join(',')}]` : ''}${doing ? `,"d":[${doing}]` : ''}${this.vehicles}${points}${this.tail},"e":[${events}],"a":${ack | 0}}`;
   }
 }
 

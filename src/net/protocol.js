@@ -27,6 +27,9 @@
 //           enemy's row has ENEMY_HEALTH for his health and never bleeding. h: [ids] no longer sent to him
 //           (an enemy he can no longer know about, or gone from the battle): told once.
 //           e: as watchEvents has them, but a player's 'h' (hurt) only to him
+//           d: [[id, kind, hundredths into it, hundredths it takes] | [id]]   what others near enough to be seen
+//           start doing with their hands (a reload, a throw, a bandage), or stop early (net/doing.js);
+//           left out when there is nothing to tell
 //           v: the vehicles that moved or changed (vf: 1, all of them, every 60th)
 //   pickups { k: 'p', l: [[id, gun, x, y, z, yaw, ammunition, fitted]] }   the weapons lying on the ground, all of them:
 //           sent when the list changes (dropped, picked up, gone after its time) and to a player joining or back
@@ -63,8 +66,8 @@ import { upgradesOf, upgradedDef, UPGRADE_SLOTS } from '../weapons/upgrades.js';
 // 6: weapons on the ground, p, a and n. 7: the upgrades fitted to weapons in
 // r, p and a; the hello's upgrades; binocular marks, m. 8: each player his own
 // snapshot, only the soldiers that changed (sd, h), only the enemies he could
-// know about, and no enemy's health.)
-export const PROTOCOL_VERSION = 8;
+// know about, and no enemy's health. 9: what others do with their hands, d.)
+export const PROTOCOL_VERSION = 9;
 export const ACTION_LIST = Object.keys(DEFAULT_BINDINGS);
 const ACTION_NO = Object.fromEntries(ACTION_LIST.map((a, i) => [a, i]));
 
@@ -346,6 +349,9 @@ export function readSnapshot(m, prev = null) {
     time: m.tm / 1000,
     soldiers,
     hidden,
+    // (whole: every soldier he is sent, and what each is doing, told afresh.)
+    whole: !m.sd,
+    doing: Array.isArray(m.d) ? m.d : [],
     vehicles: m.v.map(([id, def, x, y, z, qx, qy, qz, qw, turret, gun, hp, alive, ...state]) => ({ id, def, x: x / 100, y: y / 100, z: z / 100, q: [qx / 10000, qy / 10000, qz / 10000, qw / 10000], turretYaw: turret / 10000, gunElev: gun / 10000, hp, alive: !!alive, state: state.length ? state : null })),
     // (Left out while they are as the player was last sent them: null, and the browser keeps what it has.)
     points: m.p ? m.p.map(([id, owner, c, closed]) => ({ id, owner: owner < 0 ? null : owner, control: c / 100, closed: !!closed })) : null,

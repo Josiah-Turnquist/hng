@@ -3,13 +3,11 @@
 // seated in a jeep, riding a bicycle or motorcycle, ragdoll on death). Its posed
 // skeleton also provides the bullet hit zones. The uniform and kit follow the
 // soldier's army, class and primary weapon; three levels of detail by distance.
-import { badgeValue } from './badges.js';
 import { SoldierModel, OUTFIT_TOOK, Took, LODS } from '../actors/soldierModel.js';
 import { roleOf, carryOf, carryKey } from '../actors/soldierKit.js';
 import { buildGun, gunLodForDistance, MODELS } from '../weapons/models/index.js';
 import { makeGunMaterials } from '../weapons/models/kit.js';
-import { throwActionT } from './throwing.js';
-import { meleeActionT } from './melee.js';
+import { doingOf, poseOf, REPAIR } from '../net/doing.js';
 import { setSoldierShade } from '../actors/soldierMaterials.js';
 import { ShaderChunk } from 'three';
 import { addPatch, after } from '../render/materialPatch.js';
@@ -171,6 +169,7 @@ export function setSoldierWeapon(game, s, dist = 0) {
   m.setWeapon(gun, KIND[w.def.type] || 'rifle');
 }
 
+const _doing = {};
 const _state = {
   stance: 0,
   stanceBlend: 0,
@@ -295,41 +294,14 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   // In a car: as that seat has him (vehicles/carSeats.js).
   const sit = v && !st.ride && alive ? (s.view.sit ??= new Sitting()) : null;
   st.sit = sit?.take(v, seat) ? sit : null;
-  // Actions.
+  // Actions: what he is doing with his hands (net/doing.js). Online, another
+  // man's is as the server has it (net/online.js).
   const w = s.weapon;
   st.action = null;
   st.actionT = 0;
-  if (s.action === 'bandage' || s.action === 'firstaid') {
-    st.action = 'bandage';
-    st.actionT = Math.min(1, s.actionT / ((s.action === 'bandage' ? 3.2 : 4.5) * badgeValue(s, 'firstAid', 1)));
-  } else if (s.action === 'kit' && s.kitUse) {
-    // A kit: on himself as a bandage, on another man both hands out in front.
-    st.action = s.kitUse.target === s ? 'bandage' : 'use';
-    st.actionT = Math.min(1, s.actionT / s.kitUse.dur);
-  } else if (s.action === 'repair') {
-    // Working the wrench: the hands go back and forth in front of him.
-    const u = (s.actionT * 0.4) % 1;
-    st.action = 'use';
-    st.actionT = 0.3 + 0.4 * (u < 0.5 ? u * 2 : 2 - u * 2);
-  } else if (v && seat === 0 && !st.ride) {
-    st.action = 'use';
-  } else if (s.throwing) {
-    st.action = 'throw';
-    st.actionT = throwActionT(s.throwing);
-  } else if (s.melee) {
-    st.action = 'melee';
-    st.actionT = meleeActionT(s.melee);
-  } else if (w?.sequence) {
-    st.action = w.sequence.kind === 'cycle' ? 'bolt' : 'reload';
-    const steps = w.sequence.steps;
-    let total = 0,
-      done = 0;
-    steps.forEach((x, i) => {
-      total += x.t;
-      if (i < w.stepIndex) done += x.t;
-    });
-    st.actionT = total > 0 ? Math.min(1, (done + w.stepT) / total) : 0;
-  }
+  const doing = s.puppet ? s.doing : doingOf(s, _doing);
+  if (v && seat === 0 && !st.ride && !(doing?.kind <= REPAIR)) st.action = 'use'; // (at the wheel, unless he sees to a wound)
+  else if (doing) poseOf(doing, st);
   // Placement: at the feet, on the saddle (the root is then the hip point), or
   // on the seat.
   if (st.ride) {

@@ -210,6 +210,12 @@ The rule: a fact the server and the browser must agree on is declared once. A li
 
 The message keeps its own short key (`k`), which no other message may use. Tests: `tests/sharedLists.test.js`.
 
+## What others do with their hands, online (December 2026)
+
+Online, other men were seen moving, aiming and firing, but not reloading, working a bolt, throwing, striking, bandaging, using a kit or mending a vehicle: their models stood holding the gun. The server now tells each player (`src/net/doing.js`). It reads what a man is doing off its own battle, never from what a browser says, and says it once as he starts: which action, how far into it he is, and how long it takes. The browser plays the rest by itself, so an action first seen halfway (he came near, or the player is back after a dropped connection) is drawn from halfway. A second word comes only if he stops early or jumps ahead. It is told only of men the player is sent anyway, within 120 m for the naked eye and further by as much as a scope, binoculars or a tank's sight brings them nearer. In a battle of 30 a side it comes to under 20 bytes a second for each player, out of some 85,000.
+
+`src/game/soldierView.js` poses every soldier's hands from the same record, offline and online, so a new action is one more kind in `doing.js` and nothing else on the way. Kinds travel by number: new ones go at the end, and the protocol version goes up. The gun in his hands is not part of it: that is in his row of the snapshot. `node tools/doing_check.mjs` acts out each thing between two players and prints how closely the one watching sees it; the test is `tests/onlineActions.test.js`.
+
 ## Debug pages
 
 Open these through the dev server:

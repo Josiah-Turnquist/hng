@@ -4,7 +4,9 @@
 // - Everyone else (players and bots) and every vehicle are puppets: placed
 //   where the server's snapshots say, a moment behind (75 to 150 thousandths
 //   of a second, as the connection allows), gliding between snapshots rather
-//   than jumping, and carried on a moment when one is late (shown.js).
+//   than jumping, and carried on a moment when one is late (shown.js). What
+//   they do with their hands (a reload, a throw, a bandage) is played from the
+//   moment the server says it began (doing.js).
 // - The player's own soldier moves at once from his keys, run by the same
 //   controls as offline, and is quietly corrected when the server saw him
 //   somewhere else (compared at the input the server last used). So does the
@@ -36,6 +38,7 @@ import { ACTION_LIST, encodeInput, readSnapshot, ammoOf, applyVehicleState, read
 import { badgeValue } from '../game/badges.js';
 import { token } from './auth.js';
 import { Shown, MIN_DELAY } from './shown.js';
+import { Seen } from './doing.js';
 import { ListReader } from './shared.js';
 import { Soldier } from '../game/soldier.js';
 import { attachSoldierModel, removeSoldierModel } from '../game/soldierView.js';
@@ -114,6 +117,7 @@ export class OnlineBattle {
     this.vehicles = new Map(); // vehicle id -> Vehicle
     this.snaps = []; // the last few snapshots, oldest first
     this.shown = new Shown(); // when and where the others are shown (shown.js)
+    this.seen = new Seen(); // what they are doing with their hands (doing.js)
     this.seq = 0;
     this.history = []; // [{ seq, x, y, z }] where the player was as each input went
     this.driving = null; // the vehicle he drives, run here (not a puppet)
@@ -217,6 +221,7 @@ export class OnlineBattle {
       this.snaps.push(snap);
       if (this.snaps.length > 30) this.snaps.shift();
       this.shown.arrived(snap.time, performance.now() / 1000);
+      this.seen.arrived(snap);
       this._events(snap.events);
       this._self(snap);
       this._unguess(snap.ack);
@@ -286,6 +291,7 @@ export class OnlineBattle {
     for (const [id, s] of this.puppets) {
       if (seen.has(id)) continue;
       this.puppets.delete(id);
+      this.seen.of.delete(id);
       g.soldiers.splice(g.soldiers.indexOf(s), 1);
       removeSoldierModel(s);
     }
@@ -715,6 +721,8 @@ export class OnlineBattle {
         bd.vx = bd.vz = 0;
       }
       if (!s.alive) s.deathTime += dt;
+      // What he is doing with his hands, from the moment he began it.
+      s.doing = this.seen.at(s.id, this.shown.clock, this.shown.clock + this.shown.delay, (s._doing ??= {}));
       const v = nb.vehicle ? this.vehicles.get(nb.vehicle) : null;
       s.vehicle = v || null;
       s.seat = v ? nb.seat : -1;
@@ -737,6 +745,7 @@ export class OnlineBattle {
     s.alive = false;
     s.deathTime = 999;
     s.aiming = false;
+    s.doing = null;
     s.vehicle = null;
     s.seat = -1;
     s.body.vx = s.body.vz = 0;

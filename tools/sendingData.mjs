@@ -66,6 +66,7 @@ async function measure(players) {
     w.deflated += zlib.deflateRawSync(text).length;
   };
 
+  const doing = { bytes: 0, deflated: 0 };
   let tick = 0;
   let stepMs = 0;
   let measuring = false;
@@ -108,6 +109,14 @@ async function measure(players) {
       const out = viewers.map((s, i) => w.sending.textFor(w.memory[i], s, i));
       w.ms += performance.now() - t;
       if (measuring) for (const x of out) count(w, x);
+      // (Of it, what others do with their hands: net/doing.js. Deflated: with and without it.)
+      if (measuring && k === 'known')
+        for (const x of out) {
+          const part = /,"d":\[.*?\](?=,"v")/.exec(x)?.[0];
+          if (!part) continue;
+          doing.bytes += part.length;
+          doing.deflated += zlib.deflateRawSync(x).length - zlib.deflateRawSync(x.replace(part, '')).length;
+        }
     }
   }
 
@@ -118,6 +127,7 @@ async function measure(players) {
   console.log(`    before:                           ${each(ways.before).join(' / ')}`);
   console.log(`    only who changed (part B):        ${each(ways.changed).join(' / ')}`);
   console.log(`    and only whom he knows (part C):  ${each(ways.known).join(' / ')}`);
+  console.log(`      of it what others do with their hands, bytes a second: ${(doing.bytes / players / MEASURE).toFixed(1)} / ${(doing.deflated / players / MEASURE).toFixed(1)}`);
   const base = stepMs / steps;
   console.log('  a step, thousandths of a second (the battle itself, then with the sending):');
   console.log(`    the battle alone:  ${base.toFixed(2)}`);
