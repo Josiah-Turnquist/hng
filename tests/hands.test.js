@@ -9,7 +9,7 @@ import { handFaults, watchSoldier, watchOwn } from '../tools/hand_check.mjs';
 
 // What is still let pass beyond the tool's limits: flesh pressed a little
 // further into flesh as a hand closes, and fingers that open or close quickly.
-const LEEWAY = { 'thumb inside': 7, 'finger inside': 3, jump: 25 };
+const LEEWAY = { 'thumb inside': 3, 'finger inside': 3, jump: 25 };
 
 function watcher() {
   const bad = [];

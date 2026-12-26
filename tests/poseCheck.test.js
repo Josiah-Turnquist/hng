@@ -6,6 +6,8 @@
 // over, the same sample had guns 20 cm deep in the ground and 10 in the chest.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { B } from '../src/actors/soldierRig.js';
 import { ALL, STATES, CHANGES, check, man, motion } from '../tools/pose_check.mjs';
 import { SoldierModel } from '../src/actors/soldierModel.js';
 
@@ -15,9 +17,9 @@ import { SoldierModel } from '../src/actors/soldierModel.js';
 const SAMPLE = ['kar98k', 'mp40', 'mp34', 'ppsh41', 'stg44', 'mg42', 'dp28', 'panzerschreck', 'panzerfaust60', 'm1911a1', 'mk2_grenade', 'spade_m1910', 'medic_ge'];
 const DEEPEST = 0.058; // no part of a weapon further inside him or the ground (m)
 const MEAN = 0.0125; // and on average over all of these (m)
-// Lying down and aiming at the ground just ahead of him, a long barrel and the
-// legs under it go into that ground: nothing to be done without moving his eye.
-const INTO_GROUND = 'lie aim down';
+// Aiming steeply down as he lies, his eye is so low that a machine gun's grip
+// is in the ground (its barrel and legs rest on it): that and no more (m).
+const STEEP = { 'lie aim down 35': 0.072 };
 
 test('no weapon is inside the man who carries it', () => {
   let sum = 0,
@@ -27,8 +29,7 @@ test('no weapon is inside the man who carries it', () => {
     const cache = [man(id, 0)];
     for (const state of [...Object.keys(STATES), ...Object.keys(CHANGES)]) {
       const c = check(id, state, { men: [0], cache });
-      if (state === INTO_GROUND) continue;
-      assert.ok(c.d < DEEPEST, `${id}, ${state}: ${c.what} by ${(c.d * 100).toFixed(1)} cm`);
+      assert.ok(c.d < (STEEP[state] ?? DEEPEST), `${id}, ${state}: ${c.what} by ${(c.d * 100).toFixed(1)} cm`);
       const wrist = Math.max(c.bad['right wrist bent'] || 0, c.bad['left wrist bent'] || 0);
       assert.ok(wrist < 52, `${id}, ${state}: a wrist bent ${wrist.toFixed(0)} degrees too far`);
       sum += c.d;
@@ -37,6 +38,25 @@ test('no weapon is inside the man who carries it', () => {
     cache[0].m.dispose();
   }
   assert.ok(sum / n < MEAN, `on average ${((sum / n) * 100).toFixed(2)} cm inside`);
+});
+
+// (The gun rests on the ground as he aims down; where he looks from does not
+// change with it. One with a scope and no other sight, one with sights.)
+test('aiming down at the ground, his eye stays where it is', () => {
+  for (const id of ['m1903a4', 'kar98k', 'mg42']) {
+    const eye = (rests) => {
+      const { m } = man(id, 0, { surface: false });
+      if (!rests) m.arms._restOn = () => {}; // (as if the ground were not there)
+      for (let i = 0; i < 40; i++) m.update(1 / 20, { stance: 2, stanceBlend: 2, aiming: true, speed: 0, localVelX: 0, localVelZ: 0, onGround: true, yaw: 0, aimPitch: -0.6, aimYawOffset: 0, alive: true });
+      const at = { y: m.mp.point(B.head, new THREE.Vector3(0.032, 1.648, -0.084), new THREE.Vector3()).y, turned: m.arms.rest?.a || 0 };
+      m.dispose();
+      return at;
+    };
+    const a = eye(true),
+      b = eye(false);
+    assert.ok(a.turned > 0.05, `${id}: the ground holds it up (${a.turned.toFixed(2)})`);
+    assert.ok(Math.abs(a.y - b.y) < 0.0003, `${id}: his eye moved ${((a.y - b.y) * 1000).toFixed(1)} mm`);
+  }
 });
 
 test('nothing leaps from frame to frame', () => {

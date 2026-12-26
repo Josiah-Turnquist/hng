@@ -94,7 +94,7 @@ export const HOLDS = {
   // (A spent Panzerfaust: down beside him, and a new one up again.)
   spent: [
     { turn: -0.153, rise: -0.403, roll: -0.605, x: 0.408, y: -0.359, z: -0.092 },
-    { turn: 0.471, rise: -0.199, roll: -0.279, x: 0.424, y: -0.058, z: -0.105 },
+    { turn: 0.471, rise: -0.499, roll: -0.279, x: 0.474, y: -0.058, z: -0.105 },
     { turn: 0.2, rise: 0, roll: 0, x: 0.36, y: -0.1, z: -0.3 },
   ],
 };

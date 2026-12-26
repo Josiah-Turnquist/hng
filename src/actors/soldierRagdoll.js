@@ -133,7 +133,8 @@ const _a = new THREE.Vector3(),
   _c = new THREE.Vector3(),
   _d = new THREE.Vector3(),
   _q = new THREE.Quaternion(),
-  _q2 = new THREE.Quaternion();
+  _q2 = new THREE.Quaternion(),
+  _q3 = new THREE.Quaternion();
 
 export class Ragdoll {
   constructor() {
@@ -248,7 +249,9 @@ export class Ragdoll {
     const plate = outline.butt?.plate;
     if (plate) for (const y of [plate.lo, plate.hi]) for (const x of [plate.x, plate.x / 2]) put(x + 0.01, y, plate.z, 0.01);
     const f = outline.foot;
+    this.legs = null;
     if (!f) return;
+    this.legs = { f, from: f.part.quaternion.clone(), at: 0, least: -_q.copy(f.rest).angleTo(f.part.quaternion) };
     // (A bipod's feet, however its legs are swung.)
     _q.copy(f.part.quaternion).multiply(_q2.copy(f.rest).invert());
     for (const x of [-f.half, f.half]) {
@@ -257,9 +260,47 @@ export class Ragdoll {
     }
   }
 
+  // A bipod's legs fold as they come to the ground (they swing fore and aft on
+  // the barrel): to where both feet are out of it, by as little as it takes.
+  _foldLegs() {
+    const L = this.legs,
+      ground = this.ground;
+    if (!L || !ground || this.asleep) return;
+    const { f } = L,
+      X = this._legsX || (this._legsX = { q: new THREE.Quaternion(), p: new THREE.Vector3() });
+    this.gunXf(X, false);
+    const deep = (a) => {
+      _q.copy(L.from).multiply(_q2.set(Math.sin(a / 2), 0, 0, Math.cos(a / 2))).multiply(_q3.copy(f.rest).invert());
+      let most = -1;
+      for (const x of [-f.half, f.half])
+        for (const k of [0.6, 1]) {
+          _a.set(x * k, -f.long * k, 0).applyQuaternion(_q);
+          _a.y += f.y;
+          _a.z += f.z;
+          _a.applyQuaternion(X.q).add(X.p);
+          most = Math.max(most, ground(_a.x, _a.z) - _a.y);
+        }
+      return most;
+    };
+    let to = L.at,
+      best = Math.max(0.004, deep(L.at));
+    if (best > 0.004)
+      for (let a = L.least; a < L.least + 1.6; a += 0.1) {
+        const d = Math.max(0.004, deep(a)),
+          c = d + 0.004 * Math.abs(a - L.at);
+        if (c < best) {
+          best = c;
+          to = a;
+        }
+      }
+    L.at += Math.max(-0.2, Math.min(0.2, to - L.at));
+    f.part.quaternion.copy(L.from).multiply(_q2.set(Math.sin(L.at / 2), 0, 0, Math.cos(L.at / 2)));
+  }
+
   // ground(x, z) -> y in model space.
   update(dt, ground, maxSteps = 6) {
     if (!this.active || this.asleep) return;
+    this.ground = ground;
     this.acc += Math.min(dt, 0.25);
     let n = 0;
     while (this.acc >= STEP && n < maxSteps) {
@@ -576,8 +617,9 @@ export class Ragdoll {
   }
 
   // Gun transform from its three points (model space).
-  gunXf(out) {
+  gunXf(out, fold = true) {
     if (!this.hasGun) return null;
+    if (fold) this._foldLegs();
     const [b, m, t] = this.gx;
     frameRotation(_a.copy(this.gl[1]).sub(this.gl[0]), _c.copy(this.gl[2]).sub(this.gl[0]), _b.copy(m).sub(b), _d.copy(t).sub(b), out.q);
     out.p.copy(this.gl[0]).applyQuaternion(out.q).negate().add(b);

@@ -82,6 +82,9 @@ export const STATES = {
   'lie aim crawl': { ...at(2), aiming: true, ...go(-0.5) },
   'lie aim up': { ...at(2), aiming: true, aimPitch: 0.55 },
   'lie aim down': { ...at(2), aiming: true, aimPitch: -0.2 },
+  'lie aim down 35': { ...at(2), aiming: true, aimPitch: -0.61 },
+  'lie aim down 25 over an edge': { ...at(2), aiming: true, aimPitch: -0.44, ground: (x, z) => Math.min(0, (z + 0.3) * 0.8) },
+  'lie aim up a slope': { ...at(2), aiming: true, ground: (x, z) => Math.min(0.6, Math.max(0, -(z + 0.3) * 0.35)) },
 };
 // from, to, seconds the change of stance takes (src/actors/body.js), aiming
 export const CHANGES = {
@@ -192,14 +195,14 @@ const _M = new THREE.Matrix4(),
   _x = new Xf();
 
 // The deepest place of the gun in him and in the ground: { d, what }.
-export function deepest({ m, S }, out = {}) {
+export function deepest({ m, S }, out = {}, floor = null) {
   S.pose(m);
   const G = m.arms.G;
   _G.compose(G.p, G.q, _ONE);
   let body = 0,
     where = '',
     ground = 0,
-    under = '';
+    what = '';
   for (const C of gunPoints(m.gun)) {
     let o = m.gun;
     _M.copy(_G);
@@ -216,9 +219,10 @@ export function deepest({ m, S }, out = {}) {
         b = P[i + 1],
         c = P[i + 2];
       const y = e[1] * a + e[5] * b + e[9] * c + e[13];
-      if (-y > ground) {
-        ground = -y;
-        under = C.name;
+      const under = floor ? floor(e[0] * a + e[4] * b + e[8] * c + e[12], e[2] * a + e[6] * b + e[10] * c + e[14]) - y : -y;
+      if (under > ground) {
+        ground = under;
+        what = C.name;
       }
       const d = S.inside(e[0] * a + e[4] * b + e[8] * c + e[12], y, e[2] * a + e[6] * b + e[10] * c + e[14]);
       if (d > body) {
@@ -230,7 +234,7 @@ export function deepest({ m, S }, out = {}) {
   out.body = body;
   out.where = where;
   out.ground = ground;
-  out.under = `${under} in the ground`;
+  out.under = `${what} in the ground`;
   return out;
 }
 
@@ -270,12 +274,14 @@ export function check(id, state, { men = [0, 1], cache = null } = {}) {
   for (const who of men) {
     const M = cache?.[who] || man(id, who);
     const { m } = M,
-      { mp } = m;
+      { mp } = m,
+      floor = STATES[state]?.ground || null;
+    m.setGround(floor || (() => 0));
     const look = () => {
-      deepest(M, D);
+      deepest(M, D, floor);
       if (D.body > c.d) (c.d = D.body), (c.what = D.where), (c.who = who);
       // (On his feet, a long barrel aimed at the ground in front of him goes into it.)
-      if (D.ground > c.d && m.anim.sm.stance > 0.7 && m.anim.sm.pitch > -0.3) (c.d = D.ground), (c.what = D.under), (c.who = who);
+      if (D.ground > c.d && m.anim.sm.stance > 0.7 && (m.anim.sm.pitch > -0.3 || m.anim.info.prone > 0.9)) (c.d = D.ground), (c.what = D.under), (c.who = who);
       for (const [s, f, h, u] of [
         ['right', B.forearmR, B.handR, B.upperArmR],
         ['left', B.forearmL, B.handL, B.upperArmL],

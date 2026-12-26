@@ -4,6 +4,8 @@
 //   node tools/hand_check.mjs              every weapon, both views
 //   node tools/hand_check.mjs kar98k mp40  only these
 //   WORST=40 node tools/hand_check.mjs     how many of the worst to print (20)
+//   BY=1 node tools/hand_check.mjs         what goes wrong where: totals by view,
+//                                          hand, stance and action (BY=gun: by weapon)
 //
 // Poses the real soldier (and the player's own arms) with each weapon, standing,
 // kneeling, lying and aiming, and every 60th of a second through each action.
@@ -282,6 +284,7 @@ if (process.argv[1]?.endsWith('hand_check.mjs')) {
   const total = {};
   let hands = 0,
     wrong = 0;
+  const by = new Map();
   const seer = (view, id) => (what, side, H, was) => {
     hands++;
     const bad = handFaults(H, was);
@@ -290,6 +293,11 @@ if (process.argv[1]?.endsWith('hand_check.mjs')) {
       const t = (total[kind] ||= { n: 0, over: 0, view: {} });
       t.n++;
       t.over += over;
+      const where = `${view}, ${side > 0 ? 'right' : 'left'}, ${process.env.BY === 'gun' ? id : what.replace(/ \d+%/, '')}: ${text.replace(/ -?\d+ (deg|mm)/, '')}`;
+      const b = by.get(where) || by.set(where, { n: 0, over: 0, most: 0 }).get(where);
+      b.n++;
+      b.over += over;
+      b.most = Math.max(b.most, over);
       const key = `${view} ${id} ${side} ${kind} ${text.replace(/-?\d+ (deg|mm)/, '')}`;
       if (!(worst.get(key)?.over > over)) worst.set(key, { over, line: `${view}  ${id || 'empty hands'}, ${side > 0 ? 'right' : 'left'} hand, ${what}: ${text}, ${over.toFixed(0)} over`, n: 0 });
       worst.get(key).n++;
@@ -301,6 +309,11 @@ if (process.argv[1]?.endsWith('hand_check.mjs')) {
   }
   for (const w of [...worst.values()].sort((a, b) => b.over - a.over).slice(0, Number(process.env.WORST || 20))) console.log(w.line);
   console.log('');
+  if (process.env.BY) {
+    console.log('faults, over in all, the most, where');
+    for (const [k, b] of [...by].sort((a, c) => c[1].over - a[1].over).slice(0, Number(process.env.WORST || 40))) console.log(`${String(b.n).padStart(6)} ${b.over.toFixed(0).padStart(6)} ${b.most.toFixed(1).padStart(5)}  ${k}`);
+    console.log('');
+  }
   for (const [k, t] of Object.entries(total)) console.log(`${k.padEnd(14)} ${String(t.n).padStart(7)} faults, ${(t.over / t.n).toFixed(1)} over on average`);
   console.log(`TOTAL ${wrong} hands of ${hands} looked at are wrong (${((100 * wrong) / hands).toFixed(1)}%), ${Object.values(total).reduce((a, t) => a + t.over, 0).toFixed(0)} over in all`);
 }
