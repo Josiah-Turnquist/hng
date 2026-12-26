@@ -3,6 +3,7 @@
 // rule, a few body-part collisions and the terrain. Settles and goes to sleep.
 // Works in the soldier's model space (the root stays where he died).
 import * as THREE from 'three';
+import { restParts } from './soldierReload.js';
 import { B, BIND, HEAD_CENTER, PARENT, OFFSET, frameRotation, setModelRotation } from './soldierRig.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -19,9 +20,9 @@ add('sternum', B.chest, V(0, 1.3, -0.12), 0.07);
 for (const s of [-1, 1]) {
   const ua = s < 0 ? B.upperArmL : B.upperArmR;
   add(`shoulder${s}`, ua, BIND[ua], 0.06);
-  add(`elbow${s}`, ua + 1, BIND[ua + 1], 0.045);
-  add(`wrist${s}`, ua + 2, BIND[ua + 2], 0.04);
-  add(`tip${s}`, ua + 2, BIND[ua + 2].clone().add(V(0, -0.1, -0.005)), 0.035);
+  add(`elbow${s}`, ua + 1, BIND[ua + 1], 0.06);
+  add(`wrist${s}`, ua + 2, BIND[ua + 2], 0.05);
+  add(`tip${s}`, ua + 2, BIND[ua + 2].clone().add(V(0, -0.1, -0.005)), 0.05);
 }
 for (const s of [-1, 1]) {
   const th = s < 0 ? B.thighL : B.thighR;
@@ -32,6 +33,9 @@ for (const s of [-1, 1]) {
 }
 add('pubis', B.hips, V(0, 0.88, -0.09), 0.07);
 add('sacrum', B.hips, V(0, 0.99, 0.1), 0.08);
+// What he has on his back and his belt: he lies on it.
+add('pack', B.spine, V(0, 1.13, 0.14), 0.075);
+for (const s of [-1, 1]) add(`back${s}`, B.spine, V(0.1 * s, 0.91, 0.15), 0.08), add(`front${s}`, B.spine, V(0.12 * s, 0.9, -0.07), 0.065);
 const I = Object.fromEntries(P.map((p, i) => [p.name, i]));
 const N = P.length;
 
@@ -46,6 +50,12 @@ const group = (names) => {
 group(['pelvis', 'pubis', 'sacrum', 'hip-1', 'hip1', 'spine']);
 group(['chest', 'sternum', 'neck', 'shoulder-1', 'shoulder1']);
 stick('spine', 'chest');
+group(['pack', 'back-1', 'back1', 'front-1', 'front1', 'spine', 'chest']);
+for (const s of ['-1', '1']) {
+  range('pack', `shoulder${s}`, 0.94, 1.06);
+  range(`back${s}`, `hip${s}`, 0.85, 1.15);
+  range(`front${s}`, `hip${s}`, 0.85, 1.15);
+}
 range('spine', 'sternum', 0.92, 1.08);
 range('pubis', 'sternum', 0.86, 1.04);
 range('sacrum', 'neck', 0.9, 1.03);
@@ -98,10 +108,23 @@ const LOOSE_AT = 0.45, // when he begins to go slack (s after he falls), and
   LOOSE_FOR = 1.3; // how long it takes
 const CALM = 0.35; // for how long at first nothing may fling a limb about (s)
 const SLIDE = 2.5; // the fastest anything of him goes sideways or up once he is down (m/s)
+const AT_ONCE = 0.008; // a knee or an elbow bent the wrong way comes round this much at a time (m, ten times a step)
+const QUIET = 1.6; // how long it takes him to lie quite still, once he only stirs (s)
 const EASE_IN = 0.7; // how long a joint held past its limit takes to come back within it (s)
 // Limbs vs torso: [limb particle, body particle].
 const BODY = ['chest', 'sternum', 'spine', 'pelvis', 'pubis'].map((n) => I[n]);
 const LIMBS = ['wrist-1', 'wrist1', 'tip-1', 'tip1', 'elbow-1', 'elbow1', 'knee-1', 'knee1'].map((n) => I[n]);
+
+// His trunk as his arms meet it: this thick round the line from hips to neck,
+// and wider by FLANK to either side (m). [first point, second point, how far
+// along to it, its thickness]
+const TRUNK = 0.115,
+  FLANK = 0.065;
+const ARMS = [];
+for (const s of ['-1', '1']) for (const [a, b, k, r] of [['elbow', 'wrist', 0, 0.04], ['elbow', 'wrist', 0.5, 0.035], ['elbow', 'wrist', 1, 0.035], ['wrist', 'tip', 1, 0.03]]) ARMS.push([I[a + s], I[b + s], k, r]);
+// What a dropped gun meets of him: points and the middles of his legs.
+const MEETS = ['pelvis', 'spine', 'chest', 'sternum', 'neck', 'head', 'hip-1', 'hip1', 'knee-1', 'knee1', 'ankle-1', 'ankle1', 'pack'].map((n) => [I[n], I[n], P[I[n]].r + 0.01]);
+for (const s of ['-1', '1']) MEETS.push([I[`hip${s}`], I[`knee${s}`], 0.08], [I[`knee${s}`], I[`ankle${s}`], 0.055]);
 
 const G = -9.81;
 const STEP = 1 / 60;
@@ -134,6 +157,7 @@ export class Ragdoll {
     this.gl = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()]; // gun-space points
     this.gunRest = [0, 0, 0];
     this.hasGun = false;
+    this.solid = []; // the rest of it: [share of muzzle, share of top, how far to its side, thickness]
   }
 
   // Start from the current model pose. vel: model-space velocity of the body,
@@ -190,14 +214,47 @@ export class Ragdoll {
         this.gx[k].copy(this.gl[k]).applyQuaternion(gunXf.q).add(gunXf.p);
         this.go[k].copy(this.gx[k]).addScaledVector(vel, -STEP);
       }
+      restParts(gunXf.info); // (a magazine that was in his hand)
+      this._solidOf(gunXf.info?.outline);
       this.gunRest = [butt.distanceTo(muzzle), butt.distanceTo(top), muzzle.distanceTo(top)];
       this.gripOffset = this.gx[0].clone().sub(this.x[I.wrist1]);
     }
     this.active = true;
     this.asleep = false;
-    this.still = 0;
+    this.still = this.quiet = 0;
     this.time = 0;
     this.acc = 0;
+  }
+
+  // Every point of the gun's outline by its three points (it is flat but for
+  // what sticks out to a side).
+  _solidOf(outline) {
+    this.solid.length = 0;
+    if (!outline) return;
+    const [b, m, t] = this.gl;
+    const my = m.y - b.y,
+      mz = m.z - b.z,
+      ty = t.y - b.y,
+      tz = t.z - b.z,
+      det = my * tz - mz * ty;
+    if (Math.abs(det) < 1e-5) return;
+    const put = (x, y, z, r) => {
+      y -= b.y;
+      z -= b.z;
+      this.solid.push([(y * tz - z * ty) / det, (my * z - mz * y) / det, x, r]);
+    };
+    const at = outline.at;
+    for (let i = 0; i < at.length; i += 4) put(at[i], at[i + 1], at[i + 2], at[i + 3]);
+    const plate = outline.butt?.plate;
+    if (plate) for (const y of [plate.lo, plate.hi]) for (const x of [plate.x, plate.x / 2]) put(x + 0.01, y, plate.z, 0.01);
+    const f = outline.foot;
+    if (!f) return;
+    // (A bipod's feet, however its legs are swung.)
+    _q.copy(f.part.quaternion).multiply(_q2.copy(f.rest).invert());
+    for (const x of [-f.half, f.half]) {
+      _a.set(x, 0.01 - f.long, 0).applyQuaternion(_q);
+      put(_a.x, f.y + _a.y, f.z + _a.z, 0.012);
+    }
   }
 
   // ground(x, z) -> y in model space.
@@ -230,6 +287,10 @@ export class Ragdoll {
         this.hi[k] = Math.min(hi + (this.hi0[k] - hi) * e, this.hi0[k] + (this.hi1[k] - this.hi0[k]) * open);
       }
     }
+    // The way the ground lies under him: what is r thick has to be that far from
+    // the slope, not that far above it.
+    const mid = x[I.pelvis];
+    const steep = Math.min(1.6, Math.hypot(1, (ground(mid.x + 0.3, mid.z) - ground(mid.x - 0.3, mid.z)) / 0.6, (ground(mid.x, mid.z + 0.3) - ground(mid.x, mid.z - 0.3)) / 0.6));
     let moved = 0;
     for (let i = 0; i < N; i++) {
       const p = x[i],
@@ -275,10 +336,11 @@ export class Ragdoll {
           }
         }
       }
+      this._armsOut();
       // Ground with friction.
       for (let i = 0; i < N; i++) {
         const p = x[i];
-        const gy = ground(p.x, p.z) + P[i].r;
+        const gy = ground(p.x, p.z) + P[i].r * steep;
         if (p.y < gy) {
           p.y = gy;
           const q = o[i];
@@ -305,10 +367,35 @@ export class Ragdoll {
       }
     }
     for (let i = 0; i < N; i++) moved = Math.max(moved, x[i].distanceToSquared(o[i]));
-    if (this.hasGun) this._gunStep(ground);
-    if (moved < 1e-7 && this.time > 1.2) {
+    // (Lying as he will lie, whatever of him still pushes against the rest comes
+    // to a stop little by little.)
+    this.quiet = moved < 1e-4 && this.time > 1.8 ? this.quiet + STEP : Math.max(0, this.quiet - STEP);
+    const live = Math.max(0, 1 - this.quiet / QUIET);
+    if (live < 1) for (let i = 0; i < N; i++) x[i].lerpVectors(o[i], x[i], live);
+    if (this.hasGun) this._gunStep(ground, steep);
+    if ((moved < 1e-7 || !live) && this.time > 1.2) {
       if (++this.still > 45) this.asleep = true;
     } else this.still = 0;
+  }
+
+  // His arms outside his trunk.
+  _armsOut() {
+    const x = this.x;
+    const a = x[I.pelvis],
+      ab = _b.subVectors(x[I.neck], a),
+      l = ab.lengthSq() || 1;
+    const side = _c.subVectors(x[I.shoulder1], x[I['shoulder-1']]).setLength(FLANK);
+    for (const [i, j, k, r] of ARMS) {
+      const d = _a.copy(x[i]).lerp(x[j], k).sub(a);
+      d.addScaledVector(ab, -Math.min(1, Math.max(0, d.dot(ab) / l)));
+      d.addScaledVector(side, -Math.min(1, Math.max(-1, d.dot(side) / (FLANK * FLANK))));
+      const far = d.length(),
+        most = TRUNK + r;
+      if (far >= most || far < 1e-5) continue;
+      d.multiplyScalar(0.6 * (most / far - 1));
+      if (k < 1) x[i].add(d);
+      if (k > 0) x[j].add(d);
+    }
   }
 
   // Knees bend forward only, elbows backward only.
@@ -341,11 +428,11 @@ export class Ragdoll {
     const side = off.dot(dir) * sign;
     if (side < 0) {
       const corr = _c.copy(dir).multiplyScalar(-side * sign * (this.time < CALM ? 0.02 + 0.5 * (this.time / CALM) ** 2 : 1.05));
-      b.add(corr);
+      b.add(corr.clampLength(0, AT_ONCE));
     }
   }
 
-  _gunStep(ground) {
+  _gunStep(ground, steep = 1) {
     const gx = this.gx,
       go = this.go;
     if (this.time < 0.12) {
@@ -380,11 +467,48 @@ export class Ragdoll {
       }
       for (let k = 0; k < 3; k++) {
         const p = gx[k];
-        const gy = ground(p.x, p.z) + 0.025;
+        const gy = ground(p.x, p.z) + 0.025 * steep;
         if (p.y < gy) {
           p.y = gy;
           go[k].x += (p.x - go[k].x) * 0.5;
           go[k].z += (p.z - go[k].z) * 0.5;
+        }
+      }
+      if (it % 2 === 1) this._gunSolid(ground, steep);
+    }
+  }
+
+  // The rest of the gun off the ground and off him.
+  _gunSolid(ground, steep) {
+    const [b, m, t] = this.gx,
+      x = this.x;
+    const out = _d;
+    // (No faster than this: it may have been against him as he fell.)
+    const most = this.time < 0.5 ? 0.012 : 0.03;
+    for (const [u, v, w, r] of this.solid) {
+      // (The way its left and right are.)
+      const side = _c.subVectors(m, b).cross(_a.subVectors(t, b)).normalize();
+      const p = _b.copy(b).multiplyScalar(1 - u - v).addScaledVector(m, u).addScaledVector(t, v).addScaledVector(side, w);
+      const give = (d) => {
+        const s = 1 / ((1 - u - v) ** 2 + u * u + v * v);
+        b.addScaledVector(d, (1 - u - v) * s);
+        m.addScaledVector(d, u * s);
+        t.addScaledVector(d, v * s);
+        p.add(d);
+      };
+      if (this.time > 0.12)
+        for (const [i, j, thick] of MEETS) {
+          out.copy(p).sub(x[i]);
+          if (i !== j) out.addScaledVector(x[i], 0.5).addScaledVector(x[j], -0.5);
+          const far = out.length();
+          if (far < thick + r && far > 1e-5) give(out.multiplyScalar(Math.min(most, thick + r - far) / far));
+        }
+      const deep = r * steep - (p.y - ground(p.x, p.z));
+      if (deep > 0) {
+        give(out.set(0, deep, 0));
+        for (let k = 0; k < 3; k++) {
+          this.go[k].x += (this.gx[k].x - this.go[k].x) * 0.15;
+          this.go[k].z += (this.gx[k].z - this.go[k].z) * 0.15;
         }
       }
     }

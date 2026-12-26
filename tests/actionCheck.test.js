@@ -1,0 +1,92 @@
+// What a soldier does with his hands and his weapon as other people see him:
+// loading each kind of feed, working a bolt, throwing, striking, bandaging,
+// taking another weapon, and falling dead on a slope (tools/action_check.mjs
+// has all of it, for every weapon). Nothing of him or his gun goes far through
+// him or the ground, no wrist breaks, nothing leaps from one frame to the next,
+// and the hand is on the magazine, the bolt or the cover it moves.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { checkAction, checkDeath, LET } from '../tools/action_check.mjs';
+import { man } from '../tools/pose_check.mjs';
+
+// All the faults of a test added up (before this was looked after: 368 and 171).
+const SUMS = { load: 75, rest: 65 };
+// The most of each kind of fault, past what the tool lets go (cm, wrists in degrees).
+const MOST = { gun: 5, ground: 5, hand: 5.5, arm: 6.5, grip: 5, off: 4, joint: 30, leap: 6 };
+const men = new Map();
+const manWith = (id) => {
+  if (!men.has(id)) men.set(id, Object.assign(man(id, 0), {}));
+  const M = men.get(id);
+  M.gun0 ||= M.m.gun;
+  return M;
+};
+function look(cases) {
+  const bad = [];
+  let sum = 0;
+  for (const [id, act, ...stances] of cases)
+    for (const stance of stances) {
+      const r = checkAction(id, act, stance, { M: manWith(id), every: 3 });
+      for (const [kind, b] of Object.entries(r.bad)) {
+        sum += kind === 'joint' ? b.over / 10 : b.over;
+        if (b.over > MOST[kind]) bad.push(`${id}, ${act}, ${stance}: ${b.what} at ${b.at}, ${(b.over + LET[kind]).toFixed(1)}`);
+      }
+    }
+  assert.deepEqual(bad, []);
+  return sum;
+}
+
+test('loading: every kind of feed by a hand that is on it, nothing through him', () => {
+  const sum = look([
+    ['kar98k', 'reload', 'standing', 'lying'],
+    ['m1_garand', 'reload', 'crouched'],
+    ['mp40', 'reload', 'standing', 'lying'],
+    ['mp34', 'reload', 'crouched'],
+    ['ppsh41', 'reload', 'lying'],
+    ['dp28', 'reload', 'standing'],
+    ['mg42', 'reload', 'standing', 'lying'],
+    ['m1911a1', 'reload', 'standing'],
+    ['nagant_m1895', 'reload', 'standing'],
+    ['bazooka_m1a1', 'reload', 'standing'],
+  ]);
+  assert.ok(sum < SUMS.load, `all of it together ${sum.toFixed(0)}`);
+});
+
+test('a bolt, a throw, a blow, a bandage, another weapon', () => {
+  const sum = look([
+    ['kar98k', 'bolt', 'standing'],
+    ['kar98k', 'throw', 'standing'],
+    ['mk2_grenade', 'throw', 'standing', 'lying'],
+    ['spade_ge', 'blow', 'standing', 'crouched'],
+    ['m1911a1', 'bandage', 'standing'],
+    ['medic_ge', 'use', 'standing'],
+    ['mp40', 'change weapon', 'standing'],
+  ]);
+  assert.ok(sum < SUMS.rest, `all of it together ${sum.toFixed(0)}`);
+});
+
+test('a dead man lies on the slope, not in it, and his gun beside or on him', () => {
+  for (const [id, slope, k] of [['kar98k', 'level', 0], ['kar98k', 'a slope aside', 3], ['mg42', 'a steep slope', 1]]) {
+    const { bad } = checkDeath(id, slope, k);
+    assert.ok(!(bad.ground?.over > 7), `${id}, ${slope}: ${bad.ground?.what}, ${bad.ground?.over.toFixed(1)} cm`);
+    assert.ok(!(bad.gun?.over > 8), `${id}, ${slope}: ${bad.gun?.what}, ${bad.gun?.over.toFixed(1)} cm`);
+  }
+});
+
+test('a reload broken off leaves the magazine in the gun', () => {
+  const { m } = man('mp40', 0, { surface: false });
+  const mag = m.gun.userData.parts.mag,
+    at = mag.position.clone();
+  const s = { stance: 0, stanceBlend: 0, speed: 0, localVelX: 0, localVelZ: 0, onGround: true, yaw: 0, aimPitch: 0, aimYawOffset: 0, aiming: false, lean: 0, recoil: 0, action: null, actionT: 0, alive: true, deathT: 0 };
+  const go = (n, x) => {
+    for (let i = 0; i < n; i++) m.update(1 / 60, { ...s, ...x(i / n) });
+  };
+  go(30, () => ({}));
+  go(60, (t) => ({ action: 'reload', actionT: 0.3 * t }));
+  assert.ok(mag.position.distanceTo(at) > 0.05, 'the magazine comes out with his hand');
+  go(1, () => ({}));
+  assert.ok(mag.visible && mag.position.distanceTo(at) < 1e-6, 'and is back when he stops');
+  // (Or falls dead with it in his hand.)
+  go(60, (t) => ({ action: 'reload', actionT: 0.3 * t }));
+  go(1, () => ({ alive: false, hitDir: { x: 0, z: 1 } }));
+  assert.ok(mag.visible && mag.position.distanceTo(at) < 1e-6, 'or when he falls');
+});

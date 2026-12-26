@@ -1147,6 +1147,8 @@ export class SoldierAnimator {
       const R = 0.035 * sm.recoil * (1 - 0.6 * prone);
       this._rotateModel(pose, B.spine, _q3.setFromAxisAngle(_v2, R), B.chest);
       this._rotateModel(pose, B.chest, _q3.setFromAxisAngle(_v2, 0.6 * R), B.chest);
+      // (That shoulder goes back with the butt against it.)
+      if (this.bladeAngle) this._rotateModel(pose, B.chest, qAxis(_q3, AY, -0.1 * sm.recoil * (1 - 0.4 * prone)), B.chest);
     }
     // Lean: roll about the aim's forward axis. (Kneeling to shoot, the left
     // shoulder drops a little to bring that elbow down onto the knee.)

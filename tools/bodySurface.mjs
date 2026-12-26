@@ -5,6 +5,7 @@
 //   const S = bodySurface(model);     // once per outfit (about a third of a second)
 //   S.pose(model);                    // after each model.update()
 //   S.inside(x, y, z)                 // model space, m: how deep (0: outside); S.part: where
+//   S.inside(x, y, z, skip)           // the same, less the bones in skip (a Set)
 //
 // The drawn mesh (middle level of detail) is turned once, as it stands before
 // it is posed, into small cubes, solid where two of the three ways of counting
@@ -187,9 +188,10 @@ export function bodySurface(model) {
       }
       return S;
     },
-    inside(x, y, z) {
+    inside(x, y, z, skip = null) {
       let best = 0;
       for (const Q of bones) {
+        if (skip?.has(Q.b)) continue;
         const dx = x - Q.c[0],
           dy = y - Q.c[1],
           dz = z - Q.c[2];
