@@ -231,6 +231,9 @@ Soldiers are posed in code, so nothing stops a gun from being drawn inside a che
 | `tools/seat_check.mjs` | Every seat of every vehicle with every army and gun, still, driving, turning and on bumps: man in vehicle, man in man, gun in either, feet and hands off their places. | `seatCheck` |
 | `tools/motion_check.mjs` | The machines themselves: tracks and wheels against ground speed, tires in bodywork, men jumping into seats, the dead left in or under a vehicle, tank gun recoil. | `vehicleMotion` |
 | `tools/doing_check.mjs` | What a watching player sees another man do online. | `onlineActions` |
+| `tools/battle_watch.mjs` | Whole battles, offline and online, with every man drawn as the page draws him: guns, joints, hands, seats and leaps as above, and limbs in the ground, men and guns in walls, feet in the air. Lists causes, what a player sees the most first. `--also` adds men thrown by walls, men lying on floors and stairs, and reloads cut short. | `battleWatch` |
+
+The other tools look at one pose or one change at a time, mostly on flat, open ground. `battle_watch` looks at what comes of it when bots fight: slopes, houses, crashes, and changes that overlap. A battle with the same number plays out the same every time, so the battle, second and man it prints are enough to find a fault again; `--out` also keeps the pose of every man round the worst case of each cause. It counts what is there now and is no list of what is allowed: lower the limits in the test when something is put right.
 
 How the parts fit together:
 

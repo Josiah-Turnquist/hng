@@ -1,0 +1,55 @@
+// Soldiers in a running battle look no worse than they do now. A few seconds of
+// what tools/battle_watch.mjs measures over whole battles (run that to see
+// causes and to find what broke when this fails): offline in the middle of a
+// fight, and online, where the men are what the server sends. Any change to the
+// rules or the bots makes it another battle, so the limits are the most that six
+// different battles (seeds 3 to 8) reach; lower them when a fault is put right.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { watch } from '../tools/battle_watch.mjs';
+
+// [how many faults, the worst (cm, degrees or mm: tools/battleLook.mjs)] by what is measured.
+const OFFLINE = {
+  'gun in him': [16, 13],
+  'limb in the ground': [13, 13.5],
+  hand: [12, 78],
+  leap: [58, 60],
+  joint: [5, 82],
+  'man in a wall': [2, 23],
+  'gun in a wall': [2, 23],
+  seat: [6, 11],
+};
+const ONLINE = {
+  leap: [25, 72],
+  'gun in him': [3, 4],
+  seat: [4, 6],
+  joint: [2, 90],
+  'limb in the ground': [3, 7],
+  'gun in a wall': [2, 13],
+  'man in a wall': [2, 13],
+};
+const RARE = [1, 15]; // (what none of the six had)
+
+function holds(r, limits) {
+  assert.ok(r.looks > 50, `${r.looks} looks at the men`);
+  const got = {};
+  for (const f of r.faults) {
+    const g = (got[f.measure] ??= { n: 0, x: 0 });
+    g.n++;
+    if (f.x > g.x) Object.assign(g, { x: f.x, f });
+  }
+  for (const [measure, { n, x, f }] of Object.entries(got)) {
+    const [most, worst] = limits[measure] ?? RARE;
+    const where = `the worst: ${f.what} by ${x.toFixed(1)} ${f.unit}, ${f.doing}, man ${f.man} with ${f.gun} at ${f.at} s`;
+    assert.ok(n <= most, `${measure}: ${n} times, at most ${most} before; ${where}`);
+    assert.ok(x <= worst, `${measure}: at most ${worst} before; ${where}`);
+  }
+}
+
+test('men fighting in a battle on this machine', async () => {
+  holds(await watch({ seed: 3 }, { seconds: 6, perSide: 4, alike: true, skip: 60 }), OFFLINE);
+});
+
+test('men in an online battle, as they are sent', async () => {
+  holds(await watch({ seed: 3, online: true }, { seconds: 5, perSide: 4, alike: true }), ONLINE);
+});
