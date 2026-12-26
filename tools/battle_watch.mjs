@@ -89,6 +89,7 @@ async function main() {
     console.log('\nFaults a minute in each battle:');
     for (const m of measures) console.log(m.padEnd(24), R.map((r) => ((r.faults.filter((f) => f.measure === m).length * 60) / r.seconds).toFixed(1).padStart(8)).join(''));
     for (const r of R) console.log(`${r.n}: ${BATTLES[r.n].name}: ${(r.seconds / 60).toFixed(1)} min, ${r.deaths} men killed, ${r.manFrames} men drawn, all watched for leaps, ${r.looks} looked at closely (${((100 * r.looks) / r.manFrames).toFixed(0)} in 100); took ${r.took.toFixed(0)} s`);
+    console.log(`\nMan-seconds of wanting to move and getting nowhere (tools/battleStuck.mjs), still / milling about: ${R.map((r) => `${r.stuck.still.toFixed(0)} / ${r.stuck.milling.toFixed(0)}`).join(', ')}; a minute ${((R.reduce((a, r) => a + r.stuck.still, 0) * 60) / time).toFixed(1)} / ${((R.reduce((a, r) => a + r.stuck.milling, 0) * 60) / time).toFixed(1)}`);
     if (arg.out) {
       mkdirSync(arg.out, { recursive: true });
       writeFileSync(join(arg.out, 'faults.json'), JSON.stringify({ seconds: time, faults: all }));

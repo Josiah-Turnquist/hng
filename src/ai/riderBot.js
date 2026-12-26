@@ -178,6 +178,7 @@ function walkTo(ride, dt) {
   // could get no nearer than about 1.9 m, and stood beside it until he gave up.)
   if (d < (v.def.sidecar ? REACH_OUTFIT : 1.7)) return v.enter(s, ride.seat) ? 'on' : 'fail';
   if (d > SEARCH + 20) return 'fail'; // (killed on the way, and back at a spawn point)
+  if (ride.gaveUp) return 'fail'; // (stuck on the way three times over)
   if (!brain.path || ride.t > ride.replanT) {
     ride.replanT = ride.t + 6;
     brain._plan(p.x, p.z);

@@ -15,11 +15,11 @@
  "waterHash": "50a95f6b1957d685a371ff30",
  "nav": {
   "n": 820,
-  "open": 642370,
-  "costHash": "82c9e91d368ad56c24494fef",
-  "floorHash": "c624e1bb41348f90df4a402f",
-  "areaHash": "9c020bd48f9af1198c6e9edd",
-  "doorHash": "b5f4fece9184c0e12ecdaf83"
+  "open": 642356,
+  "costHash": "8645577b2ce8eedc1d09dc3f",
+  "floorHash": "a0f6435533704b455e8cbcf9",
+  "areaHash": "0060a835eda0635b702acf83",
+  "doorHash": "4e8c2c5f3efb9a898314c050"
  },
  "vnav": {
   "n": 820,

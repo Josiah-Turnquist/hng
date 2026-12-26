@@ -34,6 +34,8 @@ const _hit = new RayHit();
 const _eye = { x: 0, y: 0, z: 0 };
 const _rp = { x: 0, y: 0, z: 0 };
 const _v = new THREE.Vector3();
+const _m0 = new THREE.Vector3();
+const _m1 = new THREE.Vector3();
 const _lv = { total: 0, dense: 0, hides: false };
 
 // hold: how far a shot strays from where the sights were (rad, one standard
@@ -73,10 +75,29 @@ const RANGES = {
 };
 // Shot at from further off, he answers out to this many times his range.
 const ANSWER = 1.5;
-// Trying to move but less than this far (m) from where he was this long ago
-// (s): he is stuck, however much he shakes about meanwhile.
-const STUCK_WINDOW = 1.5;
-const STUCK_WINDOW_MOVE = 0.3;
+// Trying to move for this long (s) without getting this far (m, by stance:
+// standing, crouched, lying) from where he was: he is stuck, however much he
+// shakes about meanwhile (pushed off a parked machine again and again he
+// swings back and forth by half a meter).
+const STUCK_WINDOW = 1.8;
+const STUCK_WINDOW_MOVE = [0.9, 0.7, 0.35];
+// Stuck again less than this far (m) from where he was stuck last and within
+// this long (s), the sidestep did not help: he has his route worked out again,
+// and the time after that he gives up what he was making for.
+const STUCK_PLACE = 3;
+const STUCK_AGAIN = 12;
+const STUCK_TRIES = 3;
+// The last resort: held in one spot (within WEDGED_MOVE, m) for this long (s)
+// whatever he tried, with no player this near (m).
+const WEDGED_TIME = 10;
+const WEDGED_MOVE = 1;
+const WEDGED_UNSEEN = 90;
+// How far (m) off a parked or wrecked vehicle's side the middle of a man is
+// kept (game.js _runOver pushes him off at 0.35), how far off its corners
+// he goes round it, and how far off he is out of its reach.
+const HULL_KEEP = 0.3;
+const HULL_ROUND = 0.8;
+const HULL_CLEAR = 0.45;
 export function engageRange(def) {
   if (!def) return RANGES.iron;
   return def.scope ? RANGES.scope : RANGES[def.type] || RANGES.iron;
@@ -206,6 +227,7 @@ export class BotBrain {
     this.stuckT = 0;
     this.unstickT = 0;
     this.stuckSpot = null;
+    this.stuckAt = null;
     // (A route asked for in his last life would start where he fell.)
     this.want = null;
     this.game.nav?.forget?.(this);
@@ -583,9 +605,16 @@ export class BotBrain {
       const yaw = Math.atan2(-dir.x, -dir.z);
       if (spot && Math.hypot(spot.x - goal.x, spot.z - goal.z) < goal.radius * 0.85) this.watch = { ...spot, yaw, until: g.time + 25 + rand() * 30 };
       else {
-        const a = rand() * Math.PI * 2,
-          rr = Math.sqrt(rand()) * goal.radius * 0.7;
-        this.watch = { x: goal.x + Math.cos(a) * rr, y: b.y, z: goal.z + Math.sin(a) * rr, low: STANCE.CROUCH, high: STANCE.CROUCH, lean: 0, yaw, open: true, until: g.time + 6 + rand() * 10 };
+        // (Not a spot inside a wall or up against one.)
+        let x, z;
+        for (let k = 0; k < 6; k++) {
+          const a = rand() * Math.PI * 2,
+            rr = Math.sqrt(rand()) * goal.radius * 0.7;
+          x = goal.x + Math.cos(a) * rr;
+          z = goal.z + Math.sin(a) * rr;
+          if (!g.nav || g.nav.lineWalkable(x, z, x, z)) break;
+        }
+        this.watch = { x, y: b.y, z, low: STANCE.CROUCH, high: STANCE.CROUCH, lean: 0, yaw, open: true, until: g.time + 6 + rand() * 10 };
       }
       this._plan(this.watch.x, this.watch.z);
     }
@@ -864,7 +893,7 @@ export class BotBrain {
       this.pathI = 0;
       return;
     }
-    const p = nav.findPathSoon(this, b.x, b.z, x, z, 80000, { partial: true });
+    const p = nav.findPathSoon(this, b.x, b.z, x, z, 80000, { partial: true, y: b.y });
     if (p === undefined) {
       const w = this.want;
       if (!w || w.x !== x || w.z !== z || w.path !== this.path) {
@@ -881,6 +910,8 @@ export class BotBrain {
     }
     this.want = null;
     this.pathT = this.game.time + 12 + rand() * 6;
+    // (No way there from here: not to a place he can do without.)
+    if (!p && this._giveUpAim()) return;
     this.path = p || [{ x, z }];
     this.pathI = 0;
     // Part of the way only (a long route): plan on again soon.
@@ -918,7 +949,7 @@ export class BotBrain {
       const dx = p.x - b.x,
         dz = p.z - b.z;
       const d = Math.hypot(dx, dz);
-      if (d < (p.door ? 0.6 : 1.4) || (this.pathI < this.path.length - 1 && d < 2.5 && this._passed(p))) this.pathI++;
+      if (d < (p.door || p.close ? 0.6 : 1.4) || (this.pathI < this.path.length - 1 && d < 2.5 && this._passed(p))) this.pathI++;
       else {
         wx = dx / d;
         wz = dz / d;
@@ -961,12 +992,17 @@ export class BotBrain {
     }
     // Get out of the way of vehicles coming at us.
     for (const v of this.game.vehicles) {
-      if (!v.alive || Math.abs(v.speed) < 1) continue;
       const p = v.body.position;
       const dx = b.x - p.x,
         dz = b.z - p.z;
+      if (Math.abs(dx) > 14 || Math.abs(dz) > 14) continue;
       const d = Math.hypot(dx, dz);
       if (d > 14 || d < 1e-3) continue;
+      if (!v.alive || Math.abs(v.speed) < 1) {
+        // One that stands (his routes know nothing of it): round it.
+        if ((wx || wz) && d < Math.hypot(v.def.dims[0], v.def.dims[2]) / 2 + 1.5 && !(this.unstickT > 0)) this._goRound(v, spot);
+        continue;
+      }
       const f = v.forward.multiplyScalar(Math.sign(v.speed));
       const ahead = (dx * f.x + dz * f.z) / d;
       if (ahead < 0.3) continue;
@@ -1026,32 +1062,246 @@ export class BotBrain {
     const now = this.game.time;
     const sp = this.stuckSpot;
     if (!trying) this.stuckSpot = null;
-    else if (!sp) this.stuckSpot = { x: b.x, z: b.z, t: now, slow: false };
-    else if (now - sp.t >= STUCK_WINDOW) {
-      const slow = Math.hypot(b.x - sp.x, b.z - sp.z) < STUCK_WINDOW_MOVE;
-      this.stuckSpot = { x: b.x, z: b.z, t: now, slow };
-    }
-    if (trying && (moved < 0.25 * dt || this.stuckSpot?.slow)) this.stuckT += dt;
+    else if (!sp || Math.hypot(b.x - sp.x, b.z - sp.z) > STUCK_WINDOW_MOVE[b.stance]) this.stuckSpot = { x: b.x, z: b.z, t: now };
+    const shaking = this.stuckSpot && now - this.stuckSpot.t > STUCK_WINDOW;
+    if (trying && moved < 0.25 * dt) this.stuckT += dt;
     else this.stuckT = Math.max(0, this.stuckT - dt * 2);
     this.lastPos.x = b.x;
     this.lastPos.z = b.z;
     if (this.stuckT > 0.8 && this.stuckT < 0.9) it.jump = true;
-    if (this.stuckT > 1.6 && !(this.unstickT > 0) && len > 0.5) {
-      // Sideways (and a little back) from where we were trying to go.
-      const dir = rand() < 0.5 ? -1 : 1;
-      this.unstickX = -wz * dir - wx * 0.35;
-      this.unstickZ = wx * dir - wz * 0.35;
-      this.unstickT = 0.9;
-    }
-    if (this.stuckT > 3.2) {
-      this.stuckT = 0;
-      this.path = null;
-      this.pathT = 0;
-    }
+    if ((this.stuckT > 1.6 || shaking) && !(this.unstickT > 0) && len > 0.5) this._stuck(wx, wz);
     // Look where we're going when there's nothing to shoot.
     if (!this.target) {
       if (len > 0.05 && speed > 0) this.lookYaw = Math.atan2(-wx, -wz);
       this.lookPitch = 0;
+    }
+  }
+
+  // He has pushed on for a second or two and got nowhere: step aside for a
+  // moment; stuck in the same place again, he has his route worked out afresh
+  // from where he is; and again, he gives up what he was making for (another
+  // spot, another way). wx, wz: the way he wanted to go.
+  _stuck(wx, wz) {
+    const g = this.game;
+    const b = this.s.body;
+    const last = this.stuckAt;
+    const again = last && g.time - last.t < STUCK_AGAIN && Math.hypot(b.x - last.x, b.z - last.z) < STUCK_PLACE;
+    const n = again ? Math.min(last.n + 1, STUCK_TRIES) : 1;
+    const held = again && last.held && Math.hypot(b.x - last.held.x, b.z - last.held.z) < WEDGED_MOVE ? last.held : { x: b.x, z: b.z, t: g.time };
+    this.stuckAt = { x: b.x, z: b.z, t: g.time, n, held };
+    this.stuckT = 0;
+    this.stuckSpot = null;
+    if (g.time - held.t > WEDGED_TIME && this._setFree()) return;
+    // Sideways (and a little back) from where he was trying to go; to the side
+    // that is open, and each time the other one, for longer.
+    let dir = again ? -last.dir : rand() < 0.5 ? -1 : 1;
+    const reach = 1.5 + n * 0.5;
+    const open = (d) => g.nav?.lineWalkable(b.x, b.z, b.x + (-wz * d - wx * 0.35) * reach, b.z + (wx * d - wz * 0.35) * reach) ?? true;
+    if (!open(dir) && open(-dir)) dir = -dir;
+    this.stuckAt.dir = dir;
+    this.unstickX = -wz * dir - wx * 0.35;
+    this.unstickZ = wx * dir - wz * 0.35;
+    this.unstickT = 0.6 + 0.3 * n;
+    // Wedged among parked machines (they pile up where riders get off): out
+    // from between them the shortest way, and long enough to be out.
+    const out = this._outOfHulls(wx, wz);
+    if (out) {
+      this.unstickX = out.x;
+      this.unstickZ = out.z;
+      this.unstickT = 1 + n;
+      this.roundT = g.time + this.unstickT + 1;
+    }
+    if (n === 1) return;
+    if (n < STUCK_TRIES && this.path?.length) {
+      const to = this.path[this.path.length - 1];
+      this._plan(to.x, to.z);
+      return;
+    }
+    if (n >= STUCK_TRIES && this._giveUpAim()) return;
+    // Nothing to give up but the point itself: off a few meters any way that is
+    // open, and on from there.
+    this.want = null;
+    this.path = null;
+    this.pathT = 0;
+    const a0 = rand() * Math.PI * 2;
+    for (let k = 0; k < 8; k++) {
+      const a = a0 + (k * Math.PI) / 4;
+      const x = b.x + Math.cos(a) * 7,
+        z = b.z + Math.sin(a) * 7;
+      if (!g.nav?.lineWalkable(b.x, b.z, x, z)) continue;
+      this.path = [{ x, z }];
+      this.pathI = 0;
+      this.pathT = g.time + 2.5;
+      return;
+    }
+  }
+
+  // The last resort, as for a stranded tank (tankBot.js _stranded): between a
+  // machine and a bank or a wall, each pushing him into the other, a man can
+  // neither walk nor jump out. He is set down on the nearest open ground, when
+  // no player is anywhere near to see it.
+  _setFree() {
+    const g = this.game;
+    const { body: b } = this.s;
+    const nav = g.nav;
+    if (!nav?.cut || g.soldiers.some((s) => s.alive && (s.isPlayer || s.remote) && Math.hypot(s.body.x - b.x, s.body.z - b.z) < WEDGED_UNSEEN)) return false;
+    const taken = (x, z) =>
+      g.vehicles.some((v) => Math.hypot(v.body.position.x - x, v.body.position.z - z) < Math.hypot(v.def.dims[0], v.def.dims[2]) / 2 + 0.6) ||
+      g.soldiers.some((s) => s !== this.s && s.alive && Math.hypot(s.body.x - x, s.body.z - z) < 0.8);
+    for (let r = 1; r <= 6; r++)
+      for (let k = 0; k < 12; k++) {
+        const x = b.x + Math.cos((k * Math.PI) / 6) * r,
+          z = b.z + Math.sin((k * Math.PI) / 6) * r;
+        const i = nav.index(x, z);
+        const y = g.world.hf.getHeight(x, z);
+        // (On the open ground, not up on a bank or a roof or through a wall.)
+        if (i < 0 || nav.cost[i] !== 10 || nav.cut[i] || Math.abs(nav.floorY[i] - y) > 0.5 || Math.abs(y - b.y) > 2 || !nav.inMainArea(x, z) || taken(x, z)) continue;
+        Object.assign(b, { x, y, z, vx: 0, vy: 0, vz: 0 });
+        this.stuckAt = null;
+        this.unstickT = 0;
+        this.path = null;
+        this.pathT = 0;
+        return true;
+      }
+    return false;
+  }
+
+  // Leave the cover, post or enemy he was making for and cannot get to (he
+  // looks for another). False if it was none of these.
+  _giveUpAim() {
+    const now = this.game.time;
+    const b = this.s.body;
+    if (this.ride) {
+      // (A machine he cannot reach: on foot, then.)
+      this.ride.gaveUp = true;
+      this.noRideUntil = now + 20;
+    } else if (this.cover && !this._atCover()) {
+      this.cover = null;
+      this.coverT = now + 2 + rand() * 1.5;
+    } else if (this.hunt?.go) this.hunt = null;
+    else if (this.post && !this._atPost()) {
+      this.post = null;
+      this.postT = now + 3;
+    } else if (this.watch) {
+      // (Nearly there: this will do.)
+      if (Math.hypot(this.watch.x - b.x, this.watch.z - b.z) < 2.5) Object.assign(this.watch, { x: b.x, z: b.z });
+      else this.watch = null;
+    } else return false;
+    this.want = null;
+    this.path = null;
+    this.pathT = 0;
+    return true;
+  }
+
+  // Pressed against machines that stand: the way (a direction) that has him
+  // clear of them all soonest, of two as good the one more the way he was
+  // going. Null with none at his side.
+  _outOfHulls(wx, wz) {
+    const b = this.s.body;
+    const near = this.game.vehicles.filter((v) => Math.abs(v.speed) < 1 && Math.hypot(v.body.position.x - b.x, v.body.position.z - b.z) < Math.hypot(v.def.dims[0], v.def.dims[2]) / 2 + 2.5);
+    if (!near.length) return null;
+    // (Pushed off a machine into a wall or a bank, he is put back out of it at
+    // the start of the next step: judged from there.)
+    const at = _m1.set(b.x, b.y + 0.55, b.z);
+    const col = this.game.world.collision;
+    const hit = col?.resolveSphere(at, 0.28, {});
+    if (hit?.hit) at.set(at.x + hit.x, at.y, at.z + hit.z);
+    const { x: x0, z: z0 } = at;
+    const inside = (x, z) => {
+      let n = 0;
+      for (const v of near) {
+        // (As the game judges it, a machine on its side too.)
+        const p = v.worldToModel(_m0.set(x, b.y + 0.5, z), _m0);
+        if (p.y > -0.3 && p.y < v.def.dims[1] + 0.3 && Math.abs(p.x) < v.def.dims[0] / 2 + HULL_CLEAR && Math.abs(p.z) < v.def.dims[2] / 2 + HULL_CLEAR) n++;
+      }
+      return n;
+    };
+    let beside = false,
+      best = null,
+      least = Infinity;
+    for (let k = 0; k < 16; k++) {
+      const x = Math.cos((k * Math.PI) / 8),
+        z = Math.sin((k * Math.PI) / 8);
+      if (inside(x0 + x * 0.4, z0 + z * 0.4)) beside = true;
+      let cost = -(x * wx + z * wz) * 0.3;
+      for (let d = 0.2; d <= 2.6; d += 0.2) cost += inside(x0 + x * d, z0 + z * d) * (d < 1.4 ? 1 : 0.5);
+      if (cost >= least || !(this.game.nav?.lineWalkable(x0, z0, x0 + x * 1.5, z0 + z * 1.5) ?? true)) continue;
+      least = cost;
+      best = { x, z };
+    }
+    return beside ? best : null;
+  }
+
+  // A vehicle standing in his way (parked, wrecked, or stopped): put the
+  // corners he has to go round it by into his route, the shorter way round
+  // first. spot: where he is going, when that is not on his route.
+  _goRound(v, spot) {
+    // (Not again at once: beside its corner he is as good as round it.)
+    if (this.roundV === v && this.game.time < (this.roundT || 0)) return;
+    const b = this.s.body;
+    const onPath = this.path && this.pathI < this.path.length;
+    const to = onPath ? this.path[this.pathI] : spot;
+    if (!to || to.close) return;
+    const W = v.def.dims[0] / 2,
+      L = v.def.dims[2] / 2;
+    const p = v.worldToModel(_m0.set(b.x, b.y, b.z), _m0),
+      q = v.worldToModel(_m1.set(to.x, b.y, to.z), _m1);
+    if (this.ride?.v === v) {
+      // The machine he is going to ride: from its end he cannot reach the
+      // saddle, so to its side.
+      if (!onPath || Math.abs(p.z) < L) return;
+      const w = v._modelToWorld(_v.set((Math.sign(p.x) || 1) * (W + 0.7), p.y, q.z), _v);
+      this.roundV = v;
+      this.roundT = this.game.time + 2.5;
+      this.path.splice(this.pathI, 0, { x: w.x, z: w.z, close: true });
+      return;
+    }
+    if (!throughBox(p.x, p.z, q.x, q.z, W + HULL_KEEP, L + HULL_KEEP)) return;
+    if (Math.abs(q.x) < W + HULL_KEEP && Math.abs(q.z) < L + HULL_KEEP) {
+      // It stands where he is going: on to what comes after, or that will do.
+      if (onPath) this.pathI++;
+      else if (this.watch === spot) Object.assign(spot, { x: b.x, z: b.z });
+      return;
+    }
+    const cx = W + HULL_ROUND,
+      cz = L + HULL_ROUND;
+    // From the corners of the side he is on, one way round and the other.
+    const side = Math.abs(p.x) / cx > Math.abs(p.z) / cz;
+    const corners = side
+      ? [[Math.sign(p.x) || 1, 1], [Math.sign(p.x) || 1, -1]]
+      : [[1, Math.sign(p.z) || 1], [-1, Math.sign(p.z) || 1]];
+    let best = null,
+      least = Infinity;
+    for (const [sx, sz] of corners) {
+      const way = [[sx * cx, sz * cz]];
+      if (throughBox(sx * cx, sz * cz, q.x, q.z, W + HULL_KEEP, L + HULL_KEEP)) way.push(side ? [-sx * cx, sz * cz] : [sx * cx, -sz * cz]);
+      let far = 0,
+        x = p.x,
+        z = p.z;
+      for (const [ex, ez] of [...way, [q.x, q.z]]) (far += Math.hypot(ex - x, ez - z)), (x = ex), (z = ez);
+      if (far >= least) continue;
+      const pts = way.map(([ex, ez]) => {
+        const w = v._modelToWorld(_v.set(ex, p.y, ez), _v);
+        return { x: w.x, z: w.z, close: true };
+      });
+      let from = b;
+      const free = !this.game.nav || pts.every((c) => {
+        const ok = this.game.nav.lineWalkable(from.x, from.z, c.x, c.z);
+        from = c;
+        return ok;
+      });
+      if (!free) continue;
+      least = far;
+      best = pts;
+    }
+    if (!best) return;
+    this.roundV = v;
+    this.roundT = this.game.time + 2.5;
+    if (onPath) this.path.splice(this.pathI, 0, ...best);
+    else {
+      this.path = [...best, { x: to.x, z: to.z }];
+      this.pathI = 0;
+      this.pathT = this.game.time + 8;
     }
   }
 
@@ -1187,6 +1437,26 @@ export class BotBrain {
     }
     return false;
   }
+}
+
+// Does the line from (x0, z0) to (x1, z1) go through the box that reaches hx
+// and hz to either side of the middle?
+function throughBox(x0, z0, x1, z1, hx, hz) {
+  let t0 = 0,
+    t1 = 1;
+  for (const [o, d, h] of [
+    [x0, x1 - x0, hx],
+    [z0, z1 - z0, hz],
+  ]) {
+    if (Math.abs(d) < 1e-9) {
+      if (Math.abs(o) >= h) return false;
+      continue;
+    }
+    t0 = Math.max(t0, Math.min((-h - o) / d, (h - o) / d));
+    t1 = Math.min(t1, Math.max((-h - o) / d, (h - o) / d));
+    if (t0 >= t1) return false;
+  }
+  return true;
 }
 
 // Where a target is and how it moves: soldiers and vehicles alike.

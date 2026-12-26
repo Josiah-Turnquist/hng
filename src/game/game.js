@@ -596,11 +596,38 @@ export class Game {
           const dmg = 2 * rel * rel * Math.pow(v.def.mass / 1000, 0.3);
           s.damage(dmg, { kind: 'vehicle', attacker: v.driver || v.lastDriver, vehicle: v, weapon: { name: v.def.name } });
         }
-        const push = Math.min(ox, oz) + 0.02;
-        sb.x += side.x * push;
-        sb.z += side.z * push;
-        sb.vx = vel.x * 0.8 + side.x * 2;
-        sb.vz = vel.z * 0.8 + side.z * 2;
+        // Out of its outline the shortest way that leaves him room to stand.
+        // (It was the shortest way whatever was there: beside a bank or a wall
+        // he was put into it, put back into the machine the next step, and so
+        // on, and neither a bot nor a player could walk or jump out.)
+        let out = side,
+          push = Math.min(ox, oz) + 0.02;
+        if (!v._roomToStand(sb.x + out.x * push, sb.y, sb.z + out.z * push, v)) {
+          const sx = Math.sign(p.x) || 1,
+            sz = Math.sign(p.z) || 1;
+          const ways = [
+            [sx, 0, ox],
+            [0, sz, oz],
+            [-sx, 0, W + 2 * r - ox],
+            [0, -sz, L + 2 * r - oz],
+          ].sort((a, b) => a[2] - b[2]);
+          for (const [wx, wz, far] of ways.slice(1)) {
+            const to = new THREE.Vector3(wx, 0, wz).applyQuaternion(b.quaternion);
+            if (!v._roomToStand(sb.x + to.x * (far + 0.02), sb.y, sb.z + to.z * (far + 0.02), v)) continue;
+            out = to;
+            push = far + 0.02;
+            break;
+          }
+        }
+        // (Along its side he keeps his own speed: taken from him every step,
+        // a parked machine held on to a man who brushed along it.)
+        const own = sb.vx * out.x + sb.vz * out.z;
+        const ax = sb.vx - own * out.x,
+          az = sb.vz - own * out.z;
+        sb.x += out.x * push;
+        sb.z += out.z * push;
+        sb.vx = vel.x * 0.8 + out.x * 2 + ax;
+        sb.vz = vel.z * 0.8 + out.z * 2 + az;
       }
     }
   }

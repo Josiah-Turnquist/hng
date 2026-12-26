@@ -3,7 +3,8 @@
 // threads of later battles; and the world its rules play on is the one it
 // always was: the same boxes, ground, water, route grids, points and vehicles,
 // to the last number (helpers/worldFingerprint.json was written before any of
-// this, from the build that made and kept the meshes).
+// this, from the build that made and kept the meshes; the men's route grid
+// alone, `nav`, has been written again since, when it learned of thin walls).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -60,12 +61,15 @@ test('a battle in a thread of its own on a town handed to it plays on the same w
 // more, and were the same; and a man who thinks better of lying down going on
 // from where he is: the same as before up to the first who did, in each; and a
 // man getting off beside something solid being put where there is room: the
-// same up to the first who did, 48 s into seed 3 and 16 s into seed 7, and all
-// of seed 5).
+// same up to the first who did; and the men's routes no longer going through thin walls, nor a
+// bot pushing at what is in his way: only src/ai changed for that, and of the
+// world only the men's route grid; and a man pushed off a machine going where
+// there is room, and keeping his own speed along its side. Seed 2 stands
+// where seed 3 did: with that, no vehicle is hit in seed 3's first 50 s.)
 const HASHES = {
-  3: ['c1ed66d5', '5378cf33', 'd6a2dea1', 'bc95b95f', '7b6179ce', '77a8640e'],
-  5: ['874d2bcc', '714a70da', '1f5c531a', '13bd8c76', '373e414c', 'f0c289af'],
-  7: ['2cae7015', 'e634cbd5', 'eb4ebc52', 'c0c97302', 'ccd96d6f', '672c3afd'],
+  2: ['718b0255', '702b760a', 'a8eecc76', 'df929464', 'be3d4e3f', 'ade7c567'],
+  5: ['ec61062e', 'af51ce33', '2fb6f93e', '024220d6', '1e127e32', 'ef1aa283'],
+  7: ['6813b5ac', 'e1a09b79', '2a49988e', 'dc2c5670', '010c4e49', '30753b6b'],
 };
 
 test('battles with vehicles, driven and fired on, play out as they did when the vehicles had their shapes', async () => {

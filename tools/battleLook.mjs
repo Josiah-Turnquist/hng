@@ -33,6 +33,7 @@ import { FLAG_SOLID, FLAG_WALKABLE, FLAG_FOLIAGE } from '../src/physics/collisio
 import { boxTopAt } from '../src/actors/body.js';
 import { sphereBox } from '../src/vehicles/vehicle.js';
 import { instanceVehicle } from '../src/vehicles/models/index.js';
+import { StuckWatch, nameOf } from './battleStuck.mjs';
 
 const DEG = 180 / Math.PI;
 // (The first five are pose_check's and action_check's own numbers, which they do not hand out.)
@@ -112,6 +113,8 @@ export class Watch {
     this.men = new Map(); // soldier -> what is known of him
     this.n = this.looks = this.manFrames = this.deaths = 0;
     this.faults = [];
+    // (Who gets nowhere: the server's own men, tools/battleStuck.mjs.)
+    this.stuck = new StuckWatch(battle.room?.g ?? battle.game);
     this.worst = new Map(); // group -> the moments up to its worst fault, to play back
   }
 
@@ -141,6 +144,7 @@ export class Watch {
 
   frame() {
     this.n++;
+    this.stuck.step(1 / 60);
     const g = this.b.game;
     this.g = g;
     this.lookAt = new Map(); // vehicle -> Look (this frame's)
@@ -271,7 +275,7 @@ export class Watch {
     for (const b of this.g.world.collision.query(p.x - r, p.y - r, p.z - r, p.x + r, p.y + r, p.z + r, _boxes, FLAG_SOLID)) {
       if (b.owner || b.enabled === false || b.flags & FLAG_FOLIAGE) continue;
       const d = sphereBox(p, r, b, _n);
-      if (d > deep) (deep = d), (this.wall = b.tree || b.trunk ? 'a tree' : 'a wall');
+      if (d > deep) (deep = d), (this.box = b), (this.wall = b.tree || b.trunk ? 'a tree' : 'a wall');
     }
     return deep;
   }
@@ -363,6 +367,7 @@ export class Watch {
       const z = Z[part];
       let under = -9,
         wall = 0,
+        box = null,
         of = '';
       // (Not the toes: kneeling or stepping off he bends them, and his boot is
       // one straight zone; as motion_check has it.)
@@ -373,23 +378,24 @@ export class Watch {
         if (part.startsWith('foot')) low = Math.min(low, y - z.r - (y - g > 0.06 ? Math.max(g, this._under(x, w, by + 0.4, true)) : g)); // (he may be standing on a vehicle)
         const d = this._inWall(_p.set(x, y, w), z.r);
         // (What he stands on is no wall.)
-        if (d > wall && y - g > 0.25) (wall = d), (of = this.wall);
+        if (d > wall && y - g > 0.25) (wall = d), (of = this.wall), (box = this.box);
       }
       this._over(k, dead ? 'dead man in the ground' : 'limb in the ground', `${plain(part)} in the ${this._indoors(s) ? 'floor' : 'ground'}`, under * 100, LIMIT.limb, 'cm');
-      this._over(k, 'man in a wall', `${plain(part)} in ${of}`, wall * 100, LIMIT.limb, 'cm');
+      this._over(k, 'man in a wall', `${plain(part)} in ${of}`, wall * 100, LIMIT.limb, 'cm', box);
     }
     if (foot && st.onGround && st.speed < 0.2 && st.stance < 2 && st.stanceBlend < 1.05) this._over(k, 'feet in the air', this._indoors(s) ? 'over a floor' : 'over the ground', low * 100, LIMIT.feet, 'cm');
     if (gun && !seated) {
       const A = m.arms.info.anchors;
       let deep = 0,
+        box = null,
         of = '';
       for (let i = 0; i <= 8; i++) {
         m.arms.G.point(_p2.lerpVectors(A.gripR, A.muzzle, i / 8), _p2).applyMatrix4(m.root.matrixWorld);
         if (_p2.y < by + 0.1) continue;
         const d = this._inWall(_p2, 0.01);
-        if (d > deep) (deep = d), (of = this.wall);
+        if (d > deep) (deep = d), (of = this.wall), (box = this.box);
       }
-      this._over(k, 'gun in a wall', `in ${of}`, deep * 100, LIMIT.deep, 'cm');
+      this._over(k, 'gun in a wall', `in ${of}`, deep * 100, LIMIT.deep, 'cm', box);
     }
     let pts = null;
     const points = () => (pts ||= ((gun.updateWorldMatrix(true, false), gunPoints(gun).map((p) => p.clone().applyMatrix4(gun.matrixWorld)))));
@@ -477,10 +483,10 @@ export class Watch {
     return `${pose}, ${st.stance === 2 && go !== 'still' ? 'crawling' : go}${st.aiming ? ', aiming' : ''}`;
   }
 
-  _over(k, measure, what, x, limit, unit) {
-    if (x > limit) this._say(k, measure, what, x, unit);
+  _over(k, measure, what, x, limit, unit, box) {
+    if (x > limit) this._say(k, measure, what, x, unit, box);
   }
-  _say(k, measure, what, x, unit) {
+  _say(k, measure, what, x, unit, box) {
     const { s } = k;
     const key = `${measure}|${what}`;
     let f = k.open.get(key);
@@ -496,6 +502,7 @@ export class Watch {
     f.x = x;
     if (f.worstDoing !== undefined) f.doing = this._doing(k);
     f.worstDoing = f.doing;
+    if (box) f.wall = this._wall(k, box);
     const b = s.body,
       st = k.st;
     Object.assign(f, {
@@ -509,6 +516,20 @@ export class Watch {
     const id = groupOf(f),
       w = this.worst.get(id);
     if (!w || x > w.x) this.worst.set(id, { x, f, k, n: this.n, film: k.film.slice(), man: this._describe(k), scene: this._scene(k) });
+  }
+  // The solid thing he or his gun is in, and why: he is stuck there and pushes
+  // at it, his body has come nearer to it than the rules let him, or neither
+  // (he stands close to it and his gun, hands or feet reach into it).
+  _wall(k, b) {
+    const t = this.b.truth(k.s),
+      o = t?.body ?? k.s.body,
+      s = k.s.body;
+    const one = this.stuck.men.get(t)?.one;
+    // (How far the middle of him is from its side, at his waist.)
+    const p = [s.x - b.cx, s.y + 0.55 - b.cy, s.z - b.cz];
+    const out = [['ax', b.hx], ['ay', b.hy], ['az', b.hz]].map(([a, h]) => Math.abs(p[0] * b[a][0] + p[1] * b[a][1] + p[2] * b[a][2]) - h);
+    const off = Math.max(...out) < 0 ? Math.max(...out) : Math.hypot(...out.map((d) => Math.max(0, d)));
+    return { what: nameOf(b), off: +off.toFixed(2), stuck: !!one && this.stuck.t - one.last < 0.5, height: [b.minY - s.y, b.maxY - s.y].map((h) => +h.toFixed(2)), drawn: +Math.hypot(s.x - o.x, s.z - o.z).toFixed(2), nav: b.village?.nav, half: [b.hx, b.hy, b.hz].map((h) => +h.toFixed(2)) };
   }
   _describe(k) {
     const m = k.model,
@@ -543,7 +564,7 @@ export class Watch {
   }
 
   done() {
-    return { faults: this.faults, seconds: this.t, looks: this.looks, frames: this.n, manFrames: this.manFrames, deaths: this.deaths };
+    return { faults: this.faults, seconds: this.t, looks: this.looks, frames: this.n, manFrames: this.manFrames, deaths: this.deaths, stuck: { ...this.stuck.sum } };
   }
 }
 
