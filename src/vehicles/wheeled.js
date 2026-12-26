@@ -3,7 +3,7 @@
 // and tires with a Pacejka-style grip curve that depends on the ground (dry road,
 // grass, mud, sand...).
 import * as THREE from 'three';
-import { Vehicle, ROLL_CG } from './vehicle.js';
+import { Vehicle, ROLL_CG, upperSide } from './vehicle.js';
 
 // Cars and trucks turn tighter and grip harder sideways than the real ones, for
 // gameplay, but less than bikes do (vehicle.js TURN_CIRCLE 0.55, TURN_GRIP
@@ -264,10 +264,36 @@ export class WheeledVehicle extends Vehicle {
     const sw = this.model.parts?.steeringWheel;
     // (About its own column, and only as far as a man's hands go round without letting go.)
     if (sw) sw.quaternion.setFromAxisAngle(_col.fromArray(this.model.meta?.steeringAxis || UP_Z), -this.steer * WHEEL_LOCK);
+    if (this.def.id === 'opel_blitz') this._doors(dt);
     this.model.root.updateMatrixWorld(true);
     this.updateArmor();
   }
+
+  // The cab of a lorry that goes over: its men are thrown out by the door that is
+  // up (tumble.js), which flies open and falls shut when it stands again.
+  _doors(dt) {
+    const root = this.model.root,
+      q = root.quaternion,
+      up = 1 - 2 * (q.x * q.x + q.z * q.z);
+    if (!this.ajar) {
+      if (up > 0.5) return;
+      this.ajar = [0, 0];
+      root.updateMatrixWorld(true);
+      this.flung = upperSide(root);
+    }
+    let open = 0;
+    for (const s of [-1, 1]) {
+      const i = s < 0 ? 0 : 1,
+        want = up < 0.8 && this.flung !== -s ? DOOR : 0;
+      this.ajar[i] += clamp(want - this.ajar[i], -DOOR_FAST * dt, DOOR_FAST * dt);
+      this.model.parts[s < 0 ? 'doorFL' : 'doorFR'].rotation.y = s * this.ajar[i];
+      open += this.ajar[i];
+    }
+    if (up > 0.8 && !open) this.ajar = null;
+  }
 }
+const DOOR = 1.4, // how far a door stands open (rad),
+  DOOR_FAST = 14; // and how fast it goes there (rad/s)
 
 // How far the drawn steering wheel turns at full lock (rad).
 export const WHEEL_LOCK = 1.05;

@@ -6,8 +6,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { motion, thrown, beside } from '../tools/motion_check.mjs';
+import { motion, thrown, beside, through } from '../tools/motion_check.mjs';
 import { Ride, makeGame, makeVehicle } from '../tools/seatScene.mjs';
+import { Box } from '../src/physics/collision.js';
+import { sphereBox } from '../src/vehicles/vehicle.js';
 import { VehicleController } from '../src/game/vehicleControl.js';
 import { OnlineBattle } from '../src/net/online.js';
 
@@ -52,6 +54,51 @@ test('a car rolls over: its men are thrown clear, wait beside it, and get back i
   Object.assign(s, { alive: false, deathTime: 0, vehicle: null, seat: -1 });
   for (let i = 0; i < 90; i++) (s.deathTime += 1 / 60), r.draw(1 / 60);
   assert.ok(hips().distanceTo(was) < 1.2);
+});
+
+test('thrown out of a car that goes over, they leave it over its side or by a door, never through its roof or floor', () => {
+  for (const id of ['gaz67', 'opel_blitz', 'willys_mb']) {
+    const list = [];
+    through(id, list, { rolls: [[0, 0, -4], [0, 0, 6], [4.5, 0, 0]] });
+    // (A hand or a foot may brush the edge of it.)
+    for (const f of list) assert.ok(f.n <= 4, `${id}: ${f.n} parts of them through ${f.what} (${f.state})`);
+  }
+  // The lorry's cab door that is up flies open for them, and falls shut again.
+  const { v } = new Ride('opel_blitz', [{ gun: 'kar98k' }]).run(0.2);
+  const turn = (a) => {
+    v.body.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), a);
+    for (let i = 0; i < 30; i++) v.syncModel(1 / 60);
+    return [v.model.parts.doorFL, v.model.parts.doorFR].map((d) => Math.abs(d.rotation.y));
+  };
+  assert.deepEqual(turn(0), [0, 0]);
+  const [left, right] = turn(-1.4);
+  assert.ok(left > 1 && right === 0, 'over on its right, its left door is open');
+  assert.deepEqual(turn(0), [0, 0]);
+});
+
+test('thrown out of a car beside a tree, they go round it', () => {
+  let most = 0;
+  for (const x of [-1.9, -2.1, -2.3]) {
+    const r = new Ride('gaz67', Array.from({ length: 4 }, (_, i) => ({ army: i % 2 ? 'US' : 'GE' })));
+    r.run(1).run(0.1, 0, 0, { draw: true });
+    // (They come out of it on that side.)
+    const tree = new Box(x, 52, 0, 0.2, 3, 0.2);
+    r.game.world.collision.add(tree);
+    r.v.body.velocity.set(-3, 2.2, 0);
+    r.v.body.angular.set(0, 0, 4);
+    for (let k = 0; k < 110; k++) {
+      r.v.step(1 / 120);
+      r.v.step(1 / 120);
+      r.game.time += 1 / 60;
+      r.draw(1 / 60);
+      for (const s of r.men) {
+        const p = s.model.getHitboxes([]).find((h) => h.part === 'pelvis');
+        const at = new THREE.Vector3((p.ax + p.bx) / 2, (p.ay + p.by) / 2, (p.az + p.bz) / 2);
+        most = Math.max(most, sphereBox(at, p.r, tree, new THREE.Vector3()));
+      }
+    }
+  }
+  assert.ok(most < 0.1, `hips ${(most * 100).toFixed(0)} cm in the tree`);
 });
 
 test("another player's tank gun runs back when it is heard, and comes to rest", () => {

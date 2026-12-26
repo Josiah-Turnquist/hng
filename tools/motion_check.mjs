@@ -21,6 +21,9 @@
 //   head        a driver looking dead ahead in a turn (degrees he ought to turn)
 //   thrown      a man thrown off a machine that goes down, or out of a car that
 //               rolls over: some of him in the ground or still in the car (cm)
+//   through     a man thrown out of a car that rolls over whose parts leave it
+//               through its roof, canvas, back, floor or sides, and not by a side
+//               that is open, a door or over the edge (how many parts of him)
 //   beside      getting out, or killed in his seat, with a wall close by one side
 //               of the machine: some of him in the wall (cm)
 //   dead        a dead man left inside the machine, or standing beside it (cm)
@@ -486,6 +489,68 @@ export function thrown(id, out, { army = 'US' } = {}) {
   }
 }
 
+// What is closed round the men of a car (its own space, m): from, to, and by
+// which of its faces, and where, one may leave it.
+const SHELLS = {
+  willys_mb: [{ lo: [-0.68, 0.35, -0.6], hi: [0.68, 9, 1.42], out: (f, p) => f === 'roof' || p.y > (f === 'front' ? 1.32 : 0.86) }],
+  kubelwagen: [{ lo: [-0.72, 0.3, -0.62], hi: [0.72, 9, 1.35], out: (f, p) => f === 'roof' || p.y > (f === 'front' ? 1.3 : 0.92) }],
+  // (Canvas over it all, and down the sides behind the front seats.)
+  gaz67: [{ lo: [-0.645, 0.35, -0.52], hi: [0.645, 1.74, 1.44], out: (f, p) => f === 'side' && p.z < 0.33 && p.y > 0.9 }],
+  // (The cab, out of it by its doors, and the open bed.)
+  opel_blitz: [
+    { seats: [0, 1], lo: [-0.955, 0.86, -1], hi: [0.955, 2.17, -0.05], out: (f, p) => f === 'side' && p.z < -0.18 },
+    { lo: [-1.09, 1.05, 0.03], hi: [1.09, 9, 3.23], out: (f, p) => f === 'roof' || p.y > (f === 'front' ? 1.88 : 1.6) },
+  ],
+};
+// (Over on either side, gently and hard, over its nose and over its tail.)
+const ROLLS = [[0, 0, -4], [0, 0, -6], [0, 0, 4], [0, 0, 6], [-4.5, 0, 0], [4.5, 0, 0]];
+export function through(id, out, { army = 'US', rolls = ROLLS, note } = {}) {
+  if (!SHELLS[id]) return;
+  const n = new Ride(id, []).v.seats.length;
+  for (const w of rolls) {
+    const r = new Ride(id, Array.from({ length: n }, (_, i) => crewOne(army, i)));
+    const { v } = r;
+    r.run(1).run(0.1, 0, 0, { draw: true });
+    v.body.velocity.set(-w[2], w[0] ? 4 : 2.2, w[0]);
+    v.body.angular.set(...w);
+    const was = new Map(),
+      met = new Map();
+    for (let k = 0; k < 130; k++) {
+      v.driverInput(0, 0);
+      v.step(DT / 2);
+      v.step(DT / 2);
+      r.game.time += DT;
+      r.draw(DT);
+      M.copy(v.model.parts.body.matrixWorld).invert();
+      r.men.forEach((s, i) => {
+        const S = SHELLS[id].find((c) => !c.seats || c.seats.includes(i));
+        const now = zonesOf(s).map((z) => V().set((z.ax + z.bx) / 2, (z.ay + z.by) / 2, (z.az + z.bz) / 2).applyMatrix4(M));
+        const parts = zonesOf(s).map((z) => z.part);
+        const inside = (p) => ['x', 'y', 'z'].every((a, c) => p[a] > S.lo[c] && p[a] < S.hi[c]);
+        const old = was.get(i);
+        was.set(i, now);
+        if (!old) return;
+        now.forEach((b, j) => {
+          const a = old[j];
+          if (!inside(a) || inside(b)) return;
+          // (Where he goes out of it: the face met first.)
+          let t = 1,
+            face = '';
+          for (const [c, x] of ['x', 'y', 'z'].entries())
+            for (const [lim, name] of [[S.lo[c], ['side', 'floor', 'front'][c]], [S.hi[c], ['side', 'roof', 'back'][c]]]) {
+              const u = (lim - a[x]) / (b[x] - a[x]);
+              if (u >= 0 && u <= t && Math.sign(b[x] - a[x]) === (lim === S.hi[c] ? 1 : -1)) (t = u), (face = name);
+            }
+          if (face && !S.out(face, _p.lerpVectors(a, b, t))) note?.(id, w, i, parts[j], face, k, _p), met.set(`${i} ${parts[j]}`, [i, face]);
+        });
+      });
+    }
+    const sorts = {};
+    for (const [i, face] of met.values()) (sorts[face] ??= []).push(i);
+    for (const [face, l] of Object.entries(sorts)) out.push({ kind: 'through', what: `the ${face}, seats ${[...new Set(l)].sort((a, b) => a - b).join(' ')}`, state: `turned ${w.join(' ')}`, n: l.length });
+  }
+}
+
 // A wall close by its left or its right side: they get out, or are shot.
 export function beside(id, out, { army = 'GE' } = {}) {
   const n = new Ride(id, []).v.seats.length;
@@ -519,7 +584,7 @@ export function beside(id, out, { army = 'GE' } = {}) {
     }
 }
 
-const LEAST = { thrown: 4, beside: 2, turning: 3, track: 3, ground: 1.2, bodywork: 1.3, gun: 1, laid: 1, jump: 1, head: 2, dead: 1 };
+const LEAST = { through: 0, thrown: 4, beside: 2, turning: 3, track: 3, ground: 1.2, bodywork: 1.3, gun: 1, laid: 1, jump: 1, head: 2, dead: 1 };
 export function motion(id) {
   const out = [];
   const tank = TANKS.includes(id);
@@ -580,6 +645,7 @@ export function motion(id) {
     men(id, out);
     heads(id, out);
     thrown(id, out);
+    through(id, out);
     beside(id, out);
   }
   // The worst of each kind and thing (the wheels of a side stand for each other).

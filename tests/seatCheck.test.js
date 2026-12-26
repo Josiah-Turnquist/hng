@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Ride, RIDES, DRIVES } from '../tools/seatScene.mjs';
-import { checkRide, crew, total } from '../tools/seat_check.mjs';
+import { Look, checkRide, crew, faults, total } from '../tools/seat_check.mjs';
 import { FINE } from '../tools/seatShape.mjs';
 import { CAR_SEATS } from '../src/vehicles/carSeats.js';
 import { VehicleController } from '../src/game/vehicleControl.js';
@@ -125,5 +125,34 @@ test('first person in a car: the camera is clear of his own head, whichever way 
       const d = cam.position.distanceTo(new THREE.Vector3((h.ax + h.bx) / 2, (h.ay + h.by) / 2, (h.az + h.bz) / 2));
       assert.ok(d > h.r + 0.08 && d < 0.4, `${id} seat ${seat}: the camera ${(d * 100).toFixed(0)} cm from the middle of his head`);
     }
+  }
+});
+
+test('bandaging himself in a car he keeps his elbows in, out of the next man and of its side', () => {
+  for (const [id, army] of [['gaz67', 'GE'], ['gaz67', 'US'], ['willys_mb', 'GE'], ['opel_blitz', 'US']]) {
+    const ride = new Ride(id, crew(army, id === 'opel_blitz' ? 6 : 4));
+    ride.run(0.6).run(0.6, 0, 0, { draw: true });
+    const men = ride.men.filter(Boolean);
+    for (const s of men) s.action = 'bandage';
+    for (let t = 0; t < 3.3; t += 1 / 30) {
+      for (const s of men) s.actionT = t;
+      ride.draw(1 / 30);
+      if (Math.round(t * 30) % 6) continue;
+      for (const f of faults(new Look(ride))) if (/^(upperArm|forearm)R in/.test(f.what) && /in man|in vehicle/.test(f.kind)) assert.ok(f.cm < 5, `${id} seat ${f.seat}, ${t.toFixed(1)} s: ${f.what} ${f.cm.toFixed(1)} cm`);
+    }
+  }
+});
+
+test('in the cab of the lorry no gun reaches through its roof over bumps, the longest least', () => {
+  const men = crew('SU', 14).map((m, i) => (i < 2 || i === 3 || i === 9 ? { ...m, gun: i === 1 ? 'ptrd41' : m.gun } : null));
+  const f = checkRide('opel_blitz', men, { drives: [DRIVES[1]] }).filter((x) => x.kind === 'gun out of roof');
+  assert.deepEqual(f.map((x) => `seat ${x.seat} ${x.cm.toFixed(0)} cm`), []);
+});
+
+test('over bumps the driver of a car does not go into the hand of the man behind him', () => {
+  for (const [id, army, gun, cls] of [['willys_mb', 'GE', 'mp40', 'recon'], ['gaz67', 'US', 'm1_garand', 'infantry']]) {
+    const all = crew(army, 4);
+    all[0] = { ...all[0], gun, cls };
+    for (const f of checkRide(id, all, { drives: [DRIVES[1]] })) if (f.kind === 'in man') assert.ok(f.cm < 2, `${id}: ${f.what} ${f.cm.toFixed(1)} cm`);
   }
 });

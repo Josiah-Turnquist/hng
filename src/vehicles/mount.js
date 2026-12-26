@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { B, FINGER_BONES } from '../actors/soldierRig.js';
 import { Xf } from '../actors/soldierArms.js';
 import { GunWay, seenFrom } from './gunWay.js';
-import { tumblePose, settle, riseFor, clearWay, landing, keepOff } from './tumble.js';
+import { tumblePose, settle, riseFor, clearWay, landing, keepOff, WayOut } from './tumble.js';
 
 const EASE = 0.45, // getting in, out or over to another seat takes this long (s)
   THROWN = 0.9, // thrown off a machine that goes down: over the ground and up again
@@ -144,13 +144,15 @@ export class Mount {
     const C = this.clear;
     if (!C) {
       if (up > OVER) return;
-      const hip = v.seatPos(this.seat, new THREE.Vector3(), 'hip');
-      const at = landing(v, this.seat, hip, new THREE.Vector3());
-      this.clear = { at, yaw: Math.atan2(hip.x - at.x, hip.z - at.z) + 0.5 * Math.sin(this.seat * 2.4), right: 0, up: false, vel: new THREE.Vector3() };
+      this.clear = { at: new THREE.Vector3(), yaw: 0, right: 0, up: false, vel: new THREE.Vector3() };
+      this._lands(v);
       if (!been) return; // (come into sight, or into the battle, with it lying there)
       this._start(null, v);
-      this.T = OUT + 0.07 * (this.seat % 4); // (not all as one man)
-      this.tumble = { roll: 2 * Math.PI, along: -0.5 * Math.sin(this.seat * 2.4), side: this.seat % 2 ? 1 : -1 };
+      const F = this.from,
+        out = new WayOut(v, this.seat, F.at, F.way, F.hips);
+      this._lands(v, out);
+      this.T = Math.max(OUT, out.needs()) + 0.07 * (this.seat % 4); // (not all as one man)
+      this.tumble = { roll: 2 * Math.PI, along: -0.5 * Math.sin(this.seat * 2.4), side: this.seat % 2 ? 1 : -1, out };
       return;
     }
     C.right = up > RIGHT ? C.right + dt : 0;
@@ -178,6 +180,14 @@ export class Mount {
     C.at.y = v.standingHeight(C.at.x, C.at.z, C.at.y + 0.6);
   }
 
+  // Where he comes down, out of v as it is now.
+  _lands(v, out = null) {
+    const C = this.clear,
+      hip = v.seatPos(this.seat, new THREE.Vector3(), 'hip');
+    landing(v, this.seat, hip, C.at, out?.side, out?.outside(new THREE.Vector3()));
+    C.yaw = Math.atan2(hip.x - C.at.x, hip.z - C.at.z) + 0.5 * Math.sin(this.seat * 2.4);
+  }
+
   // A move from how he is drawn now. Into a vehicle, or over to another seat: from
   // where he was beside it, which goes with it if it is under way. Out of one: he
   // is left behind with whatever way he has on (base null: F.at is then how far he
@@ -200,6 +210,7 @@ export class Mount {
     }
     F.armed = !!m.gun?.visible;
     if (F.armed) {
+      m.gun.updateWorldMatrix(true, false); // (not all of him is drawn in every frame)
       _m.compose(m.root.position, m.root.quaternion, ONE).invert().multiply(m.gun.matrixWorld);
       _m.decompose(F.gun.p, F.gun.q, _p);
       seenFrom(F.gun, m.mp.p[B.chest], m.mp.q[B.chest], F.carry.from);
@@ -348,7 +359,14 @@ export class Mount {
       // (Only over on his side: away from the machine.)
       if (!W.roll && !W.known) (W.known = true), (W.side = _p.x * Math.cos(W.way) - _p.z * Math.sin(W.way) > 0 ? -1 : 1);
       m.arms.fingersAt[0][4] = m.arms.fingersAt[1][4] = 9; // (as _fingers)
-      tumblePose(m, pose, F, _p.applyQuaternion(inv), _q.premultiply(inv), this.t / this.T, W);
+      if (W.out) {
+        root.updateMatrixWorld(true);
+        W.out.go(this.t, this.T, W.dt, root, pose.hips, F.q[B.hips]);
+        this.T = W.out.T;
+        _p.copy(W.out.off);
+        _q.copy(W.out.way);
+      } else _p.applyQuaternion(inv), _q.premultiply(inv);
+      tumblePose(m, pose, F, _p, _q, this.t / this.T, W);
       root.updateMatrixWorld(true);
       return;
     }

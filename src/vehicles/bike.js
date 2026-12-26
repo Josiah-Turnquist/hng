@@ -428,7 +428,7 @@ export class Bike extends Vehicle {
         wz = z + (-w.x * syw + w.z * cyw);
       const h = hf.getHeight(wx, wz);
       // (Looking down from a little above the ground: a kerb under the tire, not a bench or a roof.)
-      if (w0.collision?.raycast(wx, h + 0.6, wz, 0, -1, 0, 0.9, _hit, FLAG_WALKABLE, true)) return h + 0.6 - _hit.t;
+      if (w0.collision?.raycast(wx, h + 0.6, wz, 0, -1, 0, 0.9, _hit, FLAG_WALKABLE, true) && _hit.t > 0) return h + 0.6 - _hit.t; // (0: in it, under a tank)
       return h;
     };
     const zF = this.wF.z,
@@ -637,10 +637,33 @@ export class Bike extends Vehicle {
   // moment (or anyone gets on), it is let go: on its stand if nobody is on it.
   walkBy(x, z, yaw) {
     if (this.fallen || !this.alive || this.occupants[0]) return false;
+    // (Not into another vehicle that stands there: it was shoved out of a tank
+    // again, half a meter at once, as he got on.)
+    const deep = this._inOther(x, z, yaw);
+    if (deep > 0.05 && deep > this._inOther(this.px - (this.cx * Math.cos(this.yaw) + this.cz * Math.sin(this.yaw)), this.pz - (-this.cx * Math.sin(this.yaw) + this.cz * Math.cos(this.yaw)), this.yaw)) return false;
     this.hand = { x, z, yaw };
     this.handT = 0.25;
     this.wake();
     return true;
+  }
+
+  // How deep it would be in another vehicle with its model origin at (x, z), facing yaw (m).
+  _inOther(x, z, yaw) {
+    let deep = 0;
+    _q.setFromEuler(_e.set(this.pitch, yaw, -this.lean, 'YXZ'));
+    for (const s of this.spheres) {
+      const p = _v.copy(s.p).applyQuaternion(_q);
+      p.x += x;
+      p.y += this.oy;
+      p.z += z;
+      for (const b of this.world.collision.query(p.x - s.r, p.y - s.r, p.z - s.r, p.x + s.r, p.y + s.r, p.z + s.r, _boxes, FLAG_SOLID)) {
+        if (b.owner === this || !b.owner?.isVehicle || b.enabled === false) continue;
+        const d = sphereBox(p, s.r, b, _n);
+        // (Only what it would be pushed off sideways: _collide.)
+        if (_n.y <= 0.7) deep = Math.max(deep, d);
+      }
+    }
+    return deep;
   }
 
   _byHand(dt) {

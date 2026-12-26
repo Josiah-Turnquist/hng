@@ -5,7 +5,8 @@
 //   node tools/fit_seats.mjs                    everything (about half an hour)
 //   node tools/fit_seats.mjs gaz67 'back r75'   only these (names as in KEYS), the others kept
 //   ... --guns panzerschreck,bazooka_m1a1       only these guns
-//   ... --wide                                  try many more ways on a back (slower)
+//   ... --wide                                  try many more ways on a back, and in a seat
+//                                               look at him over bumps too (slower)
 //
 // In the game each length of gun rests in a seat in one way (carSeats.js, and
 // `sling` in bikeDefs.js). Most guns do; one with a long magazine, a shield, a
@@ -20,7 +21,7 @@ import { Ride, CLASSES } from './seatScene.mjs';
 import { Look, faults } from './seat_check.mjs';
 import { WEAPONS } from '../src/weapons/defs.js';
 import { MODELS } from '../src/weapons/models/index.js';
-import { CAR_SEATS } from '../src/vehicles/carSeats.js';
+import { CAR_SEATS, stowed } from '../src/vehicles/carSeats.js';
 import { SEAT_GUNS, SLUNG_GUNS } from '../src/vehicles/seatGuns.js';
 import { RIDERS } from '../src/vehicles/bikeDefs.js';
 import { B } from '../src/actors/soldierRig.js';
@@ -49,6 +50,8 @@ Object.assign(KEYS, {
 });
 
 const WIDE = process.argv.includes('--wide'); // (and mind the worst of the rides)
+const HEAD = 0.09; // (m: so far a gun on a back stays from the next man's head)
+const HIGH = 0.22; // (m: and is no higher up it than this)
 const SMALL = 0.6; // (cm: not worth moving a gun for)
 const _d = new THREE.Vector3(),
   _y = new THREE.Vector3();
@@ -65,15 +68,31 @@ function cost(R, start, now, tell = null) {
     }
     r.ride.draw(1 / 30);
     const L = new Look(r.ride);
-    for (const f of faults(L, r.seat)) {
+    // (Over bumps: what the next men have of him in them, too.)
+    const his = r.bumps ? faults(L).filter((f) => f.seat === r.seat || f.what.startsWith(`seat ${r.seat}'s`) || f.what.includes(` seat ${r.seat}'s`)) : faults(L, r.seat);
+    for (const f of his) {
       if (!/gun|hands|in man/.test(f.kind)) continue;
       const x = f.cm - SMALL;
       if (x > 0) c += x * (1 + 0.08 * x);
-      if (f.kind.startsWith('gun')) worst = Math.max(worst, x);
-      if (tell && f.cm > 1 && f.kind.startsWith('gun')) tell.cm = Math.max(tell.cm || 0, f.cm), (tell.what = f.kind);
+      const counts = f.kind.startsWith('gun') || (r.bumps && f.kind === 'in man');
+      if (counts) worst = Math.max(worst, x);
+      if (tell && f.cm > (tell.cm || 1) && counts) tell.cm = f.cm, (tell.what = f.kind);
     }
     const mp = s.model.anim.mp;
-    if (!r.back) {
+    if (r.back) {
+      // It hangs from his shoulders, not over them.
+      if (now) c += Math.max(0, now[1] - HIGH) * 200;
+      // Nor right beside another man's head: the shield of a Panzerschreck did not
+      // touch the passenger's, but it was in front of his nose.
+      for (const n of L.men) {
+        if (!n || n.i === r.seat) continue;
+        const h = n.zones.head;
+        _y.set(h.ax + h.bx, h.ay + h.by, h.az + h.bz).multiplyScalar(0.5);
+        let near = 9;
+        for (const p of L.men[r.seat].gun) near = Math.min(near, p.distanceTo(_y) - h.r);
+        c += Math.max(0, HEAD - near) * 100;
+      }
+    } else {
       // The wrist no further bent than it goes easily.
       for (const [e, h] of [[B.forearmL, B.handL], [B.forearmR, B.handR]]) {
         _d.copy(mp.p[h]).sub(mp.p[e]).normalize();
@@ -137,22 +156,27 @@ function fit(key, gun) {
   const T = ((back ? SLUNG_GUNS : SEAT_GUNS)[name] ??= {});
   const was = T[gun];
   delete T[gun];
+  if (!back && stowed(KEYS[key][0][0], KEYS[key][0][1], gun)) return {}; // (carried elsewhere)
   // (--wide: and with each kind of soldier in the saddle, his pack with him.)
-  const rides = WIDE ? KEYS[key].flatMap((k) => CLASSES.map((_, c) => [...k, c])) : KEYS[key];
+  // (In a seat: and at three moments over bumps, where he is thrown about.)
+  const looks = WIDE && !back ? [...KEYS[key], ...[2, 2.17, 2.51].map((t) => [...KEYS[key][0].slice(0, 3), { bumps: t }])] : KEYS[key];
+  const rides = WIDE ? looks.flatMap((k) => CLASSES.map((_, c) => [...k, c])) : looks;
   const R = rides.map(([id, seat, seats, state, kind = 0]) => {
     const n = new Ride(id, []).v.seats.length;
     const army = Object.keys(ARMIES).find((a) => ARMIES[a].test(gun)) || 'US';
     const men = Array.from({ length: n }, (_, i) => (seats.includes(i) ? { army, cls: CLASSES[(i + kind) % 4], gun } : null));
-    const ride = new Ride(id, men);
-    if (back) {
+    const bumps = state?.bumps;
+    const ride = new Ride(id, men, bumps ? -75 : 0);
+    if (bumps) ride.run(bumps - 0.4, (v) => (Math.abs(v.speed) < 7 ? 1 : 0)).run(0.4, (v) => (Math.abs(v.speed) < 7 ? 1 : 0), 0, { draw: true });
+    else if (back) {
       if (state === 'still') ride.run(0.8);
       else ride.run(WIDE ? 3 : 0, 1).run(WIDE ? 0.6 : 1, (v) => (Math.abs(v.speed) < 6 ? 1 : 0), state === 'left' ? -1 : 1).run(WIDE ? 0.8 : 0.5, (v) => (Math.abs(v.speed) < 6 ? 1 : 0), state === 'left' ? -1 : 1, { draw: true });
     } else {
       ride.run(1);
       ride.v.steer = state;
     }
-    for (let i = 0; i < 15; i++) ride.draw(1 / 15);
-    return { ride, seat, back, bench: key.endsWith('bench') };
+    if (!bumps) for (let i = 0; i < 15; i++) ride.draw(1 / 15);
+    return { ride, seat, back, bench: key.endsWith('bench'), bumps };
   });
   const s = R[0].ride.men[R[0].seat];
   const a = s.model.arms.info.anchors,
@@ -178,6 +202,8 @@ function fit(key, gun) {
     return cost(R, start, P);
   };
   if (WIDE && back) {
+    // (What suits one machine may suit another.)
+    for (const o of Object.values(SLUNG_GUNS)) if (o !== T && o[gun]) others = [...others, o[gun]];
     // Every way it can hang, at a few heights and distances from his back.
     others = [...others];
     for (const y of [-0.15, 0, 0.17])

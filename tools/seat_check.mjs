@@ -199,12 +199,15 @@ export function faults(look, only = -1) {
         h = m.zones.head;
       // (His head under it will do: beside the front seats it is open below.)
       if (at(_p.set((c.ax + c.bx) / 2, c.ay, (c.az + c.bz) / 2)) < 0 || at(_p.set((h.ax + h.bx) / 2, (h.ay + h.by) / 2, (h.az + h.bz) / 2)) < 0) {
-        let out = 0;
+        // (One that is not in there with him at all, but in the back, reaches through nothing.)
+        let out = 0,
+          inside = false;
         for (const p of m.gun) {
           const d = at(p);
+          inside ||= d < 0;
           if (d > -0.012 && d + 0.012 > out && roof.isWall(_q.x, _q.y, _q.z)) out = d + 0.012; // (clear of it by so much)
         }
-        add(m.i, 'gun out of roof', 'its end', out);
+        if (inside) add(m.i, 'gun out of roof', 'its end', out);
       }
     }
     add(m.i, 'gun in him', part, self);

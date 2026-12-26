@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { Ride } from '../tools/seatScene.mjs';
+import { Ride, makeVehicle, makeMan } from '../tools/seatScene.mjs';
 import { Box } from '../src/physics/collision.js';
 
 console.warn = () => {};
@@ -99,4 +99,29 @@ test('put right by the server past the upright, it keeps its heading and the way
     v.bodyMoved();
     assert.ok(Math.abs(v.yaw - 2.62) < 1e-6 && Math.abs(v.pitch) < 1e-6, `${v.yaw} ${v.pitch}`);
   }
+});
+
+test('walked by hand it is not set down in a tank, to be shoved out of it as he gets on', () => {
+  const { v, game } = ready('r75', false);
+  const tank = makeVehicle(game, 'panzer4_h', 0);
+  tank.body.position.set(3.4, tank.body.position.y, 0);
+  tank.syncModel(0);
+  tank.updateProxies();
+  assert.ok(v.walkBy(v.px, v.pz, v.yaw), 'beside it there is room');
+  v.step(1 / 60);
+  const x = v.px;
+  assert.equal(v.walkBy(x + 1.6, v.pz, v.yaw), false, 'but not in it');
+  for (let i = 0; i < 60; i++) {
+    v.walkBy(x + i * 0.03, v.pz, v.yaw);
+    v.step(1 / 60);
+  }
+  const at = v.px,
+    s = makeMan(game, { army: 'GE' });
+  assert.ok(at > x + 0.1, 'it went as far as it could');
+  assert.ok(v.enter(s, 0));
+  for (let i = 0; i < 20; i++) v.step(1 / 60);
+  assert.ok(Math.abs(v.px - at) < 0.12, `shoved ${Math.round(Math.abs(v.px - at) * 100)} cm as he got on`);
+  // Set down under one all the same it stands on the ground there, not 60 cm above it.
+  v._settle(3.4, 0);
+  assert.ok(Math.abs(v.oy - GROUND) < 0.1, `${(v.oy - GROUND).toFixed(2)} m up`);
 });

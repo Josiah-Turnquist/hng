@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { B, BIND, HEAD_CENTER, solveTwoBone, setModelRotation } from '../actors/soldierRig.js';
 import { Xf, handFromGun } from '../actors/soldierArms.js';
 import { FLAG_SOLID } from '../physics/collision.js';
-import { sphereBox } from './vehicle.js';
+import { sphereBox, upperSide } from './vehicle.js';
 
 const clamp01 = (t) => Math.min(1, Math.max(0, t));
 const ramp = (a, b, x) => {
@@ -77,14 +77,16 @@ function turnOn(w, q, part, was) {
 // where that space was, seen from his root now. roll: how far he goes over (rad,
 // head first, the way `along` against his root); side: which way he leans at it;
 // aside: how far he goes out to the right of his way on it and back (m).
+// out: his way out of a car (WayOut), as far as he is on it.
 // pose: how he will be at the end; it is changed to how he is at u (0..1).
 export function tumblePose(m, pose, F, off, way, u, W) {
-  const { roll, along, side, aside = 0 } = W;
+  const { roll, along, side, aside = 0, out = null } = W;
   const mp = m.mp,
     arms = m.arms,
     info = arms.info;
-  const curl = ramp(0, CURLED, u) * (1 - ramp(OVER, 0.97, u)),
-    into = ramp(0, CURLED, u);
+  const curled = out ? out.curled : CURLED;
+  const curl = ramp(0, curled, u) * (1 - ramp(OVER, 0.97, u)),
+    into = ramp(0, curled, u);
   // His limbs: from how he was, by way of the ball, to how he stands.
   const early = u < 0.5;
   if (early) for (let i = 1; i < F.q.length; i++) pose.q[i].slerp(F.q[i], 1 - into);
@@ -92,7 +94,8 @@ export function tumblePose(m, pose, F, off, way, u, W) {
   // His hips, and how he is turned.
   const back = 1 - ramp(0, 0.8, u);
   _q.copy(way).multiply(F.q[B.hips]);
-  pose.q[B.hips].slerp(_q, 1 - ramp(0, 0.45, u));
+  if (out) pose.q[B.hips].slerp(out.turn, 1 - ramp(out.free, out.free + 0.45, u));
+  else pose.q[B.hips].slerp(_q, 1 - ramp(0, 0.45, u));
   const over = roll ? -roll * (0.35 * clamp01((u - 0.06) / (OVER - 0.06)) + 0.65 * ramp(0.06, OVER + 0.06, u)) : 0;
   const lean = side * (roll ? 0.35 : 1.35) * ramp(0.02, 0.3, u) * (1 - ramp(0.42, 0.85, u));
   _p.set(-Math.sin(along), 0, -Math.cos(along)); // (the way he goes)
@@ -109,6 +112,11 @@ export function tumblePose(m, pose, F, off, way, u, W) {
   // (Up a little and down, and up again at the end.)
   const fall = clamp01(u / 0.3);
   pose.hips.y = u < 0.3 ? _p3.y + (low - _p3.y) * fall * fall + 0.35 * fall * (1 - fall) : low + (h - low) * ramp(OVER - 0.04, 1, u);
+  if (out) {
+    pose.hips.x = out.at.x;
+    pose.hips.z = out.at.z;
+    pose.hips.y = out.lands ? Math.max(out.at.y, low + (h - low) * ramp(OVER - 0.04, 1, u)) : out.at.y;
+  }
   mp.fk(pose);
   // His gun across his chest, the barrel to his left, and both hands on it.
   const held = info && (arms.gunVisible ?? true) && arms.qHGcur;
@@ -150,7 +158,8 @@ export function tumblePose(m, pose, F, off, way, u, W) {
       });
     }
   mp.fk(pose);
-  settle(m, pose, ramp(0.14, 0.32, u) * (1 - ramp(0.85, 1, u)));
+  if (out && !out.lands) return; // (in the car yet, wherever that is)
+  settle(m, pose, (out ? ramp(out.down, out.down + 0.1, u) : ramp(0.14, 0.32, u)) * (1 - ramp(0.85, 1, u)));
 }
 
 // He lies on the ground, not in it, and (hold: 1) not above it either.
@@ -169,6 +178,164 @@ export function settle(m, pose, hold = 0) {
   pose.hips.y += up;
   if (m.arms.holderOut === 'seat') m.arms.G.p.y += up;
   m.mp.fk(pose);
+}
+
+// ---------------------------------------------------------------------------
+// Out of a car that goes over: over its side, the one that is up, or by the
+// opening there, going with the car as it turns until he is out of it, and only
+// then through the air to where he lands. Never through its roof or its floor.
+// Each car's: how high its sides are (m, in its own space), and the opening
+// (z, y: the middle of it) for those who have a roof over them.
+const WAYS = {
+  willys_mb: { edge: 0.86 },
+  kubelwagen: { edge: 0.92 },
+  gaz67: { z: 0, y: 1.42 }, // (canvas down the sides behind the front seats)
+  opel_blitz: { edge: 1.62, cab: { z: -0.44, y: 1.5 } },
+};
+const GOES = 8, // how fast he goes out of it (m/s, against the car)
+  WAITS = 0.02, // and how much later one who comes from its other side (s)
+  DOWN = 9.8,
+  UP = [3, 4.5], // he is flung up at so much (m/s), at least and at most,
+  FLUNG = 5, // and to the side so much at most,
+  SLIM = 0.55, // (curled up, he is so big to every side: m)
+  WIDE = 0.4; // and stays so far outside of it as it comes round after him (his hips, m)
+// (He is down by this share of his time, and has the rest to come up again.)
+const LANDED = 0.62;
+const inAir = (up, high) => (up + Math.sqrt(up * up + 2 * DOWN * high)) / DOWN;
+export class WayOut {
+  // v, seat: what he is thrown out of; at, way: his root as he was last drawn, and
+  // hips: his hips on it.
+  constructor(v, seat, at, way, hips) {
+    const root = v.model.root,
+      inv = _q.copy(root.quaternion).invert();
+    this.v = v;
+    // His root and his hips as they go with the car (in its own space).
+    this.rootAt = root.worldToLocal(at.clone());
+    this.rootWay = inv.clone().multiply(way);
+    this.from = root.worldToLocal(hips.clone().applyQuaternion(way).add(at));
+    // Out by the side that is up, by way of a place inside and one beside it. If a
+    // wall or a tree is there: a little further along, or by the other side.
+    const own = this.from.x < 0 ? -1 : 1,
+      up = upperSide(root) || own;
+    const W = WAYS[v.def.id] || { edge: 0.9 },
+      hole = W.y ? W : seat < 2 ? W.cab : null,
+      behind = hole && this.from.z > hole.z + 0.6;
+    const y = hole ? hole.y : W.edge + 0.6;
+    this.by = V(0, y, 0);
+    this.to = V(0, y, 0);
+    const by = (side, z) => {
+      this.side = side;
+      this.to.set(side * (v.def.dims[0] / 2 + 0.45), y, z);
+      this.by.set(hole ? this.from.x * 0.5 + side * 0.1 : this.from.x, y, z - (behind ? 0.12 : 0));
+      this.wait = side === own ? 0 : WAITS;
+      this.takes = Math.max(0.2, Math.min(0.28, (this.from.distanceTo(this.by) + this.by.distanceTo(this.to)) / GOES));
+      this.time = this.wait + this.takes; // when he is out of it (s),
+      return roomAt(v.world, this.outside(_p2), SLIM, v) && clearWay(v.world, _p3.copy(this.from).applyMatrix4(root.matrixWorld), _p2, 0.3, v);
+    };
+    const z = hole ? hole.z : this.from.z;
+    const ways = hole ? [[up, z], [-up, z]] : [0, 0.8, -0.8, 1.6, -1.6].map((d) => [up, z + d]);
+    if (!ways.some((w) => by(...w))) by(...ways[0]);
+    this.lands = 0; // and when he is down
+    this.free = this.curled = this.down = 0; // as shares of all of it: out of it, curled up, down
+    this.off = V(0, 0, 0); // where his root would be, had he stayed in it, and how turned, from his root now
+    this.way = new THREE.Quaternion();
+    this.at = V(0, 0, 0); // his hips, from his root now,
+    this.turn = new THREE.Quaternion(); // and how they are turned
+    this.last = { at: V(0, 0, 0), turn: new THREE.Quaternion(), root: V(0, 0, 0), way: way.clone(), on: false }; // the same in the world
+    this.vel = V(0, 0, 0); // how fast he goes (m/s),
+    this.push = V(0, 0, 0); // and how far the car has pushed him off that since
+  }
+  // A wall or a tree in his way pushes him round it.
+  _round() {
+    const p = this.at;
+    for (const b of this.v.world.collision.query(p.x - SLIM, p.y - SLIM, p.z - SLIM, p.x + SLIM, p.y + SLIM, p.z + SLIM, _boxes, FLAG_SOLID)) if (b.owner !== this.v && b.enabled !== false) this._off(b, SLIM);
+  }
+  _off(box, r) {
+    const deep = sphereBox(this.at, r, box, _n);
+    if (deep > 0) this.push.addScaledVector(_n, deep), this.at.addScaledVector(_n, deep);
+  }
+  // Where he will be about as he comes out of it (in the world).
+  outside(p) {
+    const root = this.v.model.root;
+    return p.copy(this.to).applyMatrix4(root.matrixWorld).addScaledVector(this.v.body.velocity, this.time);
+  }
+  // How long all of it takes, if it goes on as it goes now (s).
+  needs() {
+    const root = this.v.model.root,
+      high = Math.max(0, _p.copy(this.to).applyMatrix4(root.matrixWorld).y - root.position.y);
+    return (this.time + inAir(UP[1], high + 0.3)) / LANDED;
+  }
+  // Where he is at t of T (s), dt on from the last time. root: his
+  // own, at where he lands; hips: how they will be there; hips0: how they were turned.
+  go(t, T, dt, root, hips, hips0) {
+    this.T = T;
+    const car = this.v.model.root,
+      L = this.last,
+      inv = _q2.copy(root.quaternion).invert();
+    this.free = this.time / T;
+    this.curled = (this.wait + 0.4 * this.takes) / T;
+    if (t < this.time) {
+      const a = clamp01((t - this.wait) / this.takes),
+        j = 1 - a;
+      L.root.copy(this.rootAt).applyMatrix4(car.matrixWorld);
+      L.way.copy(car.quaternion).multiply(this.rootWay);
+      this.at.copy(this.from);
+      L.turn.copy(this.rootWay).multiply(hips0);
+      if (a > 0) {
+        this.at.multiplyScalar(j * j).addScaledVector(this.by, 2 * j * a).addScaledVector(this.to, a * a);
+        // (Head first, the way he goes.)
+        _p.copy(this.by).sub(this.from).multiplyScalar(j).addScaledVector(_p2.copy(this.to).sub(this.by), a).normalize();
+        _q.setFromUnitVectors(AY, _p);
+        L.turn.premultiply(_q4.set(0, 0, 0, 1).slerp(_q, 0.95 * ramp(0, 0.65, a)));
+      }
+      this.at.applyMatrix4(car.matrixWorld);
+      // (It lies on its roof: out between it and the ground.)
+      if (a > 0) this.at.y = Math.max(this.at.y, this.at.y + (this.v.world.hf.getHeight(this.at.x, this.at.z) + 0.35 - this.at.y) * ramp(0, 0.6, a));
+      if (a > 0) this.at.add(this.push), this._round();
+      L.turn.premultiply(car.quaternion);
+      if (dt > 0 && L.on) this.vel.copy(this.at).sub(L.at).divideScalar(dt);
+      L.at.copy(this.at);
+      L.on = true;
+    } else {
+      const free = this.time;
+      if (!this.lands) {
+        // (It goes on, and leaves him behind.)
+        const c = this.v.body.velocity;
+        this.vel.x -= 0.7 * c.x;
+        this.vel.z -= 0.7 * c.z;
+        const fast = Math.hypot(this.vel.x, this.vel.z);
+        if (fast > FLUNG) (this.vel.x *= FLUNG / fast), (this.vel.z *= FLUNG / fast);
+        this.vel.y = Math.min(UP[1], Math.max(this.vel.y, UP[0]));
+        this.push.set(0, 0, 0);
+        const up = this.vel.y,
+          high = Math.max(0, L.at.y - root.position.y - 0.42);
+        this.lands = free + inAir(up, high);
+        T = this.T = Math.max(T, this.lands / LANDED); // (time to come up again)
+        this.down = this.lands / T;
+      }
+      // (On the flat from there to where he comes up, at first as he was flung.)
+      const D = this.lands - free,
+        s = t - free,
+        k = clamp01(s / D),
+        j = 1 - k,
+        h1 = j * j * (1 + 2 * k),
+        h2 = k * j * j * D,
+        to = _p.copy(hips).applyMatrix4(root.matrixWorld);
+      this.at.set(L.at.x * h1 + this.vel.x * h2 + to.x * (1 - h1), L.at.y + this.vel.y * s - (DOWN / 2) * s * s, L.at.z * h1 + this.vel.z * h2 + to.z * (1 - h1));
+      // (And as it comes round after him it takes him along on its outside.)
+      this.push.multiplyScalar(Math.exp(-3 * dt));
+      this.at.add(this.push);
+      this._off(boxOf(this.v), WIDE);
+      this._round();
+      // (And in the end he is where he comes up.)
+      this.at.addScaledVector(this.push, -ramp(0.7, 1, t / T));
+      if (t < T) this._round();
+    }
+    root.worldToLocal(this.at);
+    this.off.copy(L.root).sub(root.position).applyQuaternion(inv);
+    this.way.copy(inv).multiply(L.way);
+    this.turn.copy(inv).multiply(L.turn);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -205,20 +372,25 @@ export function riseFor(world, a, b, least, but) {
 // Where a man lands who is thrown out of a car as it goes over: behind it, on the
 // side it rolls away from, so that it does not come down on him; if there is
 // something there, off its front or its back, or else ahead of it.
-const UP = V(0, 1, 0);
 const KNEELS = 0.6; // the room he takes, down on one knee with his gun (m, to every side)
-export function landing(v, seat, hip, out) {
+// (side: the one he goes out by, if he does: there, if it points well to that side.)
+// from: where he flies there from (else his seat).
+export function landing(v, seat, hip, out, side = 0, from = hip) {
   const w = v.world,
     root = v.model.root;
   const [W, , L] = v.def.dims;
   const c = _p2.set(0, 0.6, 0).applyQuaternion(root.quaternion).add(root.position).clone();
-  const up = _p3.copy(UP).applyQuaternion(root.quaternion);
+  c.x += v.body.velocity.x * 0.25;
+  c.z += v.body.velocity.z * 0.25;
+  const up = _p3.copy(AY).applyQuaternion(root.quaternion);
   let ox = -up.x,
     oz = -up.z,
     l = Math.hypot(ox, oz);
-  if (l < 0.15) (ox = root.matrixWorld.elements[0] * (hip.x < c.x ? -1 : 1)), (oz = 0), (l = Math.abs(ox) || 1);
+  const e = root.matrixWorld.elements;
+  if (l < 0.15) (ox = e[0] * (side || (hip.x < c.x ? -1 : 1))), (oz = side ? e[2] * side : 0), (l = Math.hypot(ox, oz) || 1);
   ox /= l;
   oz /= l;
+  if ((ox * e[0] + oz * e[2]) * side < -0.35) (ox = -ox), (oz = -oz);
   const ax = -oz,
     az = ox; // (along the car, or across it if it goes end over end)
   const seatAt = (hip.x - c.x) * ax + (hip.z - c.z) * az,
@@ -232,7 +404,9 @@ export function landing(v, seat, hip, out) {
     out.y = v.standingHeight(out.x, out.z, Math.max(c.y, hip.y) + 0.3);
     return out;
   };
+  const over = !upperSide(root); // (end over end: they go out to the sides)
   for (const [o, a] of [
+    ...(over ? [[0.4 + deep * 0.6 + own, s * (half + 0.6)]] : []),
     [2 + deep + own, seatAt * 1.45],
     [2 + deep, seatAt * 1.45 + s * 1.2],
     [0.4 + deep * 0.6, s * (half + 1)],
@@ -241,7 +415,7 @@ export function landing(v, seat, hip, out) {
   ]) {
     at(o, a);
     const to = _q3.set(out.x, out.y + 0.5, out.z);
-    if (roomAt(w, to, KNEELS, v) && clearWay(w, hip, to, 0.4, v)) return out;
+    if (roomAt(w, to, KNEELS, v) && clearWay(w, from, to, 0.4, v)) return out;
   }
   // (Hemmed in: anywhere round it, the nearest first.)
   for (let r = half + 0.9; r < half + 4; r += 0.6)
@@ -249,7 +423,7 @@ export function landing(v, seat, hip, out) {
       const a = (n * Math.PI) / 6 + seat;
       at(Math.cos(a) * r, Math.sin(a) * r);
       const to = _q3.set(out.x, out.y + 0.5, out.z);
-      if (roomAt(w, to, KNEELS, v) && clearWay(w, hip, to, 0.4, v)) return out;
+      if (roomAt(w, to, KNEELS, v) && clearWay(w, from, to, 0.4, v)) return out;
     }
   return at(2 + deep, seatAt * 1.45);
 }
@@ -257,8 +431,7 @@ const _q3 = V(0, 0, 0);
 
 // Keep p out of a car lying where it lies: moves p on the flat, at most `most`.
 const _box = { cx: 0, cy: 0, cz: 0, ax: [1, 0, 0], ay: [0, 1, 0], az: [0, 0, 1], hx: 1, hy: 1, hz: 1 };
-export function keepOff(v, p, most, out) {
-  out.set(0, 0, 0);
+function boxOf(v) {
   const root = v.model.root,
     e = root.matrixWorld.elements,
     [W, Hh, L] = v.def.dims;
@@ -270,11 +443,16 @@ export function keepOff(v, p, most, out) {
   _box.hx = W / 2;
   _box.hy = Hh / 2;
   _box.hz = L / 2;
+  return _box;
+}
+export function keepOff(v, p, most, out) {
+  out.set(0, 0, 0);
+  boxOf(v);
   let deep = 0;
   for (const h of [0.4, 0.9]) deep = Math.max(deep, sphereBox(_p2.set(p.x, p.y + h, p.z), 0.5, _box, _n));
   if (deep <= 0) return false;
   // (Away from its middle, whichever side of it is nearest.)
-  _p3.set(p.x - c.x, 0, p.z - c.z);
+  _p3.set(p.x - _box.cx, 0, p.z - _box.cz);
   const l = _p3.length() || 1;
   out.copy(_p3).multiplyScalar(Math.min(most, deep) / l);
   p.add(out);

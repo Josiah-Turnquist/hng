@@ -92,9 +92,14 @@ export const CAR_SEATS = {
   },
 };
 
+// Two meters of gun do not go into the lorry's cab, whichever way it is turned: it
+// lies in the back, on the floor between the benches.
+const STOWED = { ptrd41: [1, -0.45, 0.01, 3, 0, -1.58, 0] };
+export const stowed = (id, seat, gun) => (id === 'opel_blitz' && seat === 1 && STOWED[gun]) || null;
+
 // A gun's own way of resting in a seat (null: as its length has it): whether it
 // stands on its butt (1) or lies on his lap (0), and the six numbers as in `guns`.
-export const gunIn = (id, seat, gun) => SEAT_GUNS[id === 'opel_blitz' && seat > 1 ? 'opel_blitz bench' : `${id} ${seat}`]?.[gun] || null;
+export const gunIn = (id, seat, gun) => stowed(id, seat, gun) || SEAT_GUNS[id === 'opel_blitz' && seat > 1 ? 'opel_blitz bench' : `${id} ${seat}`]?.[gun] || null;
 // And on the back of a rider (how: his entry of bikeDefs.js RIDERS): the six of
 // its `sling`.
 export const gunOnBack = (how, gun) => SLUNG_GUNS[how]?.[gun] || null;
@@ -265,6 +270,7 @@ export class Sitting {
     if (k < 0.01) {
       if (!this._left) arms.fingersAt[0][4] = arms.fingersAt[1][4] = 9; // (the fingers his own again)
       this._left = true;
+      this._tuck(anim, pose, seated);
       this._setGun(rest, seated);
       return;
     }
@@ -274,7 +280,7 @@ export class Sitting {
       const side = i ? 1 : -1,
         X = H[i];
       let F = null;
-      const what = lap ? 'gun' : S.hands[i] === 'gun' && !rest ? 'knee' : S.hands[i];
+      const what = lap ? 'gun' : S.hands[i] === 'gun' && (!rest || own === STOWED.ptrd41) ? 'knee' : S.hands[i];
       const pole = elbowWay(side, S.elbow);
       if (lap) {
         if (i) handFromGun(G, arms.qHGcur, arms.tHGcur, X);
@@ -328,11 +334,31 @@ export class Sitting {
     arms._clavicles(pose, H[1].p, H[0].p);
     for (let i = 0; i < 2; i++) {
       const ua = i ? B.upperArmR : B.upperArmL;
-      solveTwoBone(pose, mp, ua, ua + 1, H[i].p, elbowWay(i ? 1 : -1, S.elbow));
+      solveTwoBone(pose, mp, ua, ua + 1, H[i].p, elbowWay(i ? 1 : -1, k < 1 ? tuck(S) + ((S.elbow ?? 0.55) - tuck(S)) * k : S.elbow));
       setModelRotation(pose, mp, ua + 2, H[i].q);
       mp.fk(pose, ua, ua + 2);
     }
     this._setGun(rest, seated);
+  }
+
+  // At work with both hands (a bandage), he keeps his elbows in: out to the side
+  // they went into the man beside him, or through the side of the car.
+  _tuck(anim, pose, seated) {
+    const mp = anim.mp;
+    for (let i = 0; i < 2; i++) {
+      const ua = i ? B.upperArmR : B.upperArmL;
+      const X = armNow(mp, i);
+      // (Where his elbow points now, and where it hangs.)
+      const to = _x.copy(X.p).sub(mp.p[ua]).normalize();
+      const now = _c.copy(mp.p[ua + 1]).sub(mp.p[ua]);
+      now.addScaledVector(to, -now.dot(to)).normalize();
+      const way = _a.copy(elbowWay(i ? 1 : -1, tuck(this.S)));
+      way.addScaledVector(to, -way.dot(to)).normalize();
+      now.lerp(way, smooth(Math.min(1, seated)));
+      solveTwoBone(pose, mp, ua, ua + 1, X.p, now);
+      setModelRotation(pose, mp, ua + 2, X.q);
+      mp.fk(pose, ua, ua + 2);
+    }
   }
 
   _setGun(rest, seated) {
@@ -361,6 +387,8 @@ export class Sitting {
   }
 }
 
+// How far out his elbows are then: on a lorry's bench there is hardly room for them.
+const tuck = (S) => (S.turn ? -0.15 : 0.1);
 // His elbows hang down beside him, a little back.
 const elbowWay = (side, out = 0.55) => _p.set(side * out, -1, 0.35);
 

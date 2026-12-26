@@ -1579,6 +1579,12 @@ export class Vehicle {
   }
 }
 
+// Which side of a car that goes over is up: 1 the right, -1 the left, 0 neither (end over end).
+export const upperSide = (root) => {
+  const y = root.matrixWorld.elements[1];
+  return Math.abs(y) < 0.3 ? 0 : Math.sign(y);
+};
+
 // Penetration of a sphere into an oriented box; fills the push-out normal.
 export function sphereBox(p, r, b, outN) {
   const px = p.x - b.cx,

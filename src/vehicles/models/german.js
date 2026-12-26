@@ -1753,6 +1753,8 @@ export function opel_blitz(b) {
     b.meta.hinges[name] = { axis: [0, 1, 0], open: s * 1.2 };
   }
   b.body();
+  // (The doorway behind each: dark, as the cab is one closed shell.)
+  for (const s of [-1, 1]) b.quad({ p: [[s * 0.9605, 1.02, -0.24], [s * 0.9605, 1.02, -0.89], [s * 0.9605, 2, -0.85], [s * 0.9605, 2, -0.24]], t: 0.001, mat: 'dark' });
   for (const s of [-1, 1]) b.cylAxis({ axis: 'x', x: s * 1.05, y: 1.95, z: -0.98, len: 0.16, r: 0.012, mat: 'black', seg: 8 }); // mirror arms
   steeringWheel(b, { hub: [-0.45, 1.72, -0.78], col: [0, 0.8, 0.6], r: 0.23, spokes: [0, Math.PI, -Math.PI / 2], columnLen: 0.9 });
   b.box({ x: 0, y: 1.25, z: -0.32, w: 1.7, h: 0.1, d: 0.45, r: 0.03, mat: 'leather' }); // bench seat
