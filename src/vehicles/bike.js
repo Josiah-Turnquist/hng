@@ -2162,7 +2162,10 @@ export class Bike extends Vehicle {
       rz = -syw;
     let side = i === 0 || this.seats[i].style === 'pillion' ? -1 : 1;
     if (this.seats[i].style === 'sidecar') side = 1;
-    const off = this.seats[i].style === 'sidecar' ? 0.75 : 0.7;
+    // (And clear of the outline the game pushes men out of: Game._runOver. Just
+    // inside it, he was moved off it a moment later.)
+    const lx = this.worldToModel(p, new THREE.Vector3()).x - this.midX;
+    const off = Math.max(this.seats[i].style === 'sidecar' ? 0.75 : 0.7, this.def.dims[0] / 2 + 0.38 - side * lx);
     let x = p.x + rx * side * off,
       z = p.z + rz * side * off;
     const coll = this.world.collision;
@@ -2389,6 +2392,11 @@ export class Bike extends Vehicle {
     this.world.collision.add(box);
     this.proxies = [{ part: null, center: new THREE.Vector3((x0 + x1) / 2, 0.5, 0), box }];
     this.updateProxies();
+  }
+
+  // (The boat is all to the right of the motorcycle: setupProxies.)
+  get midX() {
+    return this.rig ? this.def.sidecar.track / 2 : 0;
   }
 
   _defaultArmor() {

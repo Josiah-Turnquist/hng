@@ -1212,7 +1212,7 @@ export class BotBrain {
       for (const v of near) {
         // (As the game judges it, a machine on its side too.)
         const p = v.worldToModel(_m0.set(x, b.y + 0.5, z), _m0);
-        if (p.y > -0.3 && p.y < v.def.dims[1] + 0.3 && Math.abs(p.x) < v.def.dims[0] / 2 + HULL_CLEAR && Math.abs(p.z) < v.def.dims[2] / 2 + HULL_CLEAR) n++;
+        if (p.y > -0.3 && p.y < v.def.dims[1] + 0.3 && Math.abs(p.x - v.midX) < v.def.dims[0] / 2 + HULL_CLEAR && Math.abs(p.z) < v.def.dims[2] / 2 + HULL_CLEAR) n++;
       }
       return n;
     };
@@ -1246,11 +1246,13 @@ export class BotBrain {
       L = v.def.dims[2] / 2;
     const p = v.worldToModel(_m0.set(b.x, b.y, b.z), _m0),
       q = v.worldToModel(_m1.set(to.x, b.y, to.z), _m1);
+    p.x -= v.midX; // (about the middle of all of it)
+    q.x -= v.midX;
     if (this.ride?.v === v) {
       // The machine he is going to ride: from its end he cannot reach the
       // saddle, so to its side.
       if (!onPath || Math.abs(p.z) < L) return;
-      const w = v._modelToWorld(_v.set((Math.sign(p.x) || 1) * (W + 0.7), p.y, q.z), _v);
+      const w = v._modelToWorld(_v.set(v.midX + (Math.sign(p.x) || 1) * (W + 0.7), p.y, q.z), _v);
       this.roundV = v;
       this.roundT = this.game.time + 2.5;
       this.path.splice(this.pathI, 0, { x: w.x, z: w.z, close: true });
@@ -1281,7 +1283,7 @@ export class BotBrain {
       for (const [ex, ez] of [...way, [q.x, q.z]]) (far += Math.hypot(ex - x, ez - z)), (x = ex), (z = ez);
       if (far >= least) continue;
       const pts = way.map(([ex, ez]) => {
-        const w = v._modelToWorld(_v.set(ex, p.y, ez), _v);
+        const w = v._modelToWorld(_v.set(v.midX + ex, p.y, ez), _v);
         return { x: w.x, z: w.z, close: true };
       });
       let from = b;

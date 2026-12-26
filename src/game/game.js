@@ -579,6 +579,10 @@ export class Game {
           dz = sb.z - b.position.z;
         if (dx * dx + dz * dz > reach * reach) continue;
         v.worldToModel(p.set(sb.x, sb.y + 0.5, sb.z), p);
+        // (A sidecar outfit lies all to one side of its motorcycle: about that
+        // one, a man who got off stood in the outline with nothing near him, and
+        // was moved 60 cm at once a moment later.)
+        p.x -= v.midX;
         const r = 0.35;
         if (p.y < -0.3 || p.y > H + 0.3) continue;
         const ox = W / 2 + r - Math.abs(p.x),

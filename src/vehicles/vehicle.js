@@ -308,6 +308,12 @@ export class Vehicle {
     return out.copy(p).sub(this.cg).applyQuaternion(this.body.quaternion).add(this.body.position);
   }
 
+  // Where the middle of its outline is, to the right of its model's own (m): not 0
+  // for a motorcycle with a sidecar.
+  get midX() {
+    return 0;
+  }
+
   worldToModel(p, out) {
     return out
       .copy(p)

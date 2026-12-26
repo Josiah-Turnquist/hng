@@ -64,12 +64,14 @@ test('a battle in a thread of its own on a town handed to it plays on the same w
 // same up to the first who did; and the men's routes no longer going through thin walls, nor a
 // bot pushing at what is in his way: only src/ai changed for that, and of the
 // world only the men's route grid; and a man pushed off a machine going where
-// there is room, and keeping his own speed along its side. Seed 2 stands
-// where seed 3 did: with that, no vehicle is hit in seed 3's first 50 s.)
+// there is room, and keeping his own speed along its side; and that outline
+// lying about the whole of a motorcycle with a sidecar, with riders put down
+// clear of it. Which seeds: ones in whose first 50 s a vehicle is hit, seed 3
+// now and not seed 2.)
 const HASHES = {
-  2: ['718b0255', '702b760a', 'a8eecc76', 'df929464', 'be3d4e3f', 'ade7c567'],
-  5: ['ec61062e', 'af51ce33', '2fb6f93e', '024220d6', '1e127e32', 'ef1aa283'],
-  7: ['6813b5ac', 'e1a09b79', '2a49988e', 'dc2c5670', '010c4e49', '30753b6b'],
+  3: ['7c05cd08', '8827412e', '36f579b2', 'e76339da', '74ada8a6', 'e7b7f943'],
+  5: ['b8f89116', '247bf6d2', '8a0db00d', '5f72764a', '61dfc2ee', 'ae7bd17c'],
+  7: ['5157bd86', '725801b6', 'cbf98ffe', 'd68df644', '1f093ca4', 'f81afe56'],
 };
 
 test('battles with vehicles, driven and fired on, play out as they did when the vehicles had their shapes', async () => {
