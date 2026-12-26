@@ -707,9 +707,13 @@ export class OnlineBattle {
         bd.stance = bd.targetStance = nb.stance;
         bd.stanceT = 1;
       }
-      if (bd.targetStance !== nb.stance) turnStance(bd, nb.stance, 1 / 3);
+      // (Sent from the moment he sets off for it: it takes him as long here as there.)
+      // (A row with no stance in it, from a stand-in server: as he is.)
+      const to = nb.stance ?? bd.targetStance;
+      if (bd.targetStance !== to) turnStance(bd, to);
       if (bd.stanceT < 1) bd.stanceT = Math.min(1, bd.stanceT + (bd.stanceTime > 0 ? dt / bd.stanceTime : 1));
-      if (bd.stanceT >= 1) bd.stance = nb.stance;
+      // (He counts as in it from where he does on the server: part of the way there.)
+      if (bd.stanceT >= 1 || bd.stanceT > bd.stanceTurn) bd.stance = to;
       bd.sprinting = nb.sprinting;
       // (The server does not say who is in the air; it shows: he is over what is
       // under him. In a seat he is on it.)

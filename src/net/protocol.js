@@ -284,9 +284,12 @@ export function applyVehicleState(v, st, { motion = true } = {}) {
 export const ENEMY_HEALTH = 100;
 export function soldierRow(x, enemy = false) {
   const b = x.body;
+  // (His stance: the one he is on his way to, from the moment he sets off. The
+  // one he counts as in changes only half way there, and those who saw it then
+  // had a third of a second left to draw the whole change in: knees and feet leapt.)
   const bleed = !enemy && x.bleed > 0;
   const flags = (x.alive ? ALIVE : 0) | (x.aiming ? AIMING : 0) | (b.sprinting ? SPRINTING : 0) | (bleed ? BLEEDING : 0);
-  const row = [x.id, cm(b.x), cm(b.y), cm(b.z), ang(x.yaw), ang(x.pitch || 0), b.stance, flags, x.current, enemy ? ENEMY_HEALTH : Math.ceil(x.health), x.vehicle ? x.vehicle.id : 0, x.seat];
+  const row = [x.id, cm(b.x), cm(b.y), cm(b.z), ang(x.yaw), ang(x.pitch || 0), b.targetStance ?? b.stance, flags, x.current, enemy ? ENEMY_HEALTH : Math.ceil(x.health), x.vehicle ? x.vehicle.id : 0, x.seat];
   // (Bleeding: how hard, in tenths of health a second, for his own screen.)
   if (bleed) row.push(Math.max(1, Math.round(x.bleed * 10)));
   return row;

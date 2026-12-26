@@ -7,6 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Body, stanceNow } from '../src/actors/body.js';
+import { soldierRow } from '../src/net/protocol.js';
 import { Box, FLAG_FOLIAGE } from '../src/physics/collision.js';
 import { Underfoot } from '../src/game/underfoot.js';
 import { updateSoldierView } from '../src/game/soldierView.js';
@@ -157,8 +158,26 @@ test('online, another man who jumps is seen in the air, and on the ground again 
       const snap = { soldiers: [{ ...row, ...extra }] };
       on._soldiersAt(snap, snap, { t: 1, span: 1 / 30, dt: 1 / 60 });
     };
-    for (let i = 0; i < 40; i++) show({ stance: 2 });
+    // Told to lie down, he takes as long over it as he does on the server (a
+    // whole second from standing), and is not through it in a third of one:
+    // his knees and feet leapt.
+    let frames = 0,
+      most = 0;
+    for (let was = stanceNow(s.body); stanceNow(s.body) < 2 && frames < 200; frames++) {
+      show({ stance: 2 });
+      most = Math.max(most, stanceNow(s.body) - was);
+      was = stanceNow(s.body);
+    }
+    assert.ok(frames >= 58 && frames <= 62, `lying after ${frames} frames`);
+    assert.ok(most < 0.06, `${most.toFixed(3)} of a stance in one frame at the most`);
     assert.equal(stanceNow(s.body), 2);
+    // And the server says where he is going from the moment he sets off.
+    const sent = b.truth(s);
+    sent.body.setStance(0);
+    sent.body.setStance(2);
+    assert.equal(sent.body.stance, 0, 'he does not count as lying yet');
+    assert.equal(soldierRow(sent)[6], 2, 'but that is where he is sent as going');
+    sent.body.setStance(0);
     show({ stance: 2, alive: false });
     show({ stance: 0 });
     assert.equal(stanceNow(s.body), 0);
