@@ -351,7 +351,7 @@ export class SoldierModel {
     }
     root.updateWorldMatrix(true, false);
     let holder = 'right';
-    this.arms.far = this.lod === LODS - 1;
+    this.arms.far = this.anim.far = this.lod === LODS - 1;
     if (!alive) {
       if (!this.ragdoll.active) this._startRagdoll(s);
       const steps = this._pending || 0;

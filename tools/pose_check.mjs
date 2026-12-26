@@ -259,7 +259,30 @@ export const bendAt = (mp, a, b, c) => 180 - _p.copy(mp.p[a]).sub(mp.p[b]).angle
 export const WRIST = 75,
   ELBOW = 152,
   TWIST = 150,
-  OFF = 0.01;
+  OFF = 0.01,
+  TRUNK = 0.1;
+// How far an arm is inside his own trunk (m): the middle line of the arm, from half
+// way down the upper arm to the wrist, against the middle of him from hips to neck
+// (as wide again as he is wider than deep).
+export function armInHim(mp, side) {
+  const [S, E, H] = side < 0 ? [B.upperArmL, B.forearmL, B.handL] : [B.upperArmR, B.forearmR, B.handR];
+  const hips = mp.p[B.hips],
+    up = _up.copy(mp.p[B.neck]).sub(hips),
+    flank = _fl.set(0.065, 0, 0).applyQuaternion(mp.q[B.chest]);
+  let d = 0;
+  for (let i = 0; i <= 10; i++) {
+    const t = i / 10;
+    if (t < 0.4) _p.lerpVectors(mp.p[S], mp.p[E], 0.5 + t * 1.25);
+    else _p.lerpVectors(mp.p[E], mp.p[H], (t - 0.4) / 0.6);
+    _p.sub(hips);
+    _p.addScaledVector(up, -Math.min(1, Math.max(0, _p.dot(up) / up.lengthSq())));
+    _p.addScaledVector(flank, -Math.min(1, Math.max(-1, _p.dot(flank) / flank.lengthSq())));
+    d = Math.max(d, TRUNK - _p.length());
+  }
+  return d;
+}
+const _up = new THREE.Vector3(),
+  _fl = new THREE.Vector3();
 // How far the left hand is from where it holds the gun (m), or 0 when it is not meant to.
 export function handOff({ m }) {
   const A = m.arms;
@@ -296,9 +319,12 @@ export function check(id, state, { men = [0, 1], cache = null } = {}) {
         bad(`${s} wrist bent`, w.bend - WRIST);
         bad(`${s} forearm twisted`, w.twist - TWIST);
         bad(`${s} elbow folded`, bendAt(mp, u, f, h) - ELBOW);
+        bad(`${s} arm in his own body (mm)`, armInHim(mp, s === 'left' ? -1 : 1) * 1000);
       }
       bad('left hand off the gun (mm)', (handOff(M) - OFF) * 1000);
-      if (mp.p[B.forearmL].y < 0.03 || mp.p[B.forearmR].y < 0.03) bad('elbow in the ground (mm)', (0.03 - Math.min(mp.p[B.forearmL].y, mp.p[B.forearmR].y)) * 1000);
+      // (Over the ground there really is under it.)
+      const low = Math.min(...[mp.p[B.forearmL], mp.p[B.forearmR]].map((e) => e.y - (floor ? floor(e.x, e.z) : 0)));
+      if (low < 0.03) bad('elbow in the ground (mm)', (0.03 - low) * 1000);
     };
     m.anim.time = 1 + who * 3;
     if (STATES[state]) {

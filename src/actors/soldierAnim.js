@@ -3,7 +3,7 @@
 // sitting, the aiming posture (upper-body twist, pitch, lean), breathing and the
 // head look. Weapon handling is in soldierArms.js, death in soldierRagdoll.js.
 import * as THREE from 'three';
-import { B, BODY_BONES, BIND, LEN, Pose, ModelPose, solveTwoBone, setModelRotation, quatFromAxes } from './soldierRig.js';
+import { B, BODY_BONES, BIND, LEN, OFFSET, Pose, ModelPose, solveTwoBone, setModelRotation, quatFromAxes } from './soldierRig.js';
 
 export const TAU = Math.PI * 2;
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -59,7 +59,17 @@ const ANKLE_H = BIND[B.footR].y;
 const BALL = 0.12; // ankle to ball of the foot, forward
 const HEEL = 0.05; // ankle to the back of the heel
 const LEG = LEN.thigh + LEN.shin;
+const KNEE_ON = 0.05; // the middle of the knee he kneels on, at the least over the ground (m)
 const KNEE_UP = 0.07; // the middle of a knee resting on the ground (m)
+
+const UP = new THREE.Vector3(0, 1, 0);
+const _pc = new THREE.Vector3(),
+  _ps = new THREE.Vector3(),
+  _ph = new THREE.Vector3(),
+  _qh = new THREE.Quaternion(),
+  _qs = new THREE.Quaternion();
+// The turn from level ground to ground that rises by sx to the right and sz to the back.
+const tilted = (out, sx, sz) => out.setFromUnitVectors(UP, _pc.set(-sx, 1, -sz).normalize());
 
 const _q = new THREE.Quaternion(),
   _q2 = new THREE.Quaternion(),
@@ -79,6 +89,12 @@ const KNEE_PACE = 12; // the fastest a knee goes round the line from hip to foot
 const HEEL_RATE = 18;
 // How far the hips come down for a leg at full stretch while he is on his feet (m).
 const HIP_GIVE = 0.06;
+// Where a lying man asks what is under him (x, z in his own frame, m): his
+// chest, ahead of it, either side of it, his hips, and his feet.
+const UNDER = [[0, -0.2], [0, -0.65], [-0.24, -0.25], [0.24, -0.25], [0, 0.16], [-0.22, 0.95], [0.22, 0.95]];
+const FOOT_ON = 0.3; // how much further ahead his front foot goes, kneeling uphill (m)
+const STEEP = 0.8; // the steepest he follows (rise over run: stairs are 0.7)
+const LEAN_RATE = 14; // how fast he settles onto ground that changes under him (1/s)
 
 // What the whole body does in a throw and in a blow. Per key: the action's
 // share, then how far the hips go forward and down (m), their turn to the left
@@ -230,7 +246,18 @@ export class SoldierAnimator {
     this.kneeAt = [0, 1].map(() => ({ to: new THREE.Vector3(), rate: 0, left: 0 }));
     this.info = { prone: 0, seated: 0, kneel: 0, crouch: 0, run: 0 };
     this.smV = {}; // how fast the eased values of sm are moving
+    this.quick = 1; // how many times quicker than on his own he is told to get down or up
+    this.downWas = 0; // and how far down he was a frame ago (0 crouched, 1 lying)
+    this.kneeDown = 0; // the turn that has the knee he kneels on at the ground of a slope (rad)
     this.kneeTurn = [0, 0]; // each knee's swing out to keep off the ground (rad)
+    this.under = UNDER.map(() => 0); // the ground under him as he lies (UNDER, eased, m)
+    this.underTo = UNDER.map(() => 0); // (what it is easing to)
+    this.underN = 0;
+    this.far = false; // (drawn at the lowest detail: set by the model)
+    // How the ground lies under a lying man's chest and arms: how high at his
+    // root (h) and how steep to the right (x) and to the back (z), as far as he
+    // follows it (on: he does), the same as a turn (q), and his chest's own turn with it undone (chest).
+    this.slope = { on: false, h: 0, x: 0, z: 0, q: new THREE.Quaternion(), chest: new THREE.Quaternion() };
     this.act = [0, 0, 0, 0, 0, 0, 0]; // what his body does in a throw or blow (BODY_THROW...)
     this.kneeLift = 0; // kneeling to shoot: how far his left heel is up, his elbow on that knee (m)
     this.fighting = false; // a close-combat weapon in his hand (set by the arms)
@@ -353,11 +380,14 @@ export class SoldierAnimator {
     // (Up on his feet: from where they still are.)
     if (!this.between && this.betweenN > 0 && stance <= 1) for (let i = 0; i < 2; i++) this.kneeTurn[i] = this.kneeAt[i].left;
     this.betweenN = this.between ? (this.betweenN || 0) + 1 : 0;
+    if (stance <= 1) this.lay = false;
     if (!this.between) for (let i = 0; i < 2; i++) this.kneeTurn[i] = Math.abs(this.kneeTurn[i]) < 1e-3 ? 0 : this.kneeTurn[i] * Math.exp(-9 * dt);
+    let half = false; // (between two stances)
     if (sm.seated >= 1) {
       this._seated(pose);
     } else if (stance >= 2 && sm.seated <= 0) {
       info.kneel = 1; // (as he was on his way down, for the turn of his chest)
+      this._groundUnder(dt);
       this._prone(pose, dt);
     } else {
       const c = Math.min(1, stance);
@@ -366,18 +396,127 @@ export class SoldierAnimator {
       if (stance > 1) {
         info.kneel = lerp(info.kneel, 1, info.prone); // (or his chest turned at once as he began to get up)
         for (let i = 0; i < 2; i++) this.kneeWas[i].copy(this.kneePole[i]);
+        this._groundUnder(dt);
         this._prone(this.poseB, dt);
         pose.blend(pose, this.poseB, smooth(1, 2, stance));
-        this._kneesUp(pose, stance - 1);
+        half = true;
       }
       if (sm.seated > 0) {
         this._seated(this.poseB);
         pose.blend(pose, this.poseB, smooth(0, 1, sm.seated));
       }
     }
+    if (stance <= 1 || sm.seated > 0) this.slope.on = false;
     if (stance > 1 || sm.seated > 0) this.mp.fk(pose); // (on his feet _legs has just done it)
     this._aimTorso(pose);
+    if (this.slope.on) this._lieOn(pose, !half);
+    if (half) this._kneesUp(pose, stance - 1);
     return pose;
+  }
+
+  // What the ground (or the floor or the stairs) does under him as he lies.
+  _groundUnder(dt) {
+    const S = this.slope,
+      U = this.under,
+      g = this.groundOffset;
+    if (!g) {
+      S.on = false;
+      return;
+    }
+    const k = this.lay ? 1 - Math.exp(-LEAN_RATE * dt) : 1;
+    // (Looked up anew every third frame, for men far off every eighth.)
+    const T = this.underTo;
+    if (!this.lay || --this.underN <= 0) {
+      this.underN = this.far ? 8 : 3;
+      for (let i = 0; i < T.length; i++) T[i] = clamp(g(UNDER[i][0], UNDER[i][1]), -0.8, 0.8);
+    }
+    let any = 0;
+    for (let i = 0; i < U.length; i++) {
+      U[i] += (T[i] - U[i]) * k;
+      any = Math.max(any, Math.abs(U[i]));
+    }
+    this.lay = true;
+    S.on = any > 1e-3;
+    if (!S.on) return;
+    const w = this.info.prone;
+    S.x = w * clamp((U[3] - U[2]) / 0.48, -STEEP, STEEP);
+    S.z = w * clamp((U[4] - U[1]) / 0.81, -STEEP, STEEP);
+    S.h = w * 0.5 * (U[0] + 0.5 * (U[2] + U[3])) + 0.225 * S.z;
+    tilted(S.q, S.x, S.z);
+  }
+  // The height of that ground under a place by his chest or arms.
+  lieAt(x, z) {
+    const S = this.slope;
+    return S.on ? S.h + S.x * x + S.z * z : 0;
+  }
+
+  // Lying on ground that is not level: his hips and legs lie down along it, and
+  // his chest too while he is not aiming. Aiming, his chest stays just where it
+  // was, and so do his eye, his arms and his gun; his back bends to it.
+  // (all: his legs as well; on his way down or up _kneesUp does them, from
+  // where this puts his ankles.)
+  _lieOn(pose, all) {
+    const mp = this.mp,
+      S = this.slope,
+      U = this.under,
+      w = this.info.prone;
+    const free = 1 - this.sm.aim * smooth(0.6, 1, w);
+    if (!all)
+      for (let i = 0; i < 2; i++) {
+        this.ankleT[i].copy(mp.p[i ? B.footR : B.footL]);
+        this.footQ[i].copy(mp.q[i ? B.footR : B.footL]);
+      }
+    // His chest, with all that hangs from it.
+    const c = _ps.copy(mp.p[B.chest]);
+    const cq = _qs.copy(mp.q[B.chest]);
+    if (free > 0) {
+      _qh.identity().slerp(S.q, free);
+      c.y += this.lieAt(c.x, c.z) * free;
+      cq.premultiply(_qh);
+      S.chest.copy(_qh).invert();
+    } else S.chest.identity();
+    // His hips, between how the ground lies under his chest and under his legs.
+    const feet = 0.5 * (U[5] + U[6]);
+    const hx = w * clamp((U[6] - U[5]) / 0.44, -STEEP, STEEP),
+      hz = w * clamp((feet - U[0]) / 1.15, -STEEP, STEEP);
+    const hipW = 0.5 * (S.x * free + hx);
+    tilted(_qh, hipW, hz);
+    const hq = _q3.copy(pose.q[B.hips]).premultiply(_qh);
+    const h = _ph.copy(pose.hips);
+    h.y += w * U[4];
+    // (They stay as far from his chest as his back is long.)
+    const to = _v.copy(OFFSET[B.spine]).applyQuaternion(hq).add(h).sub(c).negate();
+    const flat = Math.hypot(to.x, to.z),
+      L = OFFSET[B.chest].length();
+    if (Math.abs(to.y) > 0.92 * L) {
+      const e = to.y - Math.sign(to.y) * 0.92 * L;
+      h.y += e;
+      to.y -= e;
+    }
+    if (flat > 0.05) {
+      const s = (1 - Math.sqrt(L * L - to.y * to.y) / flat) * smooth(0.5, 0.9, w);
+      h.x += to.x * s;
+      h.z += to.z * s;
+      to.x -= to.x * s;
+      to.z -= to.z * s;
+    }
+    h.addScaledVector(to, 1 - L / to.length()); // (and on his way down whichever way is nearest)
+    const was = _v2.copy(OFFSET[B.chest]).applyQuaternion(mp.q[B.spine]);
+    const sq = _qf.setFromUnitVectors(was.normalize(), to.normalize()).multiply(mp.q[B.spine]);
+    pose.hips.copy(h);
+    pose.q[B.hips].copy(hq);
+    pose.q[B.spine].copy(hq).invert().multiply(sq);
+    pose.q[B.chest].copy(sq).invert().multiply(cq);
+    mp.fk(pose, 0, all ? B.handR : BODY_BONES - 1);
+    // His legs along the ground, turned with it.
+    for (let i = 0; i < 2; i++) {
+      const t = this.ankleT[i];
+      tilted(_qh, 0.5 * (hipW + hx), w * clamp((U[5 + i] - U[4]) / 0.79, -STEEP, STEEP));
+      this.footQ[i].premultiply(_qh);
+      this.kneePole[i].applyQuaternion(_qh);
+      t.y += w * (U[4] + ((U[5 + i] - U[4]) * (t.z - UNDER[4][1])) / 0.79);
+    }
+    if (all) this._legs(pose, mp, false, 2);
   }
 
   // What his whole body does in a throw or a blow; it comes back to rest
@@ -696,13 +835,35 @@ export class SoldierAnimator {
       pose.hips.lerp(_v, k);
       _q.setFromAxisAngle(AY, ky).multiply(qAxis(_q2, AX, -0.05));
       hq.slerp(_q, k);
+      const g = this.groundOffset;
       const up2 = this.kneeLift * sit; // (his heel a little off the ground, the knee up against that elbow: set by the arms)
       rot(-0.14 - 0.01 * aimK - 0.01 * sit, ANKLE_H + up2, -0.31 - 0.04 * aimK + 0.015 * sit, _v);
+      // (On a slope each foot, and the knee he kneels on, is on the ground where
+      // it is; his hips, and so his eye, stay as they are.)
+      let gt = 0;
+      if (g) {
+        // (Uphill that foot goes further ahead, or the knee would come up into his elbow.)
+        const x = _v.x,
+          z = _v.z;
+        for (let i = 0; i < 3; i++) {
+          gt = clamp(g(_v.x, _v.z), -0.3, 0.3);
+          const s = gt > 0 ? aimK * Math.min(FOOT_ON, Math.sqrt(LEN.shin ** 2 - (0.98 * LEN.shin - gt) ** 2) - 0.2 * LEN.shin) : 0;
+          _v.x = x - sk * s;
+          _v.z = z - ck * s;
+        }
+        _v.y += gt;
+      }
       this.ankleT[0].lerp(_v, k);
       // (That foot well under him and the knee a little out, or it ends up in the ground.)
       rot(0.13, 0.12 - 0.01 * sit, 0.29 - 0.03 * aimK - 0.13 * sit, _v);
+      if (g) _v.y += this.kneeFoot = clamp(g(_v.x, _v.z), -0.12, 0.2);
       this.ankleT[1].lerp(_v, k);
-      this.footQ[0].slerp(_q.setFromAxisAngle(AY, ky + 0.25).multiply(qAxis(_q2, AX, -up2 / BALL)), k);
+      if (g) {
+        // (That boot flat on the slope.)
+        rot(-0.14, 0, -0.5, _v2);
+        gt = clamp((g(_v2.x, _v2.z) - gt) / 0.15, -0.5, 0.5);
+      }
+      this.footQ[0].slerp(_q.setFromAxisAngle(AY, ky + 0.25).multiply(qAxis(_q2, AX, gt - up2 / BALL)), k);
       this.footQ[1].slerp(_q.setFromAxisAngle(AY, ky - 0.1).multiply(qAxis(_q2, AX, -1.2)), k);
       rot(-0.2 * sit, 0.5, -1, _v);
       this.kneePole[0].lerp(_v, k);
@@ -723,7 +884,41 @@ export class SoldierAnimator {
         if (air > 0.96) this._resetFoot(f, c);
       }
     }
+    this.kneeOn = k > 0.01 && this.groundOffset ? k * (1 - air) : 0;
+    if (!this.kneeOn) this.kneeDown = this.smV.kneeDown = 0;
     this._legs(pose, mp, k < 0.01 && air < 0.01);
+    this.kneeOn = 0;
+  }
+
+  // The knee he kneels on comes down onto the ground where that is lower than
+  // under his root, or up onto it where it is higher (his ankle has gone by kneeFoot): round the line from hip to
+  // ankle, by the least that does it (t: that ankle, k: how far he kneels).
+  _kneeOnGround(hip, t, pole, k) {
+    const u = _v3.copy(t).sub(hip);
+    const d = u.length();
+    u.divideScalar(d);
+    const along = (LEN.thigh * LEN.thigh - LEN.shin * LEN.shin + d * d) / (2 * d),
+      h = Math.sqrt(Math.max(0, LEN.thigh * LEN.thigh - along * along));
+    const p = _v.copy(pole).addScaledVector(u, -pole.dot(u)).normalize();
+    const c = _v2.crossVectors(u, p);
+    const R = Math.hypot(p.y, c.y);
+    const phi = Math.atan2(c.y, p.y);
+    const was = this.kneeDown;
+    let turn = was;
+    for (let i = 0; i < 2 && h > 0.02 && R > 0.05; i++) {
+      const cs = Math.cos(turn) * h,
+        sn = Math.sin(turn) * h;
+      const g = clamp(this.groundOffset(hip.x + u.x * along + p.x * cs + c.x * sn, hip.z + u.z * along + p.z * cs + c.z * sn), -0.3, 0.3);
+      // (As far from the ground as on the level.)
+      // (And never in it, half way down as well.)
+      const a = Math.acos(clamp(Math.max(p.y + (g - (this.kneeFoot * along) / d) / h, (g + KNEE_ON - hip.y - u.y * along) / h) / R, -1, 1));
+      const x = wrap(phi - a),
+        y = wrap(phi + a);
+      turn = clamp(Math.abs(x - was) < Math.abs(y - was) ? x : y, -1.2, 1.2);
+    }
+    // (Taken up as he gets down onto it, with a bent leg, and never at once.)
+    turn *= smooth(0.05, 0.15, h);
+    pole.applyAxisAngle(u, ease(this, this.smV, 'kneeDown', turn, 10, this.dtNow || 0) * smooth(0, 0.9, k));
   }
 
   _resetFoot(f, c) {
@@ -739,7 +934,8 @@ export class SoldierAnimator {
 
   // Leg IK to this.ankleT with reach clamping. A trailing planted foot first
   // rises onto its toes; only then do the hips come down.
-  _legs(pose, mp, gait = false) {
+  // (part: 1 only how far the hips come down, 2 only the legs.)
+  _legs(pose, mp, gait = false, part = 0) {
     mp.fk(pose);
     const mov = gait ? this.sm.moving : 0,
       maxL = LEG * (0.995 - 0.015 * mov),
@@ -781,7 +977,7 @@ export class SoldierAnimator {
       const dxz = Math.hypot(t.x - hip.x, t.z - hip.z);
       const dy = hip.y - t.y;
       const need = dy - Math.sqrt(Math.max(0, maxL * maxL - dxz * dxz));
-      if (need > drop) drop = need;
+      if (need > drop && part !== 2) drop = need;
     }
     if (gait) {
       // On his feet: the hips give only a little for a leg at full stretch,
@@ -799,8 +995,10 @@ export class SoldierAnimator {
       pose.hips.y -= drop;
       for (let i = 0; i < BODY_BONES; i++) mp.p[i].y -= drop;
     }
+    if (part === 1) return;
     for (let i = 0; i < 2; i++) {
       const th = i ? B.thighR : B.thighL;
+      if (i && this.kneeOn) this._kneeOnGround(mp.p[th], this.ankleT[1], this.kneePole[1], this.kneeOn);
       if (!this.between && this.kneeTurn[i]) this.kneePole[i].applyAxisAngle(_v3.copy(this.ankleT[i]).sub(mp.p[th]).normalize(), this.kneeTurn[i]);
       const t = this.ankleT[i],
         d = t.distanceTo(mp.p[th]);
@@ -858,20 +1056,33 @@ export class SoldierAnimator {
   // behind what it should, so it never flicks from one side to the other).
   _kneesUp(pose, down) {
     const mp = this.mp.fk(pose);
-    const k = 1 - Math.exp(-16 * (this.dtNow || 0));
+    // (Getting down in a third of a second, as the others online do, his knees
+    // are as much quicker to keep off the ground.)
+    const dt = this.dtNow || 0;
+    const quick = dt > 0 && this.betweenN > 1 ? clamp(Math.abs(down - this.downWas) / dt / 2, 1, 2.5) : 1;
+    this.quick += (quick - this.quick) * (quick > this.quick ? 1 : 1 - Math.exp(-6 * dt));
+    this.downWas = down;
+    const k = 1 - Math.exp(-16 * this.quick * dt);
     for (let i = 0; i < 2; i++) {
       const th = i ? B.thighR : B.thighL;
       const hip = mp.p[th],
-        t = this.ankleT[i].copy(mp.p[th + 2]);
-      t.y = Math.max(t.y, KNEE_UP);
-      const fq = this.footQ[i].copy(mp.q[th + 2]);
+        t = this.ankleT[i],
+        fq = this.footQ[i];
+      if (!this.slope.on) {
+        t.copy(mp.p[th + 2]);
+        fq.copy(mp.q[th + 2]);
+      }
+      const g = this.groundOffset,
+        gt = g ? clamp(g(t.x, t.z), -0.8, 0.8) : 0,
+        up = KNEE_UP + (g ? Math.max(clamp(g(0.6 * hip.x + 0.4 * t.x, 0.6 * hip.z + 0.4 * t.z), -0.8, 0.8), Math.min(gt, 0.1)) : 0); // (under the knee, about)
+      t.y = Math.max(t.y, KNEE_UP + gt);
       const pole = this.kneePole[i].normalize();
       const u = _v3.copy(t).sub(hip).normalize();
-      pole.lerp(_v2.set(i ? 1 : -1, 0.12, -0.25), 1 - smooth(0.45, 0.95, down));
+      pole.lerp(_v2.set(i ? 1 : -1, 0.4, -0.25), 1 - smooth(0.45, 0.95, down));
       pole.lerp(this.kneeWas[i].normalize(), 1 - smooth(0.05, 0.5, down));
       pole.addScaledVector(u, -pole.dot(u));
       if (pole.lengthSq() < 1e-6) pole.set(i ? 1 : -1, 0, 0);
-      const turn = liftJoint(hip, t, LEN.thigh, LEN.shin, pole, KNEE_UP, i ? 1 : -1, _v3);
+      const turn = liftJoint(hip, t, LEN.thigh, LEN.shin, pole, up, i ? 1 : -1, _v3);
       this.kneeTurn[i] += (turn - this.kneeTurn[i]) * k;
       if (Math.abs(this.kneeTurn[i]) > 1e-3) pole.applyAxisAngle(_v3, this.kneeTurn[i]);
       // (And the knee goes round at a leg's pace, gathering it: with the foot
@@ -885,7 +1096,7 @@ export class SoldierAnimator {
           const go = Math.atan2(_v.crossVectors(was, pole).dot(_v3), was.dot(pole));
           const step = clamp(go * k, -at.rate * this.dtNow - 0.02, at.rate * this.dtNow + 0.02);
           pole.applyAxisAngle(_v3, step - go);
-          at.rate = Math.min(KNEE_PACE, Math.abs(step) / this.dtNow + 1);
+          at.rate = Math.min(KNEE_PACE * this.quick, Math.abs(step) / this.dtNow + this.quick ** 2);
         }
       } else at.rate = 3;
       at.to.copy(pole);
@@ -937,7 +1148,7 @@ export class SoldierAnimator {
       f.negate();
       quatFromAxes(x, _v3.crossVectors(f, x), f, this.footQ[i]);
     }
-    this._legs(pose, this.mp);
+    this._legs(pose, this.mp, false, this.slope.on && !this.between ? 1 : 0); // (on a slope, once he lies along it: _lieOn)
   }
 
   // -------------------------------------------------------------------------

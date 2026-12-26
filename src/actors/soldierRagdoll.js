@@ -117,6 +117,10 @@ const EASE_IN = 0.7; // how long a joint held past its limit takes to come back 
 const BODY = ['chest', 'sternum', 'spine', 'pelvis', 'pubis'].map((n) => I[n]);
 const LIMBS = ['wrist-1', 'wrist1', 'tip-1', 'tip1', 'elbow-1', 'elbow1', 'knee-1', 'knee1'].map((n) => I[n]);
 
+// Where his heel is from the ankle: so far back from the toes, and so far down (m).
+const HEELS = [];
+for (const s of ['-1', '1']) HEELS[I[`ankle${s}`]] = [I[`toe${s}`], s === '1' ? 1 : 0];
+const HEEL = [0.017, 0.035];
 const FREE = ['elbow', 'wrist', 'tip', 'knee', 'ankle', 'toe'].flatMap((n) => [I[`${n}-1`], I[`${n}1`]]);
 
 // His trunk as his arms meet it: this thick round the line from hips to neck,
@@ -166,6 +170,7 @@ export class Ragdoll {
     this.gl = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()]; // gun-space points
     this.gunRest = [0, 0, 0];
     this.hasGun = false;
+    this.soles = [0, 0]; // how far up the top of each foot faces, as drawn last (-1..1)
     this.solid = []; // the rest of it: [share of muzzle, share of top, how far to its side, thickness]
   }
 
@@ -230,6 +235,7 @@ export class Ragdoll {
     }
     this.drawnAt = -1;
     this.active = true;
+    this.soles.fill(0);
     this.asleep = false;
     this.still = this.quiet = 0;
     this.time = 0;
@@ -390,7 +396,10 @@ export class Ragdoll {
       // Ground with friction.
       for (let i = 0; i < N; i++) {
         const p = x[i];
-        const gy = ground(p.x, p.z) + P[i].r * steep;
+        let gy = ground(p.x, p.z) + P[i].r * steep;
+        // (Under the ankle his heel, which is not a point of its own.)
+        const H = HEELS[i];
+        if (H) gy += Math.max(0, HEEL[0] * _a.subVectors(x[H[0]], p).normalize().y + HEEL[1] * this.soles[H[1]]);
         if (p.y < gy) {
           p.y = gy;
           const q = o[i];
@@ -653,6 +662,7 @@ export class Ragdoll {
       _b.copy(x[I[`toe${s}`]]).sub(x[I[`ankle${s}`]]).normalize();
       _q.multiplyQuaternions(_q2.setFromUnitVectors(_a, _b), mp.q[th + 1]);
       setModelRotation(pose, mp, th + 2, _q);
+      this.soles[s === '1' ? 1 : 0] = 1 - 2 * (_q.x * _q.x + _q.z * _q.z);
       mp.fk(pose);
     }
   }

@@ -608,6 +608,7 @@ export function loadHold(arms, L, out) {
   const F = arms._workFrame();
   const h = (k) => lerp(lerp(K[0][k], K[1][k], crouch), K[2][k], prone);
   out.q.setFromAxisAngle(AY, arms.chestYaw() + h('turn')).multiply(qAxis(_q, AX, h('rise'))).multiply(qAxis(_q, AZ, h('roll')));
+  if (prone > 0 && arms.anim.slope.on) out.q.premultiply(arms.anim.slope.q); // (along the ground he lies on)
   _v.set(h('x'), h('y'), h('z')).applyQuaternion(F.q).add(F.p);
   return out.placeAnchor(info.anchors.gripR, _v);
 }

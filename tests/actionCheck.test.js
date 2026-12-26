@@ -10,7 +10,7 @@ import { checkAction, checkDeath, LET } from '../tools/action_check.mjs';
 import { man } from '../tools/pose_check.mjs';
 
 // All the faults of a test added up (before this was looked after: 368 and 171).
-const SUMS = { load: 55, rest: 33 };
+const SUMS = { load: 50, rest: 28 };
 // The most of each kind of fault, past what the tool lets go (cm, wrists in degrees).
 const MOST = { gun: 3.5, ground: 3, hand: 3.5, arm: 3.5, grip: 4.5, off: 3.5, joint: 20, leap: 2 };
 const men = new Map();

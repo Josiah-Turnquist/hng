@@ -16,7 +16,7 @@ import { SoldierModel } from '../src/actors/soldierModel.js';
 // launchers, a pistol, and what is not a gun.
 const SAMPLE = ['kar98k', 'mp40', 'mp34', 'ppsh41', 'stg44', 'mg42', 'dp28', 'panzerschreck', 'panzerfaust60', 'm1911a1', 'mk2_grenade', 'spade_m1910', 'medic_ge'];
 const DEEPEST = 0.058; // no part of a weapon further inside him or the ground (m)
-const MEAN = 0.0125; // and on average over all of these (m)
+const MEAN = 0.0111; // and on average over all of these (m)
 // Aiming steeply down as he lies, his eye is so low that a machine gun's grip
 // is in the ground (its barrel and legs rest on it): that and no more (m).
 const STEEP = { 'lie aim down 35': 0.072 };
@@ -31,7 +31,7 @@ test('no weapon is inside the man who carries it', () => {
       const c = check(id, state, { men: [0], cache });
       assert.ok(c.d < (STEEP[state] ?? DEEPEST), `${id}, ${state}: ${c.what} by ${(c.d * 100).toFixed(1)} cm`);
       const wrist = Math.max(c.bad['right wrist bent'] || 0, c.bad['left wrist bent'] || 0);
-      assert.ok(wrist < 33, `${id}, ${state}: a wrist bent ${wrist.toFixed(0)} degrees too far`);
+      assert.ok(wrist < 25, `${id}, ${state}: a wrist bent ${wrist.toFixed(0)} degrees too far`);
       sum += c.d;
       n++;
     }

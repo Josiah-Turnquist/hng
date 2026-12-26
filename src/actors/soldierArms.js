@@ -219,8 +219,9 @@ export function weaponInfo(gun, kind, { fitted = true } = {}) {
     outline,
     tail: outline.at.reduce((m, z, i) => (i % 4 === 2 ? Math.max(m, z) : m), 0) - (anchors.gripL || anchors.gripR).z, // (what is behind the left hand)
     reach: anchors.shoulder ? clamp(0.75 - (anchors.shoulder.z - (holds.front?.c.z ?? anchors.gripL?.z ?? 0) - (fit?.slideF ?? fit?.slide ?? holds.hold?.slide ?? 0)), 0, 0.08) : 0,
-    reachKneeling: clamp(0.655 - ahead, 0, 0.08), // (with that elbow on his knee)
-    reachLying: holds.hold?.axis.y > 0.5 ? 0 : 0.02, // (and lying down, where that arm is nearly straight already)
+    reachKneeling: clamp(0.66 - ahead, 0, 0.08), // (with that elbow on his knee)
+    lieRest: holds.hold?.axis.y > 0.5 ? 0 : 0.02, // (and lying down, where that arm is nearly straight already: before the gun is let down on the ground)
+    reachLying: holds.hold?.axis.y > 0.5 ? 0.013 : 0.055, // (and in all)
     shift0: fit ? V(...rightRow(fit.R, 0, new Float32Array(ROW_R)).subarray(0, 3)) : null, // (where the hand lies unturned)
     ...holds,
     gripRadius,
@@ -670,7 +671,7 @@ function tipClear(h, d) {
 // thick (m). (The trunk is as deep as this and wider by FLANK on either side.)
 const FLANK = 0.065;
 const BODY = [
-  [B.hips, B.neck, 0.143],
+  [B.hips, B.neck, 0.152],
   [B.head, B.head, 0.125],
   [B.thighL, B.shinL, 0.095],
   [B.thighR, B.shinR, 0.095],
@@ -712,6 +713,7 @@ const ARM_R = [B.upperArmR, B.forearmR, B.handR],
   ARM_L = [B.upperArmL, B.forearmL, B.handL];
 const FORE_R = BIND[B.handR].clone().sub(BIND[B.forearmR]).normalize(); // the way the right forearm runs at rest
 const TIP = 1; // the way it goes: its top to his left, the magazine out to his right
+const CRAWL_REACH = 0.64; // from the left shoulder (before it goes forward with that arm) to the hand under the gun, crawling, at the most (m)
 const LIE_REACH = 0.43; // the same, lying down, so that elbow bends down to the ground (m)
 const KNEEL_REACH = 0.4; // from the left shoulder to the hand under the rifle, kneeling to shoot (m)
 const ELBOW_ON_KNEE = 0.08; // from that elbow's middle to the knee's, when one rests on the other (m)
@@ -782,9 +784,13 @@ export class SoldierArms {
     this.wrapK = [0, 0]; // see applyFingers
     this.was = null; // what he was doing last frame, and how far into it
     this.wasT = 0;
+    this.coatMore = 0; // (see _buttOnCoat)
+    this.offAt = 0; // the last frame the gun was kept off his body on its way
+    this.kick = 0; // how far the last shot has the gun pushed back now (0..1)
     this.swap = 0; // time left to go over to another weapon (s)
     this.easeK = [0, 1].map(() => ({ q: new THREE.Quaternion(), n: -1 })); // the turn each hand on the gun makes to spare its wrist (_easeWrist)
     this.handAt = [0, 1].map(() => ({ q: new THREE.Quaternion(), n: -9 })); // how each hand was turned last frame (_gestureArm)
+    this.palmOff = [0, 1].map(() => ({ p: new THREE.Vector3(), v: 0, n: -9 })); // how far each free hand was pushed off his body last frame, and how fast
     this.satFor = 0; // how long he has sat with nothing to do (s)
     this.took = 1; // how far the left hand has taken the gun over for an action
     this.letGo = 0; // the left hand off a Panzerschreck, that arm free
@@ -961,15 +967,24 @@ export class SoldierArms {
     if (prone > 0) {
       F.q.slerp(qAxis(_q, AY, this.chestYaw()), prone);
       F.p.y += 0.06 * prone;
+      if (this.anim.slope.on) F.q.premultiply(this.anim.slope.q);
     }
     return F;
+  }
+  // How far an elbow keeps up from level ground so that it rests on the ground
+  // there really is under it, as he lies: S and T the shoulder and the hand,
+  // pole the side the elbow is on.
+  _elbowUp(S, T, pole) {
+    const { slope } = this.anim;
+    return slope.on ? ELBOW_UP + clamp(this.anim.groundOffset(0.5 * (S.x + T.x) + 0.18 * pole.x, 0.5 * (S.z + T.z) + 0.18 * pole.z), -0.4, 0.4) : ELBOW_UP;
   }
   // A hand in that frame: the wrist at x, y, z, the fingers pointing along f
   // and the palm facing along n (never below the ground).
   _place(side, x, y, z, f, n, out) {
     const F = this._workFrame();
     out.p.set(x, y, z).applyQuaternion(F.q).add(F.p);
-    if (out.p.y < 0.05) out.p.y = 0.05;
+    const low = 0.05 + this.anim.lieAt(out.p.x, out.p.z);
+    if (out.p.y < low) out.p.y = low;
     const Y = _ra.copy(f).normalize().negate();
     const X = _rd.copy(n).multiplyScalar(side > 0 ? -1 : 1);
     X.addScaledVector(Y, -X.dot(Y)).normalize();
@@ -1077,6 +1092,8 @@ export class SoldierArms {
     const prone = this.anim.info.prone;
     _v.set(0, 0, -1).applyQuaternion(mp.q[B.chest]);
     _v2.set(0, 1, 0).applyQuaternion(mp.q[B.chest]);
+    const { slope } = this.anim;
+    if (slope.on) (prone > 0.5 ? _v2 : _v).applyQuaternion(slope.chest);
     return prone > 0.5 ? yawOf(_v2.x, _v2.z) : yawOf(_v.x, _v.z);
   }
 
@@ -1171,6 +1188,7 @@ export class SoldierArms {
       A.placeAnchor(an.shoulder, pocket);
       // (The butt against his coat, not in it: that much further ahead along the
       // barrel, which leaves his eye and the way it points as they are.)
+      this.coatMore = 0;
       if (!launcher && aim > 0) this._buttOnCoat(A);
       if (!aimed) {
         // How he carries it when he is not aiming: the barrel turned left
@@ -1225,6 +1243,12 @@ export class SoldierArms {
       // (High enough for the magazine under it.)
       const up = Math.max(C.y, info.outline.under ? info.outline.under + 0.015 + an.gripR.y : 0);
       P.placeAnchor(an.gripR, _v2.set(C.x, up, C.z - 0.07 * way).applyAxisAngle(AY, fy));
+      if (anim.slope.on) {
+        // (Along the ground as it lies there.)
+        P.p.applyQuaternion(anim.slope.q);
+        P.p.y += anim.slope.h;
+        P.q.premultiply(anim.slope.q);
+      }
       // (A Panzerschreck stays up on his shoulder, he looks past or through the
       // shield: lowered, it would be where his face is.)
       // Not aiming, his chest is square to the ground: a little further back, in
@@ -1265,18 +1289,28 @@ export class SoldierArms {
       // (At an arm's pace: it may be pushed out on the other side all at once.)
       _gp.copy(this.offTo).sub(off).multiplyScalar(1 - Math.exp(-45 * this.dt));
       off.add(_gp.clampLength(0, 1.6 * this.dt));
-      out.p.addScaledVector(off, (1 - aim) * (1 - seated));
+      out.p.addScaledVector(off, (1 - aim ** 8) * (1 - seated));
+    }
+    // (Crawling, no further ahead of him than his left hand reaches on it.)
+    const k = prone * sm.crawl * (1 - aim);
+    if (k > 0 && info.qLG && this.holdTh !== null) {
+      const to = _v.copy(anim.mp.p[B.upperArmL]).sub(handFromGun(out, this.qLGcur, this.tLGcur, this.tmp).p),
+        far = to.length() - CRAWL_REACH;
+      if (far > 0) out.p.addScaledVector(to, (k * far) / (far + CRAWL_REACH));
     }
     this._restOn(out, prone, aim);
+    if (this.coatMore > 0) out.p.addScaledVector(_v.set(0, 0, -1).applyQuaternion(out.q), this.coatMore * aim);
     // Recoil: kick back and up around the shoulder.
-    const r = s.recoil || 0;
-    if (r > 0) {
+    // (Over two or three frames: in one, his hands jumped with it.)
+    this.kick += ((s.recoil || 0) - this.kick) * (1 - Math.exp(-50 * this.dt));
+    const r = this.kick;
+    if (r > 0.002) {
       const pivot = info.shouldered ? out.point(an.shoulder, _v3) : out.point(an.gripR, _v3);
       _q2.copy(out.q).multiply(qAxis(_q, AX, 0.1 * r));
       out.q.copy(_q2);
       out.placeAnchor(info.shouldered ? an.shoulder : an.gripR, pivot);
-      // (Mostly his shoulder that gives, with the gun against it: _aimTorso.)
-      out.p.add(_v.set(0, 0.006, info.shouldered ? 0.018 : 0.045).applyQuaternion(out.q).multiplyScalar(r));
+      // (Mostly his shoulder that gives, with the gun against it: _aimTorso. Kneeling or lying the butt sits deeper in it already.)
+      out.p.add(_v.set(0, 0.006, info.shouldered ? lerp(0.018, 0.008, Math.max(prone, anim.info.kneel || 0)) : 0.045).applyQuaternion(out.q).multiplyScalar(r));
     }
     anim.lieTurn = info.lieTurn;
     anim.bladeAngle = info.shouldered ? (info.kind === 'launcher' ? 0.45 : 0.72) : 0;
@@ -1306,7 +1340,14 @@ export class SoldierArms {
     }
     // (No further than his left hand can still reach its hold on it, with that
     // elbow on his knee when he kneels.)
-    if (far > 0) A.p.addScaledVector(d.applyQuaternion(q[B.chest]), Math.min(far, lerp(lerp(this.info.reach, this.info.reachKneeling, (kneel || 0) * (this.anim.elbowRest || 0)), this.info.reachLying, prone)));
+    if (far <= 0) return;
+    const { reach, reachKneeling, reachLying, lieRest } = this.info;
+    const up = lerp(reach, reachKneeling, (kneel || 0) * (this.anim.elbowRest || 0));
+    const most = Math.min(far, lerp(up, lieRest, prone));
+    A.p.addScaledVector(d.applyQuaternion(q[B.chest]), most);
+    // (Lying down the last of it only once it has come to rest on the ground
+    // ahead, or it would find other ground there and point elsewhere.)
+    this.coatMore = Math.min(far, lerp(up, reachLying, prone)) - most;
   }
 
   // Lying and aiming, a long magazine under the gun would be in the ground: he
@@ -1489,7 +1530,8 @@ export class SoldierArms {
 
   // The same in a throw and slung on his back, but at an arm's pace, for as much
   // of the gun as is on its way there (e, 0..1; first: it only begins).
-  _keepOff(G, e, first) {
+  _keepOff(G, e, first = this.offAt !== this.frame - 1) {
+    this.offAt = this.frame;
     const off = this.gunOff || (this.gunOff = new THREE.Vector3()),
       was = this._gunWas || (this._gunWas = new THREE.Vector3());
     if (first) off.set(0, 0, 0);
@@ -1669,6 +1711,43 @@ export class SoldierArms {
     return H;
   }
 
+  // What an arm costs that goes through his own trunk: the lower half of the upper
+  // arm, the elbow and the forearm behind it (shoulder S, elbow E, wrist W).
+  _armIn(S, E, W) {
+    // (In plain numbers: it is worked out for every place an elbow is tried in.)
+    const { p, q } = this.anim.mp,
+      h = p[B.hips],
+      n = p[B.neck],
+      C = q[B.chest];
+    const ux = n.x - h.x,
+      uy = n.y - h.y,
+      uz = n.z - h.z,
+      tall = ux * ux + uy * uy + uz * uz;
+    // (His flanks: the chest's own x, FLANK long.)
+    const fx = FLANK * (1 - 2 * (C.y * C.y + C.z * C.z)),
+      fy = FLANK * 2 * (C.x * C.y + C.w * C.z),
+      fz = FLANK * 2 * (C.x * C.z - C.w * C.y);
+    let c = 0;
+    for (let k = -2; k < 3; k++) {
+      const T = k < 0 ? S : W,
+        a = k < 0 ? -0.2 * k : 0.25 * k;
+      let x = E.x + (T.x - E.x) * a - h.x,
+        y = E.y + (T.y - E.y) * a - h.y,
+        z = E.z + (T.z - E.z) * a - h.z;
+      const t = clamp((x * ux + y * uy + z * uz) / tall, 0, 1);
+      x -= ux * t;
+      y -= uy * t;
+      z -= uz * t;
+      const f = clamp((x * fx + y * fy + z * fz) / (FLANK * FLANK), -1, 1);
+      x -= fx * f;
+      y -= fy * f;
+      z -= fz * f;
+      const d = x * x + y * y + z * z;
+      if (d < 0.125 * 0.125) c += ARM_IN * (0.125 - Math.sqrt(d));
+    }
+    return c;
+  }
+
   // The turn of the shooting hand round the grip (roll, rad) and the swing of
   // the elbow round the shoulder-wrist line (swing, rad) at which the hand
   // lines up best with the forearm: least wrist bend, preferring small turns.
@@ -1693,10 +1772,10 @@ export class SoldierArms {
     const prone = this.anim.info.prone;
     let P = pole;
     if (prone > 0.5) {
-      const up = liftJoint(sh, H0.p, l1, l2, pole, ELBOW_UP, 1, _bu);
+      const up = liftJoint(sh, H0.p, l1, l2, pole, this._elbowUp(sh, H0.p, pole), 1, _bu);
       if (up) P = _bp.copy(pole).applyAxisAngle(_bu, up);
     }
-    const stiff = lerp(0.35, 3, prone * smooth(0.34, 0.28, H0.p.y)); // (a tube on the shoulder is too high for that)
+    const stiff = lerp(0.35, 3, prone * smooth(0.34, 0.28, H0.p.y - this.anim.lieAt(H0.p.x, H0.p.z))); // (a tube on the shoulder is too high for that)
     const perp0 = _gp.copy(P).addScaledVector(u, -u.dot(P)).normalize();
     const H = this._rollH || (this._rollH = new Xf());
     // (An elbow held up costs: at rest it hangs well below the shoulder;
@@ -1721,6 +1800,8 @@ export class SoldierArms {
       G.point(_sa.copy(an.gripR).lerp(an.shoulder, 0.15), a0);
       G.point(an.shoulder, a1);
     }
+    // (Further off on the move, where it swings; standing still the thumb would be drawn into the grip.)
+    const beside = BESIDE + 0.02 * smooth(0.5, 2, this.anim.sm.speed);
     const search = (r0, s0, n, dr, ds) => {
       for (let i = 0; i <= 2 * n; i++) {
         const T = TRY[i];
@@ -1729,6 +1810,7 @@ export class SoldierArms {
         const perp = _gq.copy(perp0).applyAxisAngle(u, T.swing);
         T.elbow.copy(sh).addScaledVector(u, along).addScaledVector(perp, h);
         T.cs = stiff * Math.abs(T.swing) + 6 * Math.max(0, T.elbow.y - top);
+        if (aim < 1) T.cs += (1 - aim) * this._armIn(sh, T.elbow, H0.p);
         H.p.copy(H0.p);
         H.q.copy(H0.q);
         this._rollAboutGrip(H, G, T.roll);
@@ -1749,7 +1831,7 @@ export class SoldierArms {
             y = w.y - e.y,
             z = w.z - e.z;
           let c = c0 + Math.acos(clamp((x * f.x + y * f.y + z * f.z) / (Math.sqrt(x * x + y * y + z * z) || 1), -1, 1));
-          if (stock && c < bc) c += 60 * Math.max(0, BESIDE - apart(e, w, a0, a1));
+          if (stock && c < bc) c += 60 * Math.max(0, beside - apart(e, w, a0, a1));
           if (c < bc) {
             bc = c;
             br = R.roll;
@@ -1794,8 +1876,10 @@ export class SoldierArms {
     const p = (this._ep || (this._ep = new THREE.Vector3())).copy(pole);
     const u = this._eu || (this._eu = new THREE.Vector3());
     const E = this.elbowTurn[handOf(side)];
-    const eased = S.y < 0.8 && E.dt > 0 && E.was.lengthSq() > 0.5;
-    const turn = S.y > 0.8 ? 0 : liftJoint(S, target.p, LEN.upperArm, LEN.forearm, p, ELBOW_UP, side, u, eased ? E.was : null);
+    const high = S.y > 0.8 || this.riding; // (on a machine there is no ground under his elbows)
+    const eased = !high && E.dt > 0 && E.was.lengthSq() > 0.5;
+    const least = high ? 0 : this._elbowUp(S, target.p, eased ? E.was : _ep2.copy(p).normalize());
+    const turn = high ? 0 : liftJoint(S, target.p, LEN.upperArm, LEN.forearm, p, least, side, u, eased ? E.was : null);
     u.copy(target.p).sub(S).normalize();
     if (Math.abs(turn) > 1e-3) p.applyAxisAngle(u, turn);
     p.addScaledVector(u, -p.dot(u));
@@ -1809,7 +1893,7 @@ export class SoldierArms {
         const step = left * (1 - Math.exp(-13 * E.dt));
         p.copy(q).applyAxisAngle(u, clamp(step, -11 * E.dt, 11 * E.dt));
         // (On its way there it stays out of the ground too.)
-        const up = liftJoint(S, target.p, LEN.upperArm, LEN.forearm, p, ELBOW_UP - 0.01, side, u, q);
+        const up = liftJoint(S, target.p, LEN.upperArm, LEN.forearm, p, least - 0.01, side, u, q);
         if (up) p.applyAxisAngle(u, clamp(up, -25 * E.dt, 25 * E.dt));
       }
     }
@@ -1859,6 +1943,22 @@ export class SoldierArms {
       if (d < NEAREST) at.addScaledVector(near, NEAREST / d - 1);
       T.p.copy(grip).applyQuaternion(T.q).negate().add(at);
     }
+    // (Pushed out on the other side of his knee all at once, as he gets down
+    // with that hand at work, it goes there at an arm's pace.)
+    const O = this.palmOff[handOf(side)];
+    const push = _ep2.copy(at).sub(want);
+    if (O.n === this.frame - 1) {
+      const far = push.distanceTo(O.p),
+        most = Math.min(PUSH_PACE, O.v + PUSH_GAIN * this.dt) * this.dt;
+      if (far > most) {
+        push.sub(O.p).multiplyScalar(most / far).add(O.p);
+        at.copy(want).add(push);
+        T.p.copy(grip).applyQuaternion(T.q).negate().add(at);
+        O.v = this.dt > 0 ? most / this.dt : 0;
+      } else O.v = this.dt > 0 ? far / this.dt : 0;
+    } else O.v = 1;
+    O.n = this.frame;
+    O.p.copy(push);
     // (Back at the gun after a throw it ends exactly on it, however near his body that is.)
     if (this.homing > 0) {
       at.lerp(want, this.homing);
@@ -1881,6 +1981,10 @@ export class SoldierArms {
       if (far > most) T.q.slerp(was.q, 1 - most / far);
       else if (bend <= WRIST_MOST && fix > 0.999) break;
       T.p.copy(grip).applyQuaternion(T.q).negate().add(at);
+      // (Further off than he can reach, the arm stays a little bent: out quite
+      // straight, its elbow flicked to and fro with every small turn of the hand.)
+      const r = T.p.distanceTo(S);
+      if (r > FARTHEST) T.p.sub(S).multiplyScalar(FARTHEST / r).add(S);
       this._solveArm(pose, side, T, out);
     }
     // (Lying down with a Panzerschreck nor bent too far, whatever pace that takes.)
@@ -2117,6 +2221,10 @@ export class SoldierArms {
       quatFromAxes(_rd.set(0, side, 0), _ra.copy(_rc).negate(), _rh.crossVectors(_rd, _ra), t.q);
       t.q.premultiply(qAxis(_q, AY, cy));
       t.p.set(side * 0.16, 0.045, -0.62).applyAxisAngle(AY, cy);
+      if (anim.slope.on) {
+        t.q.premultiply(anim.slope.q);
+        t.p.applyQuaternion(anim.slope.q).y += anim.slope.h;
+      }
       const q0 = pose.q[ua].clone(),
         q1 = pose.q[ua + 1].clone();
       _v2.set(side * 0.8, -1, 0.1).applyAxisAngle(AY, cy);
@@ -2223,7 +2331,8 @@ export class SoldierArms {
           const F = this._workFrame();
           G.p.add(_v.set(0, 0.1, -0.1).applyQuaternion(F.q).multiplyScalar(4 * e * (1 - e) * (1 - anim.info.prone)));
         }
-        if (e > 0 && !anim.info.seated) this._clearOfBody(G);
+        // (At an arm's pace: a launcher going past his head was put on the other side of it all at once.)
+        if (e > 0 && !anim.info.seated) this._keepOff(G, e);
       } else {
         // (Working the bolt the rifle stays up, tipped a little toward that hand.)
         R.copy(G);
@@ -2553,7 +2662,8 @@ export class SoldierArms {
     const anim = this.anim;
     if (!(anim.info.kneel > 0.5 && anim.sm.aim > 0.5 && anim.elbowRest > 0.5)) return;
     const { p } = anim.mp;
-    const short = p[B.forearmL].distanceTo(p[B.shinL]) - ELBOW_ON_KNEE;
+    const over = p[B.forearmL].y > p[B.shinL].y ? 1 : -1; // (kneeling uphill that knee may be up past it already)
+    const short = over * p[B.forearmL].distanceTo(p[B.shinL]) - ELBOW_ON_KNEE;
     anim.kneeLift = clamp(anim.kneeLift + short * Math.min(1, 8 * this.dt), 0, HEEL_UP);
   }
 
@@ -2586,6 +2696,11 @@ export class SoldierArms {
         D.placeAnchor(an.trigger, _v);
         D.p.y = 0.015 - (butt.lo * Math.cos(a) - butt.z * Math.sin(a));
       } else D.placeAnchor(an.trigger, _v);
+      const { slope } = this.anim;
+      if (slope.on) {
+        D.p.applyQuaternion(slope.q).y += slope.h;
+        D.q.premultiply(slope.q);
+      }
       S.lerp(D, prone);
     }
     return S;
@@ -2644,6 +2759,7 @@ export class SoldierArms {
       this.cupped = false;
       this.grip(side, 1, 1, 0.75, rBar);
     }
+    this.riding = true;
     const [hR, hL] = hands;
     this._clavicles(pose, hR ? hR.p : null, hL ? hL.p : null);
     const poleR = (this.poleR ||= new THREE.Vector3()).set(0.8, -0.6, 0.35).applyQuaternion(qB);
@@ -2658,6 +2774,7 @@ export class SoldierArms {
       this._swingArm(pose, -1);
       this.grip(-1, 0.38, 0.3, 0.25);
     }
+    this.riding = false;
     this.applyFingers(pose, dt);
   }
 
@@ -2744,7 +2861,7 @@ export class SoldierArms {
     // same for good for a part that is held one way. A mix of two is not kept.)
     let tries = h === this._holdMix ? null : h.tries;
     if (!tries) {
-      tries = this._holdTries || (this._holdTries = Array.from({ length: 25 }, () => ({ th: 0, al: 0, w: new THREE.Vector3(), f: new THREE.Vector3() })));
+      tries = this._holdTries || (this._holdTries = Array.from({ length: 25 }, () => ({ th: 0, al: 0, w: new THREE.Vector3(), f: new THREE.Vector3(), h: new THREE.Vector3() })));
       if (h !== this._holdMix) {
         h.tries = tries;
         this._holdTries = null;
@@ -2763,9 +2880,12 @@ export class SoldierArms {
           T.w.add(_v.set(-row[0], row[1], row[2]).applyQuaternion(X.q));
         }
         T.f.set(0, -1, 0).applyQuaternion(X.q);
+        T.h.copy(HINGE_L).applyQuaternion(X.q);
       }
     }
     let bc = Infinity;
+    const swing = this.info.outline.side ? (this.beside || 0) * (1 - this.anim.info.prone) : 0; // (the elbow swung clear of a magazine)
+    const wrings = this.info.outline.side && !this.anim.info.seated;
     for (let i = 0; i < 25; i++) {
       const { th, al, w: w0, f: f0 } = tries[i];
       // The knuckles' way, then the wrist, in model space.
@@ -2777,9 +2897,20 @@ export class SoldierArms {
       const d = Math.min((l1 + l2) * 0.93, len);
       const along = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
       const e = _gq.copy(pole).addScaledVector(u, -u.dot(pole)).normalize();
+      if (swing) e.applyAxisAngle(u, swing);
+      if (wrings) _tn.crossVectors(u, e);
       // (The forearm's way, from the elbow to the wrist.)
       const fa = e.multiplyScalar(-Math.sqrt(Math.max(0, l1 * l1 - along * along))).addScaledVector(u, d - along).normalize();
-      const c = Math.acos(clamp(fa.dot(f), -1, 1)) + 0.4 * Math.abs(th - h.th[2]) + 0.2 * Math.abs(al - h.al[2]);
+      // (Not wrung round further than it goes.)
+      let wrung = 0;
+      if (wrings) {
+        _th.copy(tries[i].h).applyQuaternion(G.q);
+        _th.addScaledVector(fa, -_th.dot(fa)).normalize();
+        wrung = Math.max(0, Math.acos(clamp(_th.dot(_tn), -1, 1)) - TWIST_EASY);
+      }
+      const c =
+        2 * wrung +
+        Math.acos(clamp(fa.dot(f), -1, 1)) + 0.4 * Math.abs(th - h.th[2]) + 0.2 * Math.abs(al - h.al[2]);
       if (c < bc) {
         bc = c;
         out.th = th;
@@ -2884,34 +3015,27 @@ export class SoldierArms {
       const along = (l1 * l1 - l2 * l2 + d * d) / (2 * d),
         h = Math.sqrt(Math.max(0, l1 * l1 - along * along));
       const e0 = _rd.copy(pole).addScaledVector(u, -u.dot(pole)).normalize();
-      const { p, q } = this.anim.mp,
-        hips = p[B.hips],
-        up = _rh.copy(p[B.neck]).sub(hips),
-        tall = up.lengthSq(),
-        flank = _sb.set(FLANK, 0, 0).applyQuaternion(q[B.chest]);
+      const down = this._elbowUp(S, H.p, e0);
       let best = Infinity;
       // (From the middle out, and no further with one that is already worse.)
       for (let i = 0; i <= 10; i++) {
         const a = (i & 1 ? -(i + 1) / 2 : i / 2) * 0.22;
         const E = _gp.copy(e0).applyAxisAngle(u, a).multiplyScalar(h).addScaledVector(u, along).add(S);
-        let c = (0.05 + 0.3 * prone) * Math.abs(a) + 2 * Math.max(0, E.y - S.y + 0.02) + 10 * prone * Math.max(0, E.y - ELBOW_UP); // (lying, down on the ground)
+        let c = (0.05 + 0.3 * prone) * Math.abs(a) + 2 * Math.max(0, E.y - S.y + 0.02) + 10 * prone * Math.max(0, E.y - down); // (lying, down on the ground)
         if (c >= best) continue;
         const f = _gq.copy(H.p).sub(E),
           ff = f.lengthSq();
         // (That wrist not bent too far either.)
         c += 2 * Math.max(0, Math.acos(clamp(_ge.set(0, -1, 0).applyQuaternion(H.q).dot(f) / Math.sqrt(ff), -1, 1)) - 0.8);
+        // (Nor that forearm wrung round further than it goes.)
+        c += TWIST_COST * Math.max(0, twistOf(H.q, u, _gp2.copy(E).sub(S), f) - TWIST_EASY);
         for (let k = 0; k < side.length && c < best; k += 4) {
           const P = _ge.set(side[k], side[k + 1], side[k + 2]).applyQuaternion(G.q).add(G.p).sub(E);
           const t = clamp(P.dot(f) / ff, 0, 1);
           c += 8 * Math.max(0, side[k + 3] + lerp(0.052, 0.034, t) - P.addScaledVector(f, -t).length());
         }
-        // (Nor in his own trunk, the elbow and the forearm behind it.)
-        for (let k = 0; k < 2 && c < best; k++) {
-          const P = _ge.copy(E).addScaledVector(f, k * 0.35).sub(hips);
-          P.addScaledVector(up, -clamp(P.dot(up) / tall, 0, 1));
-          P.addScaledVector(flank, -clamp(P.dot(flank) / (FLANK * FLANK), -1, 1));
-          c += 8 * Math.max(0, 0.143 + 0.045 - P.length());
-        }
+        // (Nor in his own trunk: this before all else.)
+        if (c < best) c += this._armIn(S, E, H.p);
         if (c < best) {
           best = c;
           this.besideTo = a;
@@ -2958,6 +3082,9 @@ const TIP_LOW = 0.06; // how near the ground the end of a bat comes (m)
 const SWAPS = [B.shoulderR, B.upperArmR, B.forearmR, B.handR, B.shoulderL, B.upperArmL, B.forearmL, B.handL];
 const SWAP = 0.28; // how long his arms take over to another weapon (s)
 const NEAREST = 0.2; // (m)
+const FARTHEST = 0.955 * (LEN.upperArm + LEN.forearm); // (m)
+const PUSH_PACE = 2.4, // how fast a hand is pushed off his body (m/s)
+  PUSH_GAIN = 40; // and how fast it gathers that speed (m/s each second)
 const EASE_PACE = 8; // how fast a hand on the gun turns to spare its wrist (rad/s)
 const HAND_PACE = 16; // how fast a hand turns over (rad/s)
 const WRIST_MOST = 1.2; // the furthest a hand is bent off the line of its forearm (rad)
@@ -2965,6 +3092,23 @@ const _gc = V(0, 0, 0),
   _bq = new THREE.Quaternion(),
   _bt = new THREE.Quaternion();
 const FORE_L = BIND[B.handL].clone().sub(BIND[B.forearmL]).normalize();
+// How far the left hand, turned by h, is wrung round its forearm (along f), the
+// arm bent at an elbow e off its shoulder, on the way u from there to the hand (rad).
+const HINGE_L = BIND[B.handL].clone().sub(BIND[B.upperArmL]).cross(V(0, 0, 1)).normalize(); // (as solveTwoBone has it at rest)
+const _tn = V(0, 0, 0),
+  _th = V(0, 0, 0),
+  _tf = V(0, 0, 0),
+  _gp2 = V(0, 0, 0);
+export function twistOf(h, u, e, f) {
+  _tf.copy(f).normalize();
+  _tn.crossVectors(u, e).normalize();
+  _th.copy(HINGE_L).applyQuaternion(h);
+  _th.addScaledVector(_tf, -_th.dot(_tf)).normalize();
+  return Math.acos(clamp(_th.dot(_tn), -1, 1));
+}
+const TWIST_EASY = 2.3, // (rad)
+  TWIST_COST = 5,
+  ARM_IN = 60; // (each m of it in his trunk)
 // How far a hand turned by h is bent off the line of a forearm turned by f (rad).
 function bendOf(f, h, side) {
   _bq.copy(f).invert().multiply(h);

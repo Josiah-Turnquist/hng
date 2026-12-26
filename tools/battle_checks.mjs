@@ -251,7 +251,9 @@ export async function lying({ each = 14 } = {}) {
       y = floorAt(x, z, o.cy + o.hy + 0.3);
       if (y < hf.getHeight(x, z) + 0.2) continue;
       const ends = [-1.2, -0.6, 0.5, 1].map((k) => floorAt(x - Math.sin(yaw) * k, z - Math.cos(yaw) * k, y + 0.7) - y);
-      const flat = ends.every((d) => Math.abs(d) < 0.03);
+      // (Level beside him too: across a flight of stairs it is level from his head to his feet.)
+      const beside = [-0.6, 0.6].flatMap((r) => [-0.8, 0, 0.8].map((k) => floorAt(x + Math.cos(yaw) * r - Math.sin(yaw) * k, z - Math.sin(yaw) * r - Math.cos(yaw) * k, y + 0.7) - y));
+      const flat = [...ends, ...beside].every((d) => Math.abs(d) < 0.03);
       if (flat && y > hf.getHeight(x, z) + 1) kind = 'upper floor';
       else if (!flat && ends.every((d) => Math.abs(d) < 0.8) && Math.max(...ends) - Math.min(...ends) > 0.3) kind = 'stairs';
     } else {
