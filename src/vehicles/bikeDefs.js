@@ -407,9 +407,9 @@ export const RIDERS = {
 };
 // Beside a boat he who rides has less room for his right leg.
 const RIG = {
-  wla: { knees: [0.931, 0.981] },
+  wla: { hip: [0.02, 0, -0.002], sling: [0.06, 0.05, 0.25, 1.214, 0.1, 0], knees: [1.731, 0.981] },
   r75: { foot: [-0.015, -0.03, 0.005], toe: 0.025, knees: [1.194, 0.544] },
-  m72: { foot: [-0.015, -0.035, -0.02], toe: -0.025, knees: [0.694, 0.444] },
+  m72: { hip: [0.025, 0.005, -0.01], foot: [-0.01, -0.035, -0.02], toe: -0.025, knees: [0.744, 0.444] },
 };
 for (const id in RIG) RIDERS[`${id}_rig`] = { ...RIDERS[id], ...RIG[id] };
 

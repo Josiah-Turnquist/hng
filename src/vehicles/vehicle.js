@@ -1135,16 +1135,79 @@ export class Vehicle {
     return hit ? Math.max(h, fromY - _hitDown.t) : h;
   }
 
-  // Leave on the side nearest to the seat, at a spot where there's room to stand.
+  // Is there room for a man to stand at (x, z), his feet at y?
+  // (The boxes found are only those whose outline is near; a bridge's
+  // parapet set at an angle reaches over the whole deck, so each is tested
+  // for really being in his way, from knee to head.) but: a machine that is not
+  // counted.
+  _roomToStand(x, y, z, but = null) {
+    const list = this.world.collision.query(x - 0.3, y + 0.2, z - 0.3, x + 0.3, y + 1.8, z + 0.3, _boxes, FLAG_SOLID);
+    for (const bx of list) {
+      if (but && bx.owner === but) continue;
+      for (const k of [0.5, 1.0, 1.5]) if (sphereBox(_f.set(x, y + k, z), 0.3, bx, _n) > 0) return false;
+    }
+    return true;
+  }
+
+  // Can he get from (x, y, z) to (x2, y2, z2) without going through a wall?
+  _wayTo(x, y, z, x2, y2, z2) {
+    const dx = x2 - x,
+      dy = y2 - y,
+      dz = z2 - z,
+      d = Math.hypot(dx, dy, dz) || 1e-6;
+    const own = this.proxies || [];
+    for (const p of own) p.box.enabled = false;
+    const hit = this.world.collision.raycast(x, y, z, dx / d, dy / d, dz / d, d, _hitDown, FLAG_SOLID, true);
+    for (const p of own) p.box.enabled = true;
+    return !hit;
+  }
+
+  // Where he usually gets out (or is thrown to) there is something in the way:
+  // the first free place out of `places` ([x, z], the likeliest first), and else
+  // the nearest one all round, looked for from the side (toX, toZ) on. Free:
+  // room to stand, on about the level he left from, not in this machine either,
+  // and no wall between him and it (hip: where he sat). null: there is none.
+  _freePlace(hip, places, toX, toZ) {
+    const x0 = hip.x,
+      z0 = hip.z,
+      floor = this.standingHeight(x0, z0, hip.y),
+      y0 = Math.max(hip.y, floor + 0.6);
+    const free = (x, z, way) => {
+      const y = this.standingHeight(x, z, hip.y + 0.3);
+      if (y < floor - 1.2 || y > floor + 0.9 || !this._roomToStand(x, y, z)) return null;
+      return !way || this._wayTo(x0, y0, z0, x, y + 1, z) ? { x, y, z } : null;
+    };
+    const first = Math.atan2(toZ, toX);
+    // (Hemmed in so that there is no clear way anywhere: anywhere near with room.)
+    for (const way of [true, false]) {
+      for (const [x, z] of places) {
+        const at = free(x, z, way);
+        if (at) return at;
+      }
+      for (let r = 0.8; r < 5; r += 0.35)
+        for (let k = 0; k < 16; k++) {
+          const a = first + ((k & 1 ? 1 : -1) * ((k + 1) >> 1) * Math.PI) / 8;
+          const at = free(x0 + Math.cos(a) * r, z0 + Math.sin(a) * r, way);
+          if (at) return at;
+        }
+    }
+    return null;
+  }
+
+  // Leave on the side nearest to the seat, at a spot where there's room to stand
+  // and no wall on the way to it.
   exit(soldier) {
     const i = this.seatIndexFor(soldier);
     if (i < 0) return false;
     const b = this.body;
-    const right = _v.set(1, 0, 0).applyQuaternion(b.quaternion);
-    const local = this.worldToModel(this.seatPos(i, _v2, 'hip'), _v3);
+    // (Vectors of its own: seatPos and forward both write in _v. Taken from there,
+    // a man was put inside the machine he got out of.)
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(b.quaternion),
+      forward = this.forward;
+    const hip = this.seatPos(i, new THREE.Vector3(), 'hip');
+    const local = this.worldToModel(hip, _v3);
     const side = local.x >= 0 ? 1 : -1;
     const halfW = this.def.dims[0] / 2 + 0.6;
-    const coll = this.world.collision;
     let placed = null;
     for (const [sx, dz] of [
       [side, 0],
@@ -1154,20 +1217,15 @@ export class Vehicle {
       [0, 1],
     ]) {
       const p = _v3.copy(b.position).addScaledVector(right, sx * halfW);
-      if (sx === 0) p.addScaledVector(this.forward, -(this.def.dims[2] / 2 + 0.8));
-      else p.addScaledVector(this.forward, -dz);
+      if (sx === 0) p.addScaledVector(forward, -(this.def.dims[2] / 2 + 0.8));
+      else p.addScaledVector(forward, -dz);
       const y = this.standingHeight(p.x, p.z, b.position.y + 0.1);
-      // Room to stand?
-      // (The boxes found are only those whose outline is near; a bridge's
-      // parapet set at an angle reaches over the whole deck, so each is tested
-      // for really being in his way, from knee to head.)
-      const list = coll.query(p.x - 0.3, y + 0.2, p.z - 0.3, p.x + 0.3, y + 1.8, p.z + 0.3, _boxes, FLAG_SOLID);
-      const inWay = (bx) => bx.owner !== this && [0.5, 1.0, 1.5].some((k) => sphereBox(_f.set(p.x, y + k, p.z), 0.3, bx, _n) > 0);
-      if (!list.some(inWay)) {
+      if (this._roomToStand(p.x, y, p.z, this) && this._wayTo(hip.x, Math.max(hip.y, y + 0.6), hip.z, p.x, y + 1, p.z)) {
         placed = { x: p.x, y, z: p.z };
         break;
       }
     }
+    placed ||= this._freePlace(hip, [[b.position.x + right.x * side * halfW, b.position.z + right.z * side * halfW]], right.x * side, right.z * side);
     if (!placed) placed = { x: b.position.x, y: b.position.y + this.def.dims[1], z: b.position.z };
     this.occupants[i] = null;
     this.releaseGun(i);

@@ -10,7 +10,7 @@ import { watch } from '../tools/battle_watch.mjs';
 
 // [how many faults, the worst (cm, degrees or mm: tools/battleLook.mjs)] by what is measured.
 const OFFLINE = {
-  'gun in him': [16, 13],
+  'gun in him': [16, 8],
   'limb in the ground': [12, 13],
   hand: [12, 78],
   leap: [14, 29],

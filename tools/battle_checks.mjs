@@ -1,8 +1,10 @@
-// Three things a battle shows too rarely to wait for, set up on purpose, in the
+// Four things a battle shows too rarely to wait for, set up on purpose, in the
 // real town (used by tools/battle_watch.mjs --also):
 //
-//   node tools/battle_checks.mjs [thrown] [lying] [loose] [--list]
+//   node tools/battle_checks.mjs [out] [thrown] [lying] [loose] [--list]
 //
+//   out      men getting off, out of or thrown from everything that drives, close by
+//            walls, in corners and between houses: is each put where he has room?
 //   thrown   cars full of men turned over, and two-wheelers thrown down, close by
 //            walls, trees and other vehicles: is a man in one of them at the end?
 //   lying    men lying on upper floors, stairs and broken ground, with every kind
@@ -23,6 +25,8 @@ import { ownArms, WEAPON_IDS } from './fp_scene.mjs';
 import { VEHICLES } from '../src/vehicles/defs.js';
 import { Bike } from '../src/vehicles/bike.js';
 import { WheeledVehicle } from '../src/vehicles/wheeled.js';
+import { TrackedVehicle } from '../src/vehicles/tracked.js';
+import { sphereBox } from '../src/vehicles/vehicle.js';
 import { instanceVehicle } from '../src/vehicles/models/index.js';
 import { FLAG_SOLID, FLAG_WALKABLE, RayHit } from '../src/physics/collision.js';
 import { WEAPONS } from '../src/weapons/defs.js';
@@ -34,6 +38,7 @@ const DT = 1 / 60,
 const _far = new THREE.Vector3(),
   _p = new THREE.Vector3(),
   _q = new THREE.Quaternion(),
+  _n = new THREE.Vector3(),
   Y = new THREE.Vector3(0, 1, 0);
 
 // The town with nobody in it, and a watcher for whoever is put there.
@@ -55,7 +60,7 @@ const draw = (g, men) => {
   for (const s of men) updateSoldierView(g, s, DT, _far.set(s.body.x, s.body.y + 1.5, s.body.z + 8), true);
 };
 function put(g, id, x, z, yaw) {
-  const V = VEHICLES[id].kind === 'bike' ? Bike : WheeledVehicle;
+  const V = { bike: Bike, tracked: TrackedVehicle }[VEHICLES[id].kind] || WheeledVehicle;
   const v = new V(g, { ...VEHICLES[id], id }, instanceVehicle(id, g.world.textures), x, z, yaw);
   g.world.scene.add(v.model.root);
   g.vehicles.push(v);
@@ -94,6 +99,75 @@ const sphere = (x, y, z, r, b) => {
   const p = [x - b.cx, y - b.cy, z - b.cz];
   return ['ax', 'ay', 'az'].reduce((n, a, i) => n + Math.max(0, Math.abs(p[0] * b[a][0] + p[1] * b[a][1] + p[2] * b[a][2]) - [b.hx, b.hy, b.hz][i]) ** 2, 0) < r * r;
 };
+
+// How deep a man standing at b would be in a wall or a tree (m): the balls he is
+// moved as (actors/body.js).
+const inWall = (g, b) => {
+  let deep = 0;
+  for (const h of [0.55, 1.05, 1.48])
+    for (const o of g.world.collision.query(b.x - 0.28, b.y + h - 0.28, b.z - 0.28, b.x + 0.28, b.y + h + 0.28, b.z + 0.28, [], FLAG_SOLID))
+      if (!o.owner && o.enabled !== false) deep = Math.max(deep, sphereBox(_p.set(b.x, b.y + h, b.z), 0.28, o, _n));
+  return deep;
+};
+// Everyone out of everything, `each` times by a wall for each machine, upright and
+// (two-wheelers) thrown down, and what becomes of him in the next second.
+export async function out({ each = 24, ids = Object.keys(VEHICLES), seconds = 1 } = {}) {
+  const b = await town(),
+    g = b.game,
+    rng = new RNG(29);
+  const spots = places(g, each, rng, 2);
+  const T = { men: 0, blocked: 0, inWall: [], shoved: [], stuck: [], roof: 0, through: 0, at: [] };
+  const hit = new RayHit();
+  try {
+    for (const id of ids)
+      for (const [i, spot] of spots.entries()) {
+        const bike = VEHICLES[id].kind === 'bike',
+          [W, , L] = VEHICLES[id].dims;
+        // (Alongside it, or nose to it, as near as it can stand.)
+        const nose = i % 3 === 2,
+          near = (nose ? L : W) / 2 + 0.08 + 0.25 * (i % 4);
+        const yaw = Math.atan2(-spot.dx, -spot.dz) + (nose ? 0 : (i % 2 ? 1 : -1) * (Math.PI / 2 - 0.12 * (i % 5)));
+        const x = spot.x + spot.dx * (spot.far - near),
+          z = spot.z + spot.dz * (spot.far - near);
+        const v = put(g, id, x, z, yaw);
+        v.syncModel(DT);
+        if (v.proxies) v.updateProxies();
+        for (let k = 0; k < Math.min(v.seats.length, 6); k++) {
+          const s = new Soldier(g, { faction: 'US', cls: 'infantry', loadout: ['m1_garand'], team: 0, x, z });
+          if (!v.enter(s, k)) continue;
+          const hip = v.seatPos(k, new THREE.Vector3(), 'hip');
+          if (bike && i % 2) v.onStand = false;
+          v.exit(s, bike && i % 2 === 1);
+          const p = s.body,
+            from = { id, seat: k, at: [x, z].map((c) => +c.toFixed(1)), yaw: +yaw.toFixed(2) };
+          T.men++;
+          T.at.push([p.x, p.y, p.z]);
+          const deep = inWall(g, p);
+          if (deep > 0.02) T.inWall.push({ ...from, cm: Math.round(deep * 100) });
+          if (p.y > hip.y + 0.7) T.roof++;
+          for (const o of v.proxies || []) o.box.enabled = false;
+          _p.set(p.x - hip.x, p.y + 1 - Math.max(hip.y, p.y + 0.6), p.z - hip.z);
+          const d = _p.length();
+          if (d > 0.01 && g.world.collision.raycast(hip.x, Math.max(hip.y, p.y + 0.6), hip.z, _p.x / d, _p.y / d, _p.z / d, d, hit, FLAG_SOLID, false) && hit.t > 0) T.through++; // (not if he sat in it)
+          for (const o of v.proxies || []) o.box.enabled = true;
+          // (He stands still: whatever moves him is a shove.)
+          s.body.vx = s.body.vz = 0;
+          let shove = 0;
+          for (let n = 0; n < seconds * 60; n++) {
+            const [x0, z0] = [s.body.x, s.body.z];
+            s.update(DT);
+            shove = Math.max(shove, Math.hypot(s.body.x - x0, s.body.z - z0));
+          }
+          if (shove > 0.12) T.shoved.push({ ...from, cm: Math.round(shove * 100) });
+          if (inWall(g, s.body) > 0.05) T.stuck.push({ ...from, cm: Math.round(inWall(g, s.body) * 100) });
+        }
+        clear(g);
+      }
+  } finally {
+    b.close();
+  }
+  return T;
+}
 
 export async function thrown({ each = 10, seconds = 5, ids = RIDES } = {}) {
   const b = await town(),
@@ -308,8 +382,13 @@ export async function loose({ ids = WEAPON_IDS } = {}) {
 }
 
 const worst = (l) => (l.length ? Math.max(...l) : 0);
-export async function all({ list = false, which = ['thrown', 'lying', 'loose'] } = {}) {
+export async function all({ list = false, which = ['out', 'thrown', 'lying', 'loose'] } = {}) {
   const lines = [];
+  if (which.includes('out')) {
+    const T = await out();
+    lines.push(`Getting out by a wall: ${T.men} men; put in a wall ${T.inWall.length} (worst ${worst(T.inWall.map((f) => f.cm))} cm), through one ${T.through}, on the roof ${T.roof}; shoved more than 12 cm in one step ${T.shoved.length} (off a machine that takes up the place itself; worst ${worst(T.shoved.map((f) => f.cm))} cm); still in a wall a second later ${T.stuck.length}.`);
+    if (list) for (const f of [...T.inWall, ...T.stuck].sort((a, b) => b.cm - a.cm).slice(0, 60)) lines.push('   ' + JSON.stringify(f));
+  }
   if (which.includes('thrown')) {
     const T = await thrown();
     lines.push(`\nThrown by a wall, a tree or another vehicle: ${T.runs} times, ${T.men} men, ${T.out} of them out of it. At the end ${T.endWall.length} places in a wall or a tree (worst ${worst(T.endWall.map((f) => f.cm))} cm), ${T.endCar.length} in a vehicle (worst ${worst(T.endCar.map((f) => f.cm))} cm); on the way ${T.during} more.`);

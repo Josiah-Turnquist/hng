@@ -15,9 +15,9 @@ FINE.h = 0.014;
 const ARMY = ['US', 'GE', 'SU'];
 
 // Just above what was reached (cm).
-const WORST = 5.5,
-  PER_MAN = 8.5,
-  ALL = 115;
+const WORST = 4,
+  PER_MAN = 6,
+  ALL = 65;
 
 test('every seat of every vehicle, still, driving, turning and on bumps', () => {
   let all = 0;

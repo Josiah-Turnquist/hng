@@ -58,11 +58,14 @@ test('a battle in a thread of its own on a town handed to it plays on the same w
 // (as the cut in parked machines did, and then the parked machines coming to
 // rest on slopes: these were taken on both sides of the memory work once
 // more, and were the same; and a man who thinks better of lying down going on
-// from where he is: the same as before up to the first who did, in each).
+// from where he is: the same as before up to the first who did, in each; and a
+// man getting off beside something solid being put where there is room: the
+// same up to the first who did, 48 s into seed 3 and 16 s into seed 7, and all
+// of seed 5).
 const HASHES = {
-  3: ['c1ed66d5', '5378cf33', 'd6a2dea1', 'bc95b95f', '7b6179ce', '4c012be2'],
+  3: ['c1ed66d5', '5378cf33', 'd6a2dea1', 'bc95b95f', '7b6179ce', '77a8640e'],
   5: ['874d2bcc', '714a70da', '1f5c531a', '13bd8c76', '373e414c', 'f0c289af'],
-  7: ['2cae7015', 'd976726f', 'ae9ee1ff', '431abf14', '48544215', '971bd120'],
+  7: ['2cae7015', 'e634cbd5', 'eb4ebc52', 'c0c97302', 'ccd96d6f', '672c3afd'],
 };
 
 test('battles with vehicles, driven and fired on, play out as they did when the vehicles had their shapes', async () => {

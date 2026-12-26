@@ -182,6 +182,7 @@ export function riseFor(world, a, b, least, but) {
 // side it rolls away from, so that it does not come down on him; if there is
 // something there, off its front or its back, or else ahead of it.
 const UP = V(0, 1, 0);
+const KNEELS = 0.6; // the room he takes, down on one knee with his gun (m, to every side)
 export function landing(v, seat, hip, out) {
   const w = v.world,
     root = v.model.root;
@@ -216,8 +217,16 @@ export function landing(v, seat, hip, out) {
   ]) {
     at(o, a);
     const to = _q3.set(out.x, out.y + 0.5, out.z);
-    if (roomAt(w, to, 0.35, v) && clearWay(w, hip, to, 0.4, v)) return out;
+    if (roomAt(w, to, KNEELS, v) && clearWay(w, hip, to, 0.4, v)) return out;
   }
+  // (Hemmed in: anywhere round it, the nearest first.)
+  for (let r = half + 0.9; r < half + 4; r += 0.6)
+    for (let n = 0; n < 12; n++) {
+      const a = (n * Math.PI) / 6 + seat;
+      at(Math.cos(a) * r, Math.sin(a) * r);
+      const to = _q3.set(out.x, out.y + 0.5, out.z);
+      if (roomAt(w, to, KNEELS, v) && clearWay(w, hip, to, 0.4, v)) return out;
+    }
   return at(2 + deep, seatAt * 1.45);
 }
 const _q3 = V(0, 0, 0);

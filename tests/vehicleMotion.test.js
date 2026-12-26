@@ -148,3 +148,29 @@ test('a bandage in a car: his gun stays where it stood; a reload he sat down wit
   assert.equal(s.model.state?.action ?? 'bandage', 'bandage');
   assert.ok(gun().distanceTo(was) < 0.02, `${(gun().distanceTo(was) * 100).toFixed(1)} cm`);
 });
+
+test('shoved to and fro, an outfit driver leans over smoothly, his slung gun with him', () => {
+  // (What the machine is pushed by jumps from frame to frame; his gun went 17 cm in one.)
+  const r = new Ride('m72_sidecar', [{ army: 'SU', gun: 'mosin_9130' }]);
+  r.run(1.5, 1, 0).run(0.2, 1, 0, { draw: true });
+  const gun = () => r.men[0].model.arms.G.p.clone();
+  let was = gun(),
+    most = 0;
+  for (let i = 0; i < 50; i++) {
+    r.run(1 / 60, 0, 0);
+    if (i < 20) r.v.ay = i % 2 ? 6 : -6;
+    r.draw(1 / 60);
+    const now = gun();
+    most = Math.max(most, now.distanceTo(was));
+    was = now;
+  }
+  assert.ok(most < 0.01, `${(most * 100).toFixed(1)} cm in a frame`);
+});
+
+test('an outfit driver keeps both feet aboard when it stands, a solo rider puts one down', () => {
+  for (const [id, down] of [['r75', true], ['r75_sidecar', false], ['m72_sidecar', false], ['wla_sidecar', false]]) {
+    const { v } = new Ride(id, [{ gun: 'mp40' }]);
+    v.footDown = 1;
+    assert.equal(!!v.riderPose(0).footDown, down, id);
+  }
+});

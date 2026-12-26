@@ -145,6 +145,7 @@ function ridersOf(v, s, seat) {
   return { who, R: (v.rig && seat === 0 && RIDERS[`${who}_rig`]) || RIDERS[who] || RIDERS.wla };
 }
 
+const LEAN_RATE = 9; // how quickly an outfit's people lean into a turn (1/s)
 const SWAY = 1.45; // (so that his head goes as far as if all of him leaned so)
 
 export class Bike extends Vehicle {
@@ -210,6 +211,8 @@ export class Bike extends Vehicle {
     this.u = 0;
     this.ay = 0;
     this.ayPath = 0;
+    this.swayS = 0; // outfits: how far its people lean into the turn as drawn (-0.6 to 0.6),
+    this.swayV = 0; // and how fast that changes
     this.footDown = 0;
     this.onStand = !this.rig;
     this.fallen = 0; // 0 upright, else the side it lies on (-1 left, 1 right)
@@ -1930,18 +1933,26 @@ export class Bike extends Vehicle {
     out.how = R;
     const side = s.style === 'sidecar' ? R.hip[0] : 0; // (his feet go with him in the boat)
     const foot = (a, k, to) => this._modelToWorld(_v.copy(a).add(_v2.set((k ? 1 : -1) * R.foot[0] + side, R.foot[1], -R.foot[2])), to);
-    out.yaw = this.yaw;
-    out.pitch = this.pitch;
+    // The machine's turn as his pose takes it: heading, then lean, then pitch.
+    // (Its own numbers have the pitch before the lean. On a slope the two part by
+    // a few degrees, his knees went into it; and end over end in the air the
+    // heading and the lean there turn right about in one frame, and he with them.)
+    _e.setFromQuaternion(this.body.quaternion, 'YZX');
+    out.yaw = _e.y;
+    out.pitch = _e.x;
+    const lean = -_e.z;
     const isRider = seat === 0;
     if (this.rig) {
       // The outfit stays level; its people lean into the turn from the hips up
       // (the gunner only as far as the boat round him leaves room).
-      const into = clamp(this.ay / G, -0.6, 0.6);
-      out.lean = this.lean;
+      const into = this.swayS;
+      out.lean = lean;
       out.sway = into * (s.style === 'sidecar' ? 0.3 : 0.45) * SWAY;
-    } else (out.lean = this.lean), (out.sway = 0);
+    } else (out.lean = lean), (out.sway = 0);
     out.pedal = isRider && this.pedal ? this.crank : null;
-    out.footDown = isRider && !this.fallen ? this.footDown : 0;
+    // (An outfit stands by itself: its driver keeps his feet on it. And nobody
+    // reaches for the ground from a machine that is going over.)
+    out.footDown = isRider && !this.fallen && !this.rig && Math.abs(out.pitch) < 0.7 && Math.abs(lean) < 0.7 ? this.footDown : 0;
     out.handL = out.handR = null;
     out.footL = out.footR = null;
     if (s.role === 'driver') {
@@ -1987,7 +1998,7 @@ export class Bike extends Vehicle {
     } else if (s.style === 'sidecar') {
       if (this.mg) {
         // Hands on the gun; he turns with it.
-        out.yaw = this.yaw + clamp(this.mgYaw, -0.9, 0.9) * 0.7;
+        out.yaw += clamp(this.mgYaw, -0.9, 0.9) * 0.7;
         out.handR = this.mgPointWorld(anchors.mgGripR ? _v.copy(anchors.mgGripR) : _v.copy(this.mgPivot).add(_v2.set(0.02, 0.0, 0.32)), P.handR);
         out.handL = this.mgPointWorld(anchors.mgGripL ? _v.copy(anchors.mgGripL) : _v.copy(this.mgPivot).add(_v2.set(-0.1, 0.03, 0.18)), P.handL);
         // (A little off the middle of each grip, so that his forearm clears the gun.)
@@ -2057,10 +2068,32 @@ export class Bike extends Vehicle {
     const coll = this.world.collision;
     // (On a bridge deck he stands on the deck, not on the river bed under it.)
     let y0 = this.standingHeight(x, z, p.y);
-    if (coll.query(x - 0.3, y0 + 0.2, z - 0.3, x + 0.3, y0 + 1.8, z + 0.3, _boxes, FLAG_SOLID).some((bx) => bx.owner !== this)) {
-      x = p.x - rx * side * off;
-      z = p.z - rz * side * off;
-      y0 = this.standingHeight(x, z, p.y);
+    const hip = p.clone();
+    if (!this._wayTo(hip.x, Math.max(hip.y, y0 + 0.6), hip.z, x, y0 + 1, z) || coll.query(x - 0.3, y0 + 0.2, z - 0.3, x + 0.3, y0 + 1.8, z + 0.3, _boxes, FLAG_SOLID).some((bx) => bx.owner !== this)) {
+      // Something is near there, or a wall is between. There all the same if it
+      // leaves him room, or else on the other side, on his own side a little
+      // further along, behind the machine, ahead of it, or wherever there is room
+      // (_freePlace; it used to be the other side whatever was there, and he was
+      // put inside a wall).
+      const fx = -syw,
+        fz = -cyw,
+        L = this.def.dims[2] / 2 + 0.5,
+        far = this.rig ? this.def.sidecar.track + 0.8 : off;
+      const at = this._freePlace(
+        hip,
+        [
+          [x, z],
+          [p.x - rx * side * off, p.z - rz * side * off],
+          [this.px + rx * (side < 0 ? far : -0.8), this.pz + rz * (side < 0 ? far : -0.8)],
+          [x - fx * 0.8, z - fz * 0.8],
+          [x + fx * 0.8, z + fz * 0.8],
+          [this.px - fx * L, this.pz - fz * L],
+          [this.px + fx * L, this.pz + fz * L],
+        ],
+        rx * side,
+        rz * side,
+      );
+      if (at) (x = at.x), (z = at.z), (y0 = at.y);
     }
     this.occupants[i] = null;
     this.releaseGun(i);
@@ -2141,6 +2174,18 @@ export class Bike extends Vehicle {
 
   // ------------------------------------------------------------------ the model
   syncModel(dt = 0) {
+    if (this.rig && dt > 0) {
+      // (A man leans with the turn, not with each knock: the sideways push jumps
+      // from one side to the other in a frame on a bump or against a wall, and
+      // taken as it is it threw him about, his slung gun with him. He follows it
+      // in about a quarter of a second, starting and ending gently.)
+      const into = clamp(this.ay / G, -0.6, 0.6);
+      const e = (this.swayS - into) * LEAN_RATE,
+        k = Math.exp(-LEAN_RATE * dt),
+        j = (this.swayV + e) * dt;
+      this.swayV = (this.swayV - LEAN_RATE * j) * k;
+      this.swayS = into + (e / LEAN_RATE + j) * k;
+    }
     const root = this.model.root;
     const cam = this.game.camera?.position;
     const dist = cam ? cam.distanceTo(this.body.position) : 0;

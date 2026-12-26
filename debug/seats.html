@@ -19,6 +19,9 @@
 //   shift=n  start n places on in the army's guns and classes
 //   seats=0,2  only these seats filled (else all)
 //   do=still|straight|left|right|bumps   t=seconds more of it
+//   foot=1|-1  stood still with that foot put down, as another player's machine is at a stop
+//   knock=9    shoved to and fro sideways for so many frames, and drawn at the last
+//   wall=-1.2,1.2  a wall along each of these lines, so far to his right (m)
 //   mg=30,10   a sidecar gun laid so far left and up (deg)
 //   cam=three|left|right|front|back|top|rear3|low  dist=m  at=x,y,z (vehicle space) or
 //   man=n      look at the man in seat n: part=hands|handL|handR|face|feet|chest|gun
@@ -31,6 +34,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { TextureLibrary } from '../src/render/textures.js';
 import { VehicleController } from '../src/game/vehicleControl.js';
 import { VEHICLES } from '../src/vehicles/defs.js';
+import { Box } from '../src/physics/collision.js';
 import { Ride, makeGame, theGround, GUNS, CLASSES, DRIVES } from '../tools/seatScene.mjs';
 
 const params = new URLSearchParams(location.search);
@@ -83,6 +87,16 @@ for (const [name, go] of drive.looks) {
   if (name === want) break;
 }
 if (get('t')) ride.run(Number(get('t')), want === 'still' ? 0 : 1, want === 'left' ? -1 : want === 'right' ? 1 : 0, { draw: true });
+
+// Walls beside him.
+for (const x of get('wall') ? get('wall').split(',').map(Number) : []) {
+  const at = v._modelToWorld ? v._modelToWorld({ x, y: 0, z: 0 }, new THREE.Vector3()) : new THREE.Vector3(x, 0, 0).add(v.body.position);
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(0.4, 3, 9), new THREE.MeshStandardMaterial({ color: 0xa08a78, roughness: 1, transparent: true, opacity: 0.55 }));
+  wall.position.copy(at).setY(at.y + 1);
+  wall.rotation.y = v.yaw || 0;
+  scene.add(wall);
+  game.world.collision.add(new Box(at.x, at.y + 1, at.z, 0.2, 1.5, 4.5, v.yaw || 0));
+}
 
 // The ground round him.
 const hf = theGround();
@@ -166,6 +180,9 @@ function draw() {
   renderer.render(scene, cam);
 }
 document.getElementById('info').textContent = `${def.name}  ${want}  ${army}  ${men.map((m, i) => m && `${i}: ${m.cls} ${m.gun || 'no gun'}`).filter(Boolean).join('   ')}`;
+if (get('foot')) v.footDown = Number(get('foot'));
+
+for (let i = 0; i < Number(get('knock', 0)); i++) (v.ay = i % 2 ? 7 : -7), ride.draw(1 / 60);
 if (get('live') === '1') {
   const loop = () => {
     ride.run(1 / 30, want === 'still' ? 0 : 0.7, want === 'left' ? -1 : want === 'right' ? 1 : 0);
@@ -174,7 +191,7 @@ if (get('live') === '1') {
   };
   loop();
 } else {
-  for (let i = 0; i < 20; i++) ride.draw(1 / 30);
+  if (!get('knock')) for (let i = 0; i < 20; i++) ride.draw(1 / 30);
   draw();
   if (!get('strip')) setTimeout(draw, 1500); // (once the textures are in)
 }

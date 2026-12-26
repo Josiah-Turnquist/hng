@@ -7,8 +7,9 @@
 // every frame what he is in (watch); his pose is changed at the end of the
 // soldier's own (actors/soldierAnim.js head).
 import * as THREE from 'three';
-import { B } from '../actors/soldierRig.js';
+import { B, FINGER_BONES } from '../actors/soldierRig.js';
 import { Xf } from '../actors/soldierArms.js';
+import { GunWay, seenFrom } from './gunWay.js';
 import { tumblePose, settle, riseFor, clearWay, landing, keepOff } from './tumble.js';
 
 const EASE = 0.45, // getting in, out or over to another seat takes this long (s)
@@ -45,6 +46,7 @@ const _p = new THREE.Vector3(),
   _e = new THREE.Euler(0, 0, 0, 'YXZ'),
   _m = new THREE.Matrix4();
 const NONE = new THREE.Quaternion();
+const FINGERS = [1, -1].flatMap((side) => Object.values(FINGER_BONES[side]).flat());
 
 // How fast a vehicle turns (rad/s, + to the left).
 const turning = (v) => (v.isBike || v._puppet ? v.yawRate : v.body.angular.y) || 0;
@@ -165,7 +167,7 @@ export class Mount {
   // was from where he now stands, worked out as he is first drawn there).
   _start(base, left) {
     const m = this.m,
-      F = (this.from ??= { q: m.pose.q.map((q) => q.clone()), hips: new THREE.Vector3(), at: new THREE.Vector3(), way: new THREE.Quaternion(), gun: new Xf(), armed: false });
+      F = (this.from ??= { q: m.pose.q.map((q) => q.clone()), hips: new THREE.Vector3(), at: new THREE.Vector3(), way: new THREE.Quaternion(), gun: new Xf(), carry: new GunWay(), armed: false });
     m.pose.q.forEach((q, i) => F.q[i].copy(q));
     F.hips.copy(m.pose.hips);
     F.at.copy(m.root.position);
@@ -181,6 +183,8 @@ export class Mount {
     if (F.armed) {
       _m.compose(m.root.position, m.root.quaternion, ONE).invert().multiply(m.gun.matrixWorld);
       _m.decompose(F.gun.p, F.gun.q, _p);
+      seenFrom(F.gun, m.mp.p[B.chest], m.mp.q[B.chest], F.carry.from);
+      F.carry.way = null;
     }
     this.base = base;
     this.t = 0;
@@ -302,6 +306,7 @@ export class Mount {
       if (W.way !== undefined) W.along = W.way - _e.setFromQuaternion(root.quaternion).y;
       // (Only over on his side: away from the machine.)
       if (!W.roll && !W.known) (W.known = true), (W.side = _p.x * Math.cos(W.way) - _p.z * Math.sin(W.way) > 0 ? -1 : 1);
+      m.arms.fingersAt[0][4] = m.arms.fingersAt[1][4] = 9; // (as _fingers)
       tumblePose(m, pose, F, _p.applyQuaternion(inv), _q.premultiply(inv), this.t / this.T, W);
       root.updateMatrixWorld(true);
       return;
@@ -311,16 +316,33 @@ export class Mount {
     root.position.addScaledVector(_p, off);
     root.position.y += this.rise * Math.sin(Math.PI * k);
     root.quaternion.slerp(_q, off);
+    const carried = F.armed && m.arms.info;
+    if (carried) F.carry.aim(m.arms, m.gun, F, pose, m.mp, k);
     for (let i = 0; i < F.q.length; i++) pose.q[i].slerp(F.q[i], off);
+    this._fingers(pose, F, k);
     pose.hips.lerp(F.hips, off);
+    m.mp.fk(pose);
     // (His gun goes from the one place to the other by itself: in his hands at
     // both ends it stays by them.)
-    if (F.armed && m.arms.info) {
-      m.arms.G.lerp(F.gun, off);
+    if (carried) {
+      F.carry.take(m.arms, m.mp, k);
       m.arms.holderOut = 'seat';
     }
-    m.mp.fk(pose);
     root.updateMatrixWorld(true);
+  }
+
+  // His fingers let go of the one thing before they close on the next: going
+  // straight from round a thick grip to a fist the thumb went through the others.
+  // (And they are worked out again from the start in the next frame: his arms
+  // take them to be as they left them, and they jumped when they next moved.)
+  _fingers(pose, F, k) {
+    const open = 0.75 * Math.sin(Math.PI * k);
+    for (const b of FINGERS) {
+      const turn = pose.q[b].angleTo(F.q[b]) / Math.max(0.05, k); // (what is left of the way back, for all of it)
+      pose.q[b].slerp(NONE, open * Math.min(1, turn));
+    }
+    const at = this.m.arms.fingersAt;
+    at[0][4] = at[1][4] = 9;
   }
 
   // How high he has to climb: over the machine if he goes across it, over a wall
