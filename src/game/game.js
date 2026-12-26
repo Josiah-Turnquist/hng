@@ -569,8 +569,15 @@ export class Game {
       const b = v.body;
       const [W, H, L] = v.def.dims;
       const reach = Math.hypot(W, L) / 2 + 0.6;
+      // (A bicycle or motorcycle that lies on the ground: a man steps over it. Its
+      // outline is the one it has standing, and lying it put men 1 or 2 m away
+      // at once. One that still slides is as before.)
+      if (v.fallen && b.velocity.lengthSq() < 1) continue;
       for (const s of this.soldiers) {
-        if (!s.alive || s.vehicle) continue;
+        // (Another player's or a bot's figure online is where the game server has
+        // him, and that has done this already: done again here, on places a
+        // moment old, he was put 30 to 60 cm off every frame.)
+        if (!s.alive || s.vehicle || s.puppet) continue;
         // (Not by the vehicle he has just got off, or been thrown from: he
         // lands beside it as it goes on, and it used to run him down.)
         if (s.leftVehicle === v && this.time - s.leftAt < 1.5) continue;

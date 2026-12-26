@@ -66,12 +66,14 @@ test('a battle in a thread of its own on a town handed to it plays on the same w
 // world only the men's route grid; and a man pushed off a machine going where
 // there is room, and keeping his own speed along its side; and that outline
 // lying about the whole of a motorcycle with a sidecar, with riders put down
-// clear of it. Which seeds: ones in whose first 50 s a vehicle is hit, seed 3
-// now and not seed 2.)
+// clear of it; and a bicycle or motorcycle lying on the ground moving nobody:
+// seeds 3 and 5 the same, seed 7 the same up to the first man it would have
+// moved. Which seeds: ones in whose first 50 s a vehicle is hit, seed 3 now
+// and not seed 2.)
 const HASHES = {
   3: ['7c05cd08', '8827412e', '36f579b2', 'e76339da', '74ada8a6', 'e7b7f943'],
   5: ['b8f89116', '247bf6d2', '8a0db00d', '5f72764a', '61dfc2ee', 'ae7bd17c'],
-  7: ['5157bd86', '725801b6', 'cbf98ffe', 'd68df644', '1f093ca4', 'f81afe56'],
+  7: ['5157bd86', '725801b6', 'cbf98ffe', 'ef4296cf', '180f4942', 'd393e40d'],
 };
 
 test('battles with vehicles, driven and fired on, play out as they did when the vehicles had their shapes', async () => {

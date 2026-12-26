@@ -88,3 +88,39 @@ test("a man who gets off a sidecar outfit is left where he stands", async () => 
     v.removeFromWorld();
   }
 });
+
+test('a machine lying on the ground, and another player online, are left alone', async () => {
+  const g = await makeBattle({ perSide: 4, vehicles: false, seed: 3 });
+  const hf = g.world.hf;
+  const s = g.soldiers.find((x) => x.brain && x !== g.player.soldier);
+  s.alive = true;
+  s.vehicle = null;
+  for (const o of g.soldiers) if (o !== s) Object.assign(o.body, { x: 600, z: -600 + o.id * 3, y: hf.getHeight(600, -600) });
+  const at = (x, z) => Object.assign(s.body, { x, z, y: hf.getHeight(x, z), vx: 0, vz: 0 });
+  const moved = (x, z) => Math.hypot(s.body.x - x, s.body.z - z);
+  for (const id of ['bicycle', 'r75', 'kubelwagen']) {
+    const v = g.spawnVehicle(id, 40, 40, 0.4);
+    const { x, z } = v.body.position;
+    g.time += 5;
+    // Standing in it: put out of it.
+    at(x, z);
+    g._runOver();
+    assert.ok(moved(x, z) > 0.1, `${id}: a man standing in it is put out of it`);
+    // The figure of another player online: not by this page.
+    at(x, z);
+    s.puppet = true;
+    g._runOver();
+    s.puppet = false;
+    assert.equal(moved(x, z), 0, `${id}: another player's figure is left where the server has him`);
+    // Lying on the ground: he steps over it.
+    if (v.isBike) {
+      v.fallen = -1;
+      at(x, z);
+      g._runOver();
+      assert.equal(moved(x, z), 0, `${id}: lying on the ground it moves nobody`);
+    }
+    g.vehicles.splice(g.vehicles.indexOf(v), 1);
+    v.removeFromWorld();
+  }
+});
+
