@@ -216,6 +216,32 @@ Online, other men were seen moving, aiming and firing, but not reloading, workin
 
 `src/game/soldierView.js` poses every soldier's hands from the same record, offline and online, so a new action is one more kind in `doing.js` and nothing else on the way. Kinds travel by number: new ones go at the end, and the protocol version goes up. The gun in his hands is not part of it: that is in his row of the snapshot. `node tools/doing_check.mjs` acts out each thing between two players and prints how closely the one watching sees it; the test is `tests/onlineActions.test.js`.
 
+## Poses and motion that pass through nothing (December 2026)
+
+Soldiers are posed in code, so nothing stops a gun from being drawn inside a chest or a thumb inside a palm except checking. Each part of the posing has a tool that poses the real soldiers with the real guns and vehicles, measures what looks wrong, and prints the worst cases first with one total. Each has a quick test that holds its total. Run the tool before and after any change to a hold, an action or a seat, and look at pictures too: a number can go down while the picture gets worse.
+
+| Tool | What it measures | Test |
+|---|---|---|
+| `tools/pose_check.mjs` | On foot: every weapon in every stance and change of stance. How deep the gun is in the body, head, limbs or ground; wrists and elbows past what a man can do; with `--motion`, joints or the gun leaping between frames. `--json` and `--against` compare where the eye is and where the gun points with an earlier run. | `poseCheck` |
+| `tools/hand_check.mjs` | Every thumb and finger in every hold and action, in the outside view and the player's own: joints past their range, flesh inside flesh, sudden jumps. | `hands` |
+| `tools/action_check.mjs` | Reloads, bolts, firing, throws, blows, bandaging, kits, changing weapon and dying: gun, magazine or hand in the body or ground, the hand off the part it works, leaps. | `actionCheck` |
+| `tools/fp_check.mjs` | The player's own view: hands inside the gun, the hand off the part it works, the gun out of the picture or filling it, the gun in a wall, leaps. | `firstPerson` |
+| `tools/seat_check.mjs` | Every seat of every vehicle with every army and gun, still, driving, turning and on bumps: man in vehicle, man in man, gun in either, feet and hands off their places. | `seatCheck` |
+| `tools/motion_check.mjs` | The machines themselves: tracks and wheels against ground speed, tires in bodywork, men jumping into seats, the dead left in or under a vehicle, tank gun recoil. | `vehicleMotion` |
+| `tools/doing_check.mjs` | What a watching player sees another man do online. | `onlineActions` |
+
+How the parts fit together:
+
+- **Thumbs.** A thumb is three joint turns, each kept inside a person's range (`poseHand` in `soldierRig.js`), so a mix of two thumb poses is always a possible thumb. It used to be bent toward a point, and folded double when the point was near the wrist.
+- **Hands on guns.** `tools/fit_hands.mjs` fits the resting holds to each gun's shape (`handHolds.js`); `tools/fit_hands_fp.mjs` fits the working hand in the player's own view to bolts, clips, magazines, belts, covers and slides (`handHoldsFP.js`). Run them again for a gun whose shape or hold changes; `handsOnGuns` and `firstPerson` tell.
+- **Carries and holds on foot** are in `soldierArms.js`, by kind of gun and by how far its magazine, drum or bipod reaches. Limbs move over at a limited pace, never in one frame.
+- **Reloads** are in `soldierReload.js`, one set of movements for each kind of feed (clip, magazine, drum, side magazine, belt, pan, pistol, revolver, rocket).
+- **Seats.** Each car and lorry seat has its own pose in `src/vehicles/carSeats.js`; riders of two-wheelers take theirs from `RIDERS` in `bikeDefs.js`. Getting in, out and across takes about half a second and a man killed in his seat falls out (`src/vehicles/mount.js`). A tank's barrel alone runs back when it fires (`gunRecoil.js`).
+
+All of it is drawing. Where a shot leaves and goes, where the eye is when aiming, every timing, the hit box file and the armour are as they were; the tools and tests compare them. Hit zones follow the drawn bones, so a man is hit where he is seen.
+
+Known leftovers, worst first: machine guns and the PTRD aimed steeply down while lying put the bipod or barrel into the ground (fixing it moves the eye); launchers carried in a seat reach into the man or his neighbour; the crew of a rolled-over car stay seated; a thrown rider does not tumble; no hand loads a rocket or a revolver in the player's own view, and no loose clip is drawn; a living man does not flinch when hit.
+
 ## Debug pages
 
 Open these through the dev server:
@@ -223,6 +249,7 @@ Open these through the dev server:
 - `debug/guns.html?gun=kar98k` (or `gun=all`; `sight=1&range=300` shows the sight picture)
 - `debug/vehicles.html?id=tiger1&armor=1` (`hp=0.15&marks=8` for the paint at that health and sample hit marks)
 - `debug/soldiers.html?pose=walk&cls=all` (`close=face|hands|kit|back|feet` for close-ups, `pose=bicycle` for a rider, `fp=kar98k` for the first-person arms)
+- `debug/seats.html` (men in and on any vehicle: every seat, still or driving, and strips of moments for getting in, firing and dying in the seat; its options are listed at the top of the file)
 - `debug/village.html?view=aerial`
 - `debug/vegetation.html?view=lane` (or `aerial`, `forest`, `hedge`, `wheat`, `orchard`; `cam=x,y,z,yaw,pitch` for any view)
 - `debug/audio.html`
