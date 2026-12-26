@@ -1070,7 +1070,7 @@ export function gaz67(b) {
   b.body();
   // Canvas top: roof from the windshield header to the rear, rear wall, side curtains over
   // the rear seats (the front openings stay open).
-  const roofY = 1.69;
+  const roofY = 1.76; // (bowed up over the helmets of the men in the back)
   b.convex({
     points: [
       ...[-1, 1].flatMap((s) => [
@@ -1104,7 +1104,7 @@ export function gaz67(b) {
   }
   // The roof interior shell would hide the cabin from above, so the canvas is a convex
   // shell only above the windshield header; hollow it visually with a dark lining.
-  b.span({ z0: hz + 0.1, z1: 1.38, y0: 1.62, y1: 1.64, w: 1.2, mat: 'dark' });
+  b.span({ z0: hz + 0.1, z1: 1.38, y0: 1.72, y1: 1.73, w: 1.2, mat: 'dark' });
 
   // ---- Steering, seats, spare wheel ------------------------------------------------------
   steeringWheel(b, { hub: [-0.3, 1.06, -0.24], col: [0, 0.58, 0.815], r: 0.2, spokes: [0, Math.PI, -Math.PI / 2], columnLen: 0.8 });
@@ -1115,8 +1115,8 @@ export function gaz67(b) {
   };
   seat(-0.3, 0.13, 0.42);
   seat(0.3, 0.13, 0.42);
-  b.box({ x: 0, y: 0.6, z: 0.92, w: 1.1, h: 0.2, d: 0.36, r: 0.01, mat: P });
-  b.box({ x: 0, y: 0.745, z: 0.92, w: 1.12, h: 0.08, d: 0.4, r: 0.035, mat: 'canvasSoviet' });
+  b.box({ x: 0, y: 0.585, z: 0.92, w: 1.1, h: 0.17, d: 0.36, r: 0.01, mat: P });
+  b.box({ x: 0, y: 0.715, z: 0.92, w: 1.12, h: 0.08, d: 0.4, r: 0.035, mat: 'canvasSoviet' });
   b.box({ x: 0, y: 0.95, z: 1.25, w: 1.12, h: 0.36, d: 0.06, r: 0.03, rx: 0.1, mat: 'canvasSoviet' });
   b.addAll(wheel, { x: -0.1, y: 0.74, z: 1.44 + 0.025 + TW / 2, ry: -Math.PI / 2 });
   b.box({ x: -0.1, y: 0.74, z: 1.455, w: 0.16, h: 0.16, d: 0.03, r: 0.01, mat: P });

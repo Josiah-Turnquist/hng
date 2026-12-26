@@ -37,6 +37,7 @@ import * as THREE from 'three';
 import { Vehicle, sphereBox, ACCEL_GAIN, TURN_CIRCLE, TURN_GRIP, ROLL_CG, CRASH_SAFE, crashDamage, crashInjury, fallInjury } from './vehicle.js';
 import { STAMINA_POOL, STAMINA_REGEN } from '../actors/body.js';
 import { MountedGun } from './tracked.js';
+import { RIDERS } from './bikeDefs.js';
 import { magic } from './wheeled.js';
 import { FLAG_SOLID, FLAG_WALKABLE, RayHit, Box, CollisionWorld } from '../physics/collision.js';
 import { SURFACE_INFO } from '../world/heightfield.js';
@@ -1902,21 +1903,28 @@ export class Bike extends Vehicle {
   }
 
   // How a rider sits on this machine (see the soldiers' rider poses):
-  //   { style, hip, yaw, lean, pitch, handL, handR, footL, footR, pedal, footDown }
+  //   { style, hip, yaw, lean, pitch, handL, handR, footL, footR, pedal, footDown,
+  //     how: his toes and knees, and his own gun on his back (RIDERS) }
   riderPose(seat, out = {}) {
     const s = this.seats[seat];
     if (!s) return null;
     const P = this._pose[seat];
     const anchors = this.model.anchors || {};
     out.style = s.style;
-    out.hip = this.seatPos(seat, out.hip?.isVector3 ? out.hip : P.hip, 'hip');
+    // (How he is drawn there: bikeDefs.js RIDERS.)
+    const R = RIDERS[s.style === 'pillion' ? 'pillion' : s.style === 'sidecar' ? this.def.id : this.def.id.replace('_sidecar', '')] || RIDERS.wla;
+    out.hip = this.seatPos(seat, out.hip?.isVector3 ? out.hip : P.hip, 'hip').add(_v2.set(...R.hip).applyQuaternion(this.body.quaternion));
+    out.how = R;
+    const side = s.style === 'sidecar' ? R.hip[0] : 0; // (his feet go with him in the boat)
+    const foot = (a, k, to) => this._modelToWorld(_v.copy(a).add(_v2.set((k ? 1 : -1) * R.foot[0] + side, R.foot[1], -R.foot[2])), to);
     out.yaw = this.yaw;
     out.pitch = this.pitch;
     const isRider = seat === 0;
     if (this.rig) {
-      // The outfit stays level; its people lean into the turn.
+      // The outfit stays level; its people lean into the turn (the gunner only
+      // as far as the boat round him leaves room).
       const into = clamp(this.ay / G, -0.6, 0.6);
-      out.lean = this.lean + into * (s.style === 'sidecar' ? 0.75 : 0.45);
+      out.lean = this.lean + into * (s.style === 'sidecar' ? 0.3 : 0.45);
     } else out.lean = this.lean;
     out.pedal = isRider && this.pedal ? this.crank : null;
     out.footDown = isRider && !this.fallen ? this.footDown : 0;
@@ -1936,11 +1944,14 @@ export class Bike extends Vehicle {
         // Right crank at angle `crank` (0 = straight down; pedaling forward it
         // swings back at the bottom, like the wheels), left crank opposite.
         const c = this.crank;
-        out.footR = this._modelToWorld(_v.set(pd.pedalX, bb.y - pd.crank * Math.cos(c), bb.z + pd.crank * Math.sin(c)), P.footR);
-        out.footL = this._modelToWorld(_v.set(-pd.pedalX, bb.y + pd.crank * Math.cos(c), bb.z - pd.crank * Math.sin(c)), P.footL);
+        const { y, z } = bb,
+          up = pd.crank * Math.cos(c),
+          back = pd.crank * Math.sin(c);
+        out.footR = foot(_v.set(pd.pedalX, y - up, z + back), 1, P.footR);
+        out.footL = foot(_v.set(-pd.pedalX, y + up, z - back), 0, P.footL);
       } else if (s.feet) {
-        out.footL = this._modelToWorld(anchors.footL ? _v.copy(anchors.footL) : _v.set(...s.feet[0]), P.footL);
-        out.footR = this._modelToWorld(anchors.footR ? _v.copy(anchors.footR) : _v.set(...s.feet[1]), P.footR);
+        out.footL = foot(anchors.footL || _v.set(...s.feet[0]), 0, P.footL);
+        out.footR = foot(anchors.footR || _v.set(...s.feet[1]), 1, P.footR);
       }
       if (out.footDown) {
         // That foot goes to the ground beside the machine.
@@ -1956,8 +1967,8 @@ export class Bike extends Vehicle {
         out.handR = this._modelToWorld(anchors.pillionGripR ? _v.copy(anchors.pillionGripR) : _v.set(...s.grips[1]), P.handR);
       }
       if (s.feet) {
-        out.footL = this._modelToWorld(anchors.pillionFootL ? _v.copy(anchors.pillionFootL) : _v.set(...s.feet[0]), P.footL);
-        out.footR = this._modelToWorld(anchors.pillionFootR ? _v.copy(anchors.pillionFootR) : _v.set(...s.feet[1]), P.footR);
+        out.footL = foot(anchors.pillionFootL || _v.set(...s.feet[0]), 0, P.footL);
+        out.footR = foot(anchors.pillionFootR || _v.set(...s.feet[1]), 1, P.footR);
       }
     } else if (s.style === 'sidecar') {
       if (this.mg) {
@@ -1967,8 +1978,8 @@ export class Bike extends Vehicle {
         out.handL = this.mgPointWorld(anchors.mgGripL ? _v.copy(anchors.mgGripL) : _v.copy(this.mgPivot).add(_v2.set(-0.1, 0.03, 0.18)), P.handL);
       }
       if (s.feet) {
-        out.footL = this._modelToWorld(anchors.sideFootL ? _v.copy(anchors.sideFootL) : _v.set(...s.feet[0]), P.footL);
-        out.footR = this._modelToWorld(anchors.sideFootR ? _v.copy(anchors.sideFootR) : _v.set(...s.feet[1]), P.footR);
+        out.footL = foot(anchors.sideFootL || _v.set(...s.feet[0]), 0, P.footL);
+        out.footR = foot(anchors.sideFootR || _v.set(...s.feet[1]), 1, P.footR);
       }
     }
     return out;

@@ -1,0 +1,184 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Seats viewer</title>
+<style>body{margin:0;background:#202020;color:#ddd;font:12px monospace;overflow:hidden}#info{position:absolute;left:8px;top:8px;white-space:pre;text-shadow:0 1px 2px #000}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"../node_modules/three/build/three.module.js","three/addons/":"../node_modules/three/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="info"></div>
+<script type="module">
+// Real soldiers in a real vehicle, moved by the game's own physics and posed by
+// the game's own code (tools/seatScene.mjs): how they sit, ride and hold on.
+// Usage: debug/seats.html?id=willys_mb&do=left&cam=three
+//   id      willys_mb kubelwagen gaz67 opel_blitz bicycle wla wla_sidecar r75
+//           r75_sidecar m72 m72_sidecar
+//   army=US|GE|SU (else the vehicle's own)   cls=infantry,recon,... one a seat in turn
+//   gun=m1_garand,mp40,...  one a seat in turn (none: no gun; else the army's own in turn)
+//   shift=n  start n places on in the army's guns and classes
+//   seats=0,2  only these seats filled (else all)
+//   do=still|straight|left|right|bumps   t=seconds more of it
+//   mg=30,10   a sidecar gun laid so far left and up (deg)
+//   cam=three|left|right|front|back|top|rear3|low  dist=m  at=x,y,z (vehicle space) or
+//   man=n      look at the man in seat n: part=hands|handL|handR|face|feet|chest|gun
+//   az=deg el=deg   from where the camera looks (0 = from the front, 90 = from his left)
+//   eyes=n     through the eyes of the man in seat n, as the player sees it; look=yaw,pitch (deg)
+//   live=1     keep driving   hide=body,...  parts of the vehicle not drawn
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { TextureLibrary } from '../src/render/textures.js';
+import { VehicleController } from '../src/game/vehicleControl.js';
+import { VEHICLES } from '../src/vehicles/defs.js';
+import { Ride, makeGame, theGround, GUNS, CLASSES, DRIVES } from '../tools/seatScene.mjs';
+
+const params = new URLSearchParams(location.search);
+const get = (k, d) => params.get(k) ?? d;
+const W = innerWidth, H = innerHeight;
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(W, H);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.enabled = get('shadow') !== '0';
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.prepend(renderer.domElement);
+const lib = new TextureLibrary(renderer, { size: 512 });
+const game = makeGame(lib);
+game.world.quality.soldierLodDistance = [Number(get('near', 30)), 80];
+const scene = game.world.scene;
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.5;
+scene.background = new THREE.Color(0x9aa8b4);
+const sun = new THREE.DirectionalLight(0xfff2e0, 2.6);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.02;
+const S = sun.shadow.camera;
+S.left = S.bottom = -5;
+S.right = S.top = 5;
+scene.add(sun, sun.target, new THREE.HemisphereLight(0xbcd0e0, 0x5a5040, 0.7));
+
+const id = get('id', 'willys_mb');
+const def = VEHICLES[id];
+const army = get('army', def.faction || 'GE');
+const shift = Number(get('shift', 0));
+const guns = get('gun') ? get('gun').split(',') : GUNS[army];
+const classes = get('cls') ? get('cls').split(',') : CLASSES;
+const only = get('seats') ? get('seats').split(',').map(Number) : null;
+const men = def.seats.map((_, i) => (only && !only.includes(i) ? null : { army, cls: classes[(i + shift) % classes.length], gun: guns[(i + shift) % guns.length] === 'none' ? null : guns[(i + shift) % guns.length] }));
+const want = get('do', 'still');
+const drive = DRIVES.find((d) => d.looks.some((l) => l[0] === want));
+const ride = new Ride(id, men, drive.from, game);
+const v = ride.v;
+for (const n of (get('hide', '')).split(',')) if (v.model.parts[n]) for (const c of v.model.parts[n].children) c.visible = false;
+if (get('mg') && v.mgAim) {
+  const [a, b] = get('mg').split(',').map(Number);
+  v.mgAim.yaw = a * Math.PI / 180;
+  v.mgAim.pitch = (b || 0) * Math.PI / 180;
+}
+for (const [name, go] of drive.looks) {
+  go(ride);
+  if (name === want) break;
+}
+if (get('t')) ride.run(Number(get('t')), want === 'still' ? 0 : 1, want === 'left' ? -1 : want === 'right' ? 1 : 0, { draw: true });
+
+// The ground round him.
+const hf = theGround();
+const c = v.body.position;
+const G = new THREE.PlaneGeometry(40, 40, 160, 160).rotateX(-Math.PI / 2);
+const P = G.attributes.position;
+for (let i = 0; i < P.count; i++) {
+  const x = P.getX(i) + c.x, z = P.getZ(i) + c.z;
+  P.setXYZ(i, x, hf.getHeight(x, z), z);
+}
+G.computeVertexNormals();
+const floor = new THREE.Mesh(G, new THREE.MeshStandardMaterial({ color: 0x8b8468, roughness: 1 }));
+floor.receiveShadow = true;
+scene.add(floor);
+
+const cam = new THREE.PerspectiveCamera(Number(get('fov', 35)), W / H, 0.03, 200);
+const root = v.model.root;
+const VIEWS = { three: [35, 14], left: [90, 6], right: [-90, 6], front: [0, 8], back: [180, 12], top: [0, 88], rear3: [145, 20], low: [40, 2] };
+const PART = { handL: 'handL', handR: 'handR', face: 'head', chest: 'chest', feet: 'footL', gun: 'forearmL', hips: 'pelvis' };
+const [az0, el0] = VIEWS[get('cam', 'three')] || VIEWS.three;
+const az = Number(get('az', az0)) * Math.PI / 180, el = Number(get('el', el0)) * Math.PI / 180;
+const at = new THREE.Vector3();
+let ctl = null;
+function place() {
+  sun.target.position.copy(c);
+  sun.position.copy(c).add(new THREE.Vector3(4, 7, -5));
+  if (params.has('eyes')) {
+    if (!ctl) {
+      const s = ride.men[Number(get('eyes'))];
+      s.isPlayer = true;
+      game.camera = cam;
+      cam.fov = 70;
+      cam.near = 0.05;
+      cam.updateProjectionMatrix();
+      game.world.shadows.updateFrustums = () => {};
+      const player = { game, soldier: s, camera: cam, baseFov: 70, input: {} };
+      game.player = player;
+      ctl = new VehicleController(player);
+      ctl.entered(v);
+      ctl.view = 'first';
+      if (params.has('look')) {
+        const [y, p] = get('look').split(',').map(Number);
+        ctl.look.yaw = y * Math.PI / 180;
+        ctl.look.pitch = (p || 0) * Math.PI / 180;
+      }
+      for (let i = 0; i < 4; i++) {
+        ctl.render(1 / 60);
+        ride.far.copy(cam.position);
+        ride.draw(1 / 60);
+      }
+    }
+    ctl.render(1 / 60);
+    return;
+  }
+  let dist = Number(get('dist', id === 'opel_blitz' ? 9 : 5));
+  if (params.has('man')) {
+    const part = get('part', 'chest');
+    const zones = ride.men[Number(get('man'))].model.getHitboxes([]);
+    const mid = (n) => {
+      const z = zones.find((h) => h.part === n);
+      return new THREE.Vector3((z.ax + z.bx) / 2, (z.ay + z.by) / 2, (z.az + z.bz) / 2);
+    };
+    if (part === 'hands') at.copy(mid('handL')).add(mid('handR')).multiplyScalar(0.5);
+    else if (part === 'feet') at.copy(mid('footL')).add(mid('footR')).multiplyScalar(0.5);
+    else at.copy(mid(PART[part]));
+    dist = Number(get('dist', part === 'chest' ? 2.2 : part === 'hands' || part === 'feet' ? 1.2 : 0.7));
+  } else {
+    const a = get('at') ? get('at').split(',').map(Number) : [def.sidecar ? 0.4 : 0, id === 'opel_blitz' ? 1.3 : 0.85, id === 'opel_blitz' ? 0.6 : 0];
+    root.localToWorld(at.set(...a));
+  }
+  const q = new THREE.Euler().setFromQuaternion(root.quaternion, 'YXZ').y;
+  cam.position.set(-Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)).applyAxisAngle(new THREE.Vector3(0, 1, 0), q).multiplyScalar(dist).add(at);
+  cam.lookAt(at);
+}
+function draw() {
+  place();
+  ride.far.copy(cam.position);
+  ride.draw(1 / 60);
+  place();
+  scene.updateMatrixWorld(true);
+  renderer.render(scene, cam);
+}
+document.getElementById('info').textContent = `${def.name}  ${want}  ${army}  ${men.map((m, i) => m && `${i}: ${m.cls} ${m.gun || 'no gun'}`).filter(Boolean).join('   ')}`;
+if (get('live') === '1') {
+  const loop = () => {
+    ride.run(1 / 30, want === 'still' ? 0 : 0.7, want === 'left' ? -1 : want === 'right' ? 1 : 0);
+    draw();
+    requestAnimationFrame(loop);
+  };
+  loop();
+} else {
+  for (let i = 0; i < 20; i++) ride.draw(1 / 30);
+  draw();
+  setTimeout(draw, 1500); // (once the textures are in)
+}
+window.ride = ride;
+window.redraw = draw;
+</script>
+</body>
+</html>

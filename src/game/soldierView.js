@@ -14,6 +14,7 @@ import { setSoldierShade } from '../actors/soldierMaterials.js';
 import { ShaderChunk } from 'three';
 import { addPatch, after } from '../render/materialPatch.js';
 import { FootShade } from './footShade.js';
+import { Sitting } from '../vehicles/carSeats.js';
 
 const KIND = {
   rifle: 'rifle',
@@ -266,7 +267,7 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   st.yaw = b.yaw;
   st.aimPitch = s.pitch;
   st.aimYawOffset = 0;
-  st.aiming = s.aiming;
+  st.aiming = s.aiming && !v;
   st.lean = b.lean;
   s.view.recoil = Math.max(0, s.view.recoil - dt * 6);
   st.recoil = s.view.recoil;
@@ -280,7 +281,13 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   const md = s.weapon?.def;
   st.meleeStyle = md?.type === 'melee' ? md.style : null;
   st.meleeHit = md?.type === 'melee' ? md.attack.hit / md.attack.period : 0;
-  if (st.ride) st.seated = false;
+  if (st.ride) {
+    st.seated = false;
+    st.ride.arms = m.arms;
+  }
+  // In a car: as that seat has him (vehicles/carSeats.js).
+  const sit = v && !st.ride && s.alive ? (s.view.sit ??= new Sitting()) : null;
+  st.sit = sit?.take(v, s.seat) ? sit : null;
   // Actions.
   const w = s.weapon;
   st.action = null;
@@ -321,12 +328,25 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   if (st.ride) {
     m.root.position.copy(st.ride.hip);
     st.yaw = st.ride.yaw;
+  } else if (st.sit) {
+    // (He pitches and rolls with the car.)
+    sit.arms = m.arms;
+    sit.busy = !!st.action && !(s.seat === 0 && st.action === 'use');
+    m.root.position.copy(sit.at);
+    m.root.quaternion.copy(sit.q);
+    st.yaw = undefined;
+    st.aimPitch = 0;
   } else if (v) {
     const p = v.seatPos(s.seat, m.root.position, 'hip');
     m.root.position.copy(p);
     const f = v.forward;
     st.yaw = Math.atan2(-f.x, -f.z);
   } else m.root.position.set(b.x, b.y, b.z);
+  if (!st.sit && s.view.tilted) {
+    m.root.rotation.set(0, st.yaw, 0); // (out of the car: upright again)
+    m.anim.prevYaw = null;
+  }
+  s.view.tilted = !!st.sit;
   // Detail by how big he looks, with a little hysteresis so it doesn't flicker:
   // through a scope's magnification he is as near as he looks. (Picked by the
   // bare distance, a man 150 m off seen through a 4x scope kept the far,

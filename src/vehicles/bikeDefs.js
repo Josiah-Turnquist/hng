@@ -186,7 +186,8 @@ const WLA_SIDECAR = {
   cg: [0.29, 0.48, 0.02],
   inertia: [70, 75, 120],
   finalDrive: 5.27, // sidecar gearing: 27 T engine sprocket (est.)
-  sidecar: { track: 1.12, z: 0.33, wheelRadius: 0.325, driven: 0, brake: 0, bodyX: 0.98, nose: -1.05, tail: 0.86 }, // est.
+  // (bodyX is the middle of the boat for bumping into things, boatX as drawn)
+  sidecar: { track: 1.12, z: 0.33, wheelRadius: 0.325, driven: 0, brake: 0, bodyX: 0.98, boatX: 0.79, nose: -1.05, tail: 0.86 }, // est.
   suspension: {
     front: { k: 19000, c: 1700, droop: 0.04, bump: 0.05 },
     rear: { k: 170000, c: 3000, droop: 0.02, bump: 0.025 },
@@ -253,7 +254,7 @@ const R75_SIDECAR = {
   dims: [1.73, 1.0, 2.4],
   cg: [0.25, 0.47, 0.0],
   inertia: [80, 85, 140],
-  sidecar: { track: 1.18, z: 0.5, wheelRadius: 0.31, driven: 0.3, brake: 0.3, bodyX: 0.86, nose: -0.98, tail: 0.88 }, // driven: share of the torque (est.)
+  sidecar: { track: 1.18, z: 0.5, wheelRadius: 0.31, driven: 0.3, brake: 0.3, bodyX: 0.86, boatX: 0.82, nose: -0.98, tail: 0.88 }, // driven: share of the torque (est.)
   suspension: {
     front: { k: 21000, c: 1900, droop: 0.05, bump: 0.06 },
     rear: { k: 180000, c: 3200, droop: 0.02, bump: 0.025 }, // rigid rear frame (tire and sprung saddle)
@@ -364,7 +365,7 @@ const M72_SIDECAR = {
   dims: [1.59, 1.0, 2.38],
   cg: [0.29, 0.47, 0.0],
   inertia: [68, 72, 118],
-  sidecar: { track: 1.1, z: 0.49, wheelRadius: 0.33, driven: 0, brake: 0, bodyX: 0.83, nose: -0.98, tail: 0.86 }, // est.
+  sidecar: { track: 1.1, z: 0.49, wheelRadius: 0.33, driven: 0, brake: 0, bodyX: 0.83, boatX: 0.76, nose: -0.98, tail: 0.86 }, // est.
   suspension: {
     front: { k: 19000, c: 1700, droop: 0.05, bump: 0.06 },
     rear: { k: 34000, c: 2400, droop: 0.03, bump: 0.035 },
@@ -382,6 +383,25 @@ const M72_SIDECAR = {
   sidecarMg: { name: 'DP (sidecar mount)', ammo: '762x54R L', rpm: 550, belt: 47, belts: 6, tracerEvery: 4, sound: 'mg', pivot: [0.83, 0.94, -0.34], traverse: 70, elev: [-12, 45] },
   hp: 220,
   info: 'M-72 with its sidecar and a DP machine gun on the pintle. Crew of three; about 85-90 km/h on the road.',
+};
+
+// How the riders are drawn on them, against the game's own points for the seats
+// and the pegs (which the balance, the hit on the way off and the camera go by):
+//   hip   his hips moved (right, up, back), foot: each foot moved (out, up, ahead)
+//   toe   toes up (rad), knee: how far his knees go out, sling: his own gun on
+//         his back (from the middle of his chest: x, y, z of the trigger, the
+//         muzzle leaning to the right, and back; the gun's turn about its length),
+//         slung: the same for a short gun,
+//         elbow: a sidecar gunner's elbows up over the edge
+export const RIDERS = {
+  bicycle: { hip: [0, 0.069, -0.045], foot: [0.001, 0.034, 0.02], toe: 0, knee: 0.419, sling: [0.061, -0.039, 0.26, 0.698, 0.22, 0.198], slung: [0.03, -0.05, 0.17, 0.5, 0.15, -1.5] },
+  wla: { hip: [0, 0.01, -0.002], foot: [-0.032, 0, 0.083], toe: 0, knee: 0.931, sling: [0.084, -0.01, 0.25, 1.214, 0.1, 0], slung: [0.03, -0.05, 0.17, 0.5, 0.15, -1.5] },
+  r75: { hip: [0, 0.01, 0], foot: [0, -0.03, -0.02], toe: 0, knee: 0.544, sling: [0.068, 0.05, 0.25, 0.209, 0.256, 0.36], slung: [0.03, -0.05, 0.17, 0.5, 0.15, -1.5] },
+  m72: { hip: [0, 0.01, 0], foot: [0.005, -0.035, -0.02], toe: 0, knee: 0.544, sling: [0.034, 0.09, 0.223, 0.578, 0.201, -0.318], slung: [0.03, -0.029, 0.17, 0.5, 0.15, -1.5] },
+  pillion: { hip: [0, 0.01, 0.03], foot: [0, 0, 0], toe: 0, knee: 0.4, sling: [0.008, 0.031, 0.29, 0.38, 0.1, -0.234], slung: [-0.054, 0.013, 0.17, 0.584, 0.15, -1.5] },
+  wla_sidecar: { hip: [-0.17, 0.008, 0.009], foot: [-0.005, 0.046, 0], toe: 0.028, knee: 0.399, sling: [-0.005, 0.038, 0.29, 0.296, 0.1, -0.12], slung: [0.009, -0.05, 0.17, 0.5, 0.15, -1.5], elbow: -0.2 },
+  r75_sidecar: { hip: [-0.04, 0, 0], foot: [-0.002, 0.057, -0.02], toe: -0.01, knee: 0.4, sling: [0.079, -0.026, 0.25, 0.932, 0.229, 0], slung: [0.03, -0.05, 0.17, 0.5, 0.15, -1.5], elbow: -0.2 },
+  m72_sidecar: { hip: [-0.081, 0.053, 0.037], foot: [0.053, 0.087, -0.035], toe: -0.077, knee: 0.374, sling: [0.079, -0.008, 0.232, 0.938, 0.256, 0], slung: [0.03, -0.05, 0.17, 0.5, 0.15, -1.5], elbow: -0.2 },
 };
 
 export const BIKES = {

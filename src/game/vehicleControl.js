@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import { clamp, damp, DEG, wrapAngle } from '../core/math.js';
 import { FLAG_SIGHT, RayHit } from '../physics/collision.js';
+import { seatTurn } from '../vehicles/carSeats.js';
 
 const BASE_SENS = 0.0022;
 const NATURAL_FOV = 31.6;
@@ -22,6 +23,9 @@ const _v3 = new THREE.Vector3();
 const _qh = new THREE.Quaternion();
 const _e2 = new THREE.Euler(0, 0, 0, 'YXZ');
 const _hit = new RayHit();
+// The camera this far from the middle of his head, the way he looks: 14 cm in
+// front of his eyes, clear of his face and helmet (m).
+const CLEAR = 0.224;
 
 export class VehicleController {
   constructor(player) {
@@ -69,10 +73,8 @@ export class VehicleController {
     this.idleLook = 0;
     this._heading = null;
     this._eyeLocal = null;
-    this._bikeT = null;
-    this.look.yaw = this.look.pitch = 0;
-    // On a bike he looks down the road over the lamp and front fender.
-    if (v.isBike) this.look.pitch = -0.3;
+    this._headT = null;
+    this._facing(v);
     this.view = 'third';
     this.sight = false;
     this.aimToggled = false;
@@ -81,6 +83,15 @@ export class VehicleController {
       v.aim.pitch = 0;
       v.layRange = null;
     }
+  }
+
+  // Where he looks as he sits down: ahead, or across the lorry from a bench down
+  // its side.
+  _facing(v) {
+    this.look.yaw = seatTurn(v, this.soldier.seat);
+    // On a bike he looks down the road over the lamp and front fender.
+    this.look.pitch = v.isBike ? -0.3 : 0;
+    this._eyeLocal = null;
   }
 
   frameInput(dt) {
@@ -147,7 +158,8 @@ export class VehicleController {
     } else {
       // Driver or passenger: look around.
       if (this.view === 'first') {
-        this.look.yaw = clamp(this.look.yaw - mx * sens, -2.1, 2.1);
+        const t = seatTurn(v, this.soldier.seat);
+        this.look.yaw = clamp(this.look.yaw - mx * sens, t - 2.1, t + 2.1);
         this.look.pitch = clamp(this.look.pitch - my * sens * inv, -1.0, 0.9);
       } else {
         this.orbit.yaw -= mx * sens;
@@ -228,6 +240,7 @@ export class VehicleController {
         if (s.seat === 0) v.driverInput(0, 0, true);
         if (v.switchSeat(s, to)) {
           this.view = 'third';
+          this._facing(v);
           this.player.hud?.flash(v.seats[to].name);
         }
       }
@@ -298,16 +311,15 @@ export class VehicleController {
     } else if (role === 'sidecarMg' && this.view === 'first' && v.mg) {
       // Behind the sidecar gun: from the gunner's eyes, looking along the bore.
       const dir = v.mgDir(new THREE.Vector3());
-      this._bikeEye(v, cam.position);
+      this._headEye(v, cam.position).addScaledVector(dir, CLEAR);
       lookAlong(cam, dir, up);
     } else if (this.view === 'first') {
       // Seat view: turn your head inside the vehicle. On a bike the head follows
       // the heading and the slope but stays nearer level than the leaning machine.
-      if (v.isBike) this._bikeEye(v, cam.position);
-      else v.seatPos(this.soldier.seat, cam.position, 'eye');
       const head = v.isBike ? _qh.setFromEuler(_e2.set(v.pitch, v.yaw, -v.lean * (v.rig ? 1 : 0.7), 'YXZ')) : v.body.quaternion;
       _q.setFromEuler(_e.set(this.look.pitch, this.look.yaw, 0, 'YXZ')).premultiply(head);
       cam.quaternion.copy(_q);
+      this._headEye(v, cam.position).addScaledVector(_v3.set(0, 0, -1).applyQuaternion(cam.quaternion), CLEAR);
       // A rider sees the lamp, bars and tank at the edge of his vision: a little
       // more of it on the screen than the usual field of view gives.
       if (v.isBike) fov += 10;
@@ -386,33 +398,24 @@ export class VehicleController {
     this.gunPoint.copy(from).addScaledVector(v.sightDir(_v2), from.distanceTo(this.aimPoint));
   }
 
-  // On a bike the eyes are in the rider's head, wherever leaning to the bars
-  // put it: last frame's head (the rider is posed after the camera), carried
-  // along with the machine; the seat's eye point until there is one.
-  _bikeEye(v, out) {
+  // The middle of his head, level with his eyes: of the drawn man's, wherever his
+  // seat or leaning to the bars put it. Last frame's head (he is posed after the
+  // camera), carried along with the machine; the seat's eye point until there is one. (The camera goes
+  // from there out the way he looks, as his eyes do when he turns his head, so
+  // that his own face is never in the way.)
+  _headEye(v, out) {
     const m = this.soldier.model;
-    const head = m?.eyeWorld || m?.bones?.[4];
-    const T = (this._bikeT ??= { p: new THREE.Vector3(), q: new THREE.Quaternion(), ok: false });
-    if (head && T.ok) {
-      // The eyes (as the soldier model last posed them, or above and in front
-      // of the top of the neck), the camera just clear of the face so the head
-      // itself never fills the view.
-      if (m.eyeWorld && m.aimDir) _v3.copy(m.eyeWorld).addScaledVector(m.aimDir, 0.14);
-      else {
-        head.getWorldPosition(_v3);
-        head.getWorldQuaternion(_qh);
-        _v3.add(_v.set(0, 0.08, -0.2).applyQuaternion(_qh));
-      }
-      this._eyeLocal = (this._eyeLocal || new THREE.Vector3()).copy(_v3).sub(T.p).applyQuaternion(_qh.copy(T.q).invert());
+    const T = (this._headT ??= { p: new THREE.Vector3(), q: new THREE.Quaternion(), ok: false });
+    if (m?.eyeWorld && T.ok) {
+      const e = (this._eyeLocal ||= new THREE.Vector3()).copy(m.eyeWorld).addScaledVector(m.aimDir, -0.084);
+      const right = _v3.set(0, 1, 0).applyQuaternion(T.q).cross(m.aimDir).normalize().negate();
+      e.addScaledVector(right, -0.032); // (that was his right eye)
+      e.sub(T.p).applyQuaternion(_qh.copy(T.q).invert());
     }
     T.p.copy(v.body.position);
     T.q.copy(v.body.quaternion);
-    T.ok = !!head;
-    if (!this._eyeLocal) {
-      // (First frame: the seat's eye point, moved clear of the face.)
-      v.seatPos(this.soldier.seat, out, 'eye');
-      return out.add(_v.set(-Math.sin(v.yaw) * 0.18, 0, -Math.cos(v.yaw) * 0.18));
-    }
+    T.ok = !!m?.eyeWorld;
+    if (!this._eyeLocal) return v.seatPos(this.soldier.seat, out, 'eye');
     return out.copy(this._eyeLocal).applyQuaternion(v.body.quaternion).add(v.body.position);
   }
 

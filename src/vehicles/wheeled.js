@@ -258,11 +258,17 @@ export class WheeledVehicle extends Vehicle {
       w.part.rotation.set(-w.angle, w.steerAngle, 0, 'YXZ');
     }
     const sw = this.model.parts?.steeringWheel;
-    if (sw) sw.rotation.z = -this.steer * 2.4;
+    // (About its own column, and only as far as a man's hands go round without letting go.)
+    if (sw) sw.quaternion.setFromAxisAngle(_col.fromArray(this.model.meta?.steeringAxis || UP_Z), -this.steer * WHEEL_LOCK);
     this.model.root.updateMatrixWorld(true);
     this.updateArmor();
   }
 }
+
+// How far the drawn steering wheel turns at full lock (rad).
+export const WHEEL_LOCK = 1.05;
+const _col = new THREE.Vector3(),
+  UP_Z = [0, 0, 1];
 
 function torqueMax(d) {
   return d._tmax || (d._tmax = Math.max(...d.engine.torque.map((p) => p[1])));

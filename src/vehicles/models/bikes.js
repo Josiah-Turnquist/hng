@@ -237,8 +237,10 @@ function saddle(b, { at, len = 0.27, w = 0.2, mat = 'leather', springs = true, s
   const full = [...plan, ...plan.slice(1).reverse().map(([px, pz]) => [-px, pz])];
   for (const [px, pz] of full) {
     const sag = 0.012 * (1 - (2 * Math.abs(px)) / w);
-    pts.push([x + px, y + 0.018 - sag * 0.4, z + pz]);
-    pts.push([x + px * 0.92, y - 0.02, z + pz * 0.97]);
+    // (The nose dips between his thighs.)
+    const dip = 0.022 * Math.min(1, Math.max(0, (-pz / len - 0.1) / 0.4));
+    pts.push([x + px, y + 0.018 - sag * 0.4 - dip, z + pz]);
+    pts.push([x + px * 0.92, y - 0.02 - dip * 0.5, z + pz * 0.97]);
   }
   b.convex({ points: pts, mat, crease: 0.9 });
   if (springs) {
@@ -894,11 +896,12 @@ function tank(b, S, P, htTop, seatPost, top) {
       for (const [t, w, hgt] of [
         [0, 0.07, 0.12],
         [0.2, 0.13, 0.17],
-        [0.6, 0.14, 0.18],
-        [1, 0.09, 0.12],
+        [0.5, 0.115, 0.18],
+        [1, 0.055, 0.12],
       ]) {
         const zz = z0 + t * len;
-        for (const [u, v] of roundRect(0, 0, w / 2, hgt / 2, 0.035)) pts.push([s * (0.075 + u * 0.9), top - 0.1 + v, zz]);
+        // (Slim toward the saddle, where his knees are.)
+        for (const [u, v] of roundRect(0, 0, w / 2, hgt / 2, Math.min(0.035, w * 0.4))) pts.push([s * (0.014 + w * 0.45 + u * 0.9), top - 0.1 + v, zz]);
       }
       b.convex({ points: pts, mat: P, crease: 0.7 });
       b.cylAxis({ axis: 'y', x: s * 0.08, y: top + 0.0, z: z0 + len * 0.25, len: 0.02, r: 0.03, mat: 'steel', seg: 12 });
@@ -913,15 +916,15 @@ function tank(b, S, P, htTop, seatPost, top) {
     const pts = [];
     for (const [t, w, hgt] of [
       [0, 0.16, 0.13],
-      [0.25, 0.28, 0.2],
-      [0.65, 0.3, 0.21],
-      [1, 0.2, 0.15],
+      [0.22, 0.27, 0.2],
+      [0.5, 0.24, 0.21],
+      [1, 0.12, 0.15],
     ]) {
       const zz = z0 + t * len;
-      for (const [u, v] of roundRect(0, 0, w / 2, hgt / 2, 0.05)) pts.push([u, top - 0.11 + v, zz]);
+      for (const [u, v] of roundRect(0, 0, w / 2, hgt / 2, Math.min(0.05, w * 0.4))) pts.push([u, top - 0.11 + v, zz]);
     }
     b.convex({ points: pts, mat: P, crease: 0.7 });
-    for (const s of [-1, 1]) b.box({ x: s * 0.15, y: top - 0.13, z: zc + 0.08, w: 0.012, h: 0.1, d: 0.14, r: 0.02, mat: 'rubber' }); // knee pads
+    for (const s of [-1, 1]) b.box({ x: s * 0.107, y: top - 0.13, z: z0 + len * 0.66, w: 0.012, h: 0.1, d: 0.14, r: 0.02, ry: s * Math.atan2(0.06, len * 0.5), mat: 'rubber' }); // knee pads, on the slim part
     if (S.tank === 'r75') {
       // The R 75's air filter housing on top of the tank, and the filler cap.
       b.cylAxis({ axis: 'y', x: 0, y: top + 0.03, z: zc - 0.02, len: 0.07, r: 0.085, mat: P, seg: 20 });
@@ -969,7 +972,7 @@ function sidecar(b, id, m) {
   const R = sc.wheelRadius;
   const xs = sc.track,
     zs = sc.z;
-  const bx = sc.bodyX;
+  const bx = sc.boatX ?? sc.bodyX;
   // Wheel.
   const items = spokedWheel({ R, tire: m.S.tire, rimR: m.S.rimR, spokes: m.S.spokes, flangeR: 0.045, hubW: 0.13, hubR: 0.04, drumR: D.brakes.side ? m.S.drum : 0, drumW: 0.045, tread: true, rimMat: id.startsWith('wla') ? 'black' : P, spokeMat: 'steel', hubMat: id.startsWith('wla') ? 'black' : 'alu', spokeR: 0.0022, rimW: 0.07 });
   b.part('wheelS', [xs, R, zs]).addAll(items, { x: xs, y: R, z: zs });
@@ -987,9 +990,9 @@ function sidecar(b, id, m) {
   const secs = [
     [0, 0.06, 0.1, 0.38],
     [0.08, 0.2, 0.2, 0.36],
-    [0.25, 0.29, 0.27, 0.32],
-    [0.55, 0.31, 0.3, 0.3],
-    [0.85, 0.3, 0.28, 0.31],
+    [0.25, 0.27, 0.27, 0.32],
+    [0.55, 0.275, 0.3, 0.3],
+    [0.85, 0.27, 0.28, 0.31],
     [1, 0.22, 0.22, 0.34],
   ];
   const pts = [];
@@ -1019,7 +1022,7 @@ function sidecar(b, id, m) {
   } else {
     b.box({ x: bx, y: 0.62, z: sc.tail - 0.1, w: 0.4, h: 0.16, d: 0.22, r: 0.02, mat: P });
   }
-  lamp(b, { at: [xs + 0.08, 0.75, sc.nose + 0.25], r: 0.035, depth: 0.04, mat: P }); // marker lamp
+  lamp(b, { at: [xs, 2 * R + 0.055, zs - 0.12], r: 0.035, depth: 0.04, mat: P }); // marker lamp, on the mudguard
   // Gun pedestal and the gun.
   const g = D.sidecarMg;
   const piv = g.pivot;
@@ -1037,8 +1040,9 @@ function sidecar(b, id, m) {
   b.box({ x: bx, y: 0.52, z: (sc.nose + sc.tail) / 2, w: 0.58, h: 0.5, d: len * 0.9, r: 0.12, mat: P });
   b.rod({ from: [0.05, 0.25, 0], to: [xs, R, 0], r: 0.03, mat: 'black', seg: 5 });
   b.body();
-  // Damage model: sheet steel body, the tire.
-  b.armor('sidecarBody', 'body', 1, [bx, 0.5, (sc.nose + sc.tail) / 2], [0, 0, len * 0.9], [0, 0.5, 0], [1, 0, 0]);
+  // Damage model: sheet steel body, the tire. (The plate that stops bullets is the
+  // game's, at bodyX; the boat is drawn at boatX, clear of its wheel.)
+  b.armor('sidecarBody', 'body', 1, [sc.bodyX, 0.5, (sc.nose + sc.tail) / 2], [0, 0, len * 0.9], [0, 0.5, 0], [1, 0, 0]);
   b.meta.armor[b.meta.armor.length - 1].half[0] = 0.3;
   b.armor('tireS', 'body', 4, [xs, R, zs], [0, 0, 2 * R], [0, 2 * R, 0], [1, 0, 0]);
   const a = b.meta.armor[b.meta.armor.length - 1];

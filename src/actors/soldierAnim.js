@@ -64,6 +64,7 @@ const KNEE_UP = 0.07; // the middle of a knee resting on the ground (m)
 const _q = new THREE.Quaternion(),
   _q2 = new THREE.Quaternion(),
   _q3 = new THREE.Quaternion(),
+  _qf = new THREE.Quaternion(),
   _v = new THREE.Vector3(),
   _v2 = new THREE.Vector3(),
   _v3 = new THREE.Vector3();
@@ -234,6 +235,8 @@ export class SoldierAnimator {
     dt = Math.min(Math.max(dt, 0), 0.1);
     this.time += dt;
     this.dtNow = dt;
+    this.sit = s.sit || null;
+    this.rider = null;
     const sm = this.sm;
     // (No man runs at more than TOP m/s: a speed above it is a mistake of
     // whoever worked it out, a jump taken for a move, and would fling his feet.)
@@ -829,12 +832,15 @@ export class SoldierAnimator {
     sm.stance = 0;
     sm.hipYaw = 0;
     this.prevYaw = s.yaw ?? 0;
+    this.sit = null;
+    this.rider = r;
     const info = this.info;
     info.prone = 0;
     info.crouch = 0;
     info.seated = sm.seated;
     info.kneel = 0;
     const style = r.style || 'motorcycle';
+    const how = r.how || PLAIN_RIDER;
     const pose = this.pose,
       mp = this.mp;
     pose.reset();
@@ -851,6 +857,18 @@ export class SoldierAnimator {
     hq.copy(qBody).multiply(qAxis(_q, AX, -tilt));
     // The hip joints' midpoint on the saddle point (the root).
     pose.hips.set(0, 0.025, 0).applyQuaternion(hq);
+    // With a foot put down at a stop he slides over toward it on the saddle,
+    // that hip lower, and reaches the ground with his toes if he must.
+    const D = (this.footDownK ||= [0, 0]);
+    for (let i = 0; i < 2; i++) D[i] = damp(D[i], (r.footDown || 0) === (i ? 1 : -1) && groundModel ? 1 : 0, 9, dt);
+    const over = D[1] - D[0];
+    if (Math.abs(over) > 1e-3) {
+      const gx = over > 0 ? 0.22 : -0.22;
+      const short = clamp(-groundModel(gx, -0.05) - LEG + 0.02, 0, 0.25) / 0.25; // (how far the ground is beyond a straight leg)
+      pose.hips.x += over * (0.02 + 0.03 * short);
+      pose.hips.y -= Math.abs(over) * 0.035 * short;
+      hq.premultiply(qAxis(_q, AZ, -over * 0.42 * short));
+    }
     // Back: lean toward the grips until they are within a comfortable reach.
     const breath = Math.sin(this.time * 1.6) * 0.008;
     const setLean = (l) => {
@@ -875,7 +893,7 @@ export class SoldierAnimator {
         else hi = lean;
         lean = (lo + hi) / 2;
       }
-      lean = clamp(lean, -0.2, 1.2);
+      lean = clamp(lean, style === 'sidecar' ? 0.02 : -0.2, 1.2); // (in the boat there is a seat back behind him)
     }
     setLean(lean);
     // Legs: the ball of the foot on the pedal (ankle behind and above it, the
@@ -890,23 +908,37 @@ export class SoldierAnimator {
       const down = (r.footDown || 0) === side;
       const t = this.ankleT[i];
       const fq = this.footQ[i];
-      if (down && groundModel) {
-        // Out to the side and a little forward, on the ground.
-        const gx = side * 0.3,
-          gz = -0.05;
-        t.set(gx, groundModel(gx, gz) + ANKLE_H, gz);
-        fq.setFromAxisAngle(AY, -side * 0.15);
-      } else if (has) {
+      const peg = (this._peg ||= [new THREE.Vector3(), new THREE.Vector3()])[i];
+      if (has && !down) {
         const pedal = r.pedal !== null && r.pedal !== undefined && style === 'bicycle';
         const ank = pedal ? 0.12 + 0.18 * Math.sin((r.pedal || 0) + (i ? Math.PI : 0)) : 0.0;
         t.copy(tgt).addScaledVector(fwd, pedal ? -0.1 : -0.04).addScaledVector(up, pedal ? 0.075 : 0.08);
-        fq.copy(qBody).multiply(qAxis(_q, AX, -ank));
-      } else {
+        fq.copy(qBody).multiply(qAxis(_q, AX, how.toe - ank));
+        peg.copy(t);
+      } else if (!down) {
         // Hanging free.
-        t.set(side * 0.16, -0.62, -0.12).applyQuaternion(qBody);
+        peg.copy(t.set(side * 0.16, -0.62, -0.12).applyQuaternion(qBody));
         fq.copy(qBody).multiply(qAxis(_q, AX, -0.5));
+      } else fq.copy(qBody);
+      if (D[i] > 1e-3 && groundModel) {
+        // Out to the side and a little forward, on the ground: flat, or on the
+        // ball of the foot with the heel up as far as his leg is short.
+        const gx = side * lerp(0.22, 0.28, smooth(0.95, 0.85, -groundModel(side * 0.25, -0.05))),
+          gz = -0.05,
+          gy = groundModel(gx, gz);
+        const hip = mp.p[i ? B.thighR : B.thighL];
+        let tip = 0;
+        for (let n = 0; n < 8; n++) {
+          _v3.set(gx, gy + ANKLE_H * Math.cos(tip) + 0.16 * Math.sin(tip), gz);
+          if (tip >= 1 || hip.distanceTo(_v3) < LEG * 0.99) break;
+          tip += 0.125;
+        }
+        const k = smooth(0, 1, D[i]);
+        if (down) t.copy(peg);
+        t.lerp(_v3, k);
+        fq.slerp(_qf.setFromAxisAngle(AY, -side * 0.15).multiply(qAxis(_q, AX, -tip)), k);
       }
-      this.kneePole[i].set(side * 0.25, 0.35, -1).applyQuaternion(qBody);
+      this.kneePole[i].set(side * how.knee, 0.35, -1).applyQuaternion(qBody);
       const th = i ? B.thighR : B.thighL;
       solveTwoBone(pose, mp, th, th + 1, t, this.kneePole[i]);
       setModelRotation(pose, mp, th + 2, fq);
@@ -917,8 +949,34 @@ export class SoldierAnimator {
     return pose;
   }
 
+  // A rider's own gun on his back, clear of him, the saddle and the man behind;
+  // and the elbows of a sidecar's gunner up over the edge of the boat
+  // (how: vehicles/bikeDefs.js RIDERS).
+  _riderArms(pose, arms, { sling: S0, slung: S1, elbow }) {
+    const mp = this.mp;
+    if (arms.holderOut === 'sling') {
+      const G = arms.G,
+        a = arms.info.anchors;
+      // (A short gun with its long magazine lies flat, the magazine to one side.)
+      const sling = S1 && (a.shoulder || a.gripR).z - a.muzzle.z < 1 ? S1 : S0;
+      G.q.setFromAxisAngle(AZ, -sling[3]).multiply(qAxis(_q, AX, Math.PI / 2 + sling[4])).multiply(qAxis(_q, AZ, sling[5])).premultiply(mp.q[B.chest]);
+      G.placeAnchor(a.trigger, _v.set(sling[0], sling[1], sling[2]).applyQuaternion(mp.q[B.chest]).add(mp.p[B.chest]));
+    }
+    if (elbow !== undefined)
+      for (let i = 0; i < 2; i++) {
+        const ua = i ? B.upperArmR : B.upperArmL;
+        _qf.copy(mp.q[ua + 2]);
+        solveTwoBone(pose, mp, ua, ua + 1, _v.copy(mp.p[ua + 2]), _v2.set(i ? 0.8 : -0.8, elbow, 0.35).applyQuaternion(mp.q[B.hips]));
+        setModelRotation(pose, mp, ua + 2, _qf);
+        mp.fk(pose, ua, ua + 2);
+      }
+  }
+
   // Sitting: the root is the seat point under the buttocks, feet 0.42 m below.
+  // (In a car's seat, as that seat has him: vehicles/carSeats.js. The root is
+  // then between his hip joints.)
   _seated(pose) {
+    if (this.sit) return this.sit.body(this, pose);
     pose.reset();
     pose.hips.set(0, 0.11, 0.03);
     // (Each sits his own way: more or less slumped, his knees and feet apart or
@@ -1057,7 +1115,10 @@ export class SoldierAnimator {
         mp.fk(pose, B.head, B.head);
       }
     }
+    if (this.sit) this.sit.armsTo(this, pose, sm.seated); // (his hands where the seat has them)
+    else if (this.rider?.how && this.rider.arms) this._riderArms(pose, this.rider.arms, this.rider.how);
   }
 }
+const PLAIN_RIDER = { toe: 0, knee: 0.25 };
 const EYE_BIND = new THREE.Vector3(0.032, 1.648, -0.084);
 const EYE_ABOVE = new THREE.Vector3(0, 0.012, 0);
