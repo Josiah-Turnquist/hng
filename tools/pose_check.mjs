@@ -251,8 +251,8 @@ export function wrist(mp, fore, hand) {
   _r.multiply(_t.invert());
   return { bend: 2 * Math.acos(Math.min(1, Math.abs(_r.w))) * DEG, twist: twist > 180 ? 360 - twist : twist };
 }
-const bendAt = (mp, a, b, c) => 180 - _p.copy(mp.p[a]).sub(mp.p[b]).angleTo(_p2.copy(mp.p[c]).sub(mp.p[b])) * DEG;
-const WRIST = 75,
+export const bendAt = (mp, a, b, c) => 180 - _p.copy(mp.p[a]).sub(mp.p[b]).angleTo(_p2.copy(mp.p[c]).sub(mp.p[b])) * DEG;
+export const WRIST = 75,
   ELBOW = 152,
   TWIST = 150,
   OFF = 0.01;

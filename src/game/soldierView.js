@@ -7,7 +7,9 @@ import { SoldierModel, OUTFIT_TOOK, Took, LODS } from '../actors/soldierModel.js
 import { roleOf, carryOf, carryKey } from '../actors/soldierKit.js';
 import { buildGun, gunLodForDistance, MODELS } from '../weapons/models/index.js';
 import { makeGunMaterials } from '../weapons/models/kit.js';
-import { doingOf, poseOf, REPAIR, RELOAD } from '../net/doing.js';
+import { doingOf, poseOf, watchHits, struck, REPAIR, RELOAD, THROW } from '../net/doing.js';
+import { flinch } from '../actors/soldierFlinch.js';
+import { hasGrenade } from './throwing.js';
 import { setSoldierShade } from '../actors/soldierMaterials.js';
 import { ShaderChunk } from 'three';
 import { addPatch, after } from '../render/materialPatch.js';
@@ -108,6 +110,7 @@ export function attachSoldierModel(game, s) {
   model.setGround((x, z) => hf.getHeight(x, z));
   game.world.add(model.root);
   s.model = model;
+  watchHits(game);
   footShade(game.world); // (made before the battle starts, with everything else)
   s.view = { gunId: null, gunLod: 1, guns: new Map(), recoil: 0, lod: model.lod, deathSeen: false, ride: {}, carryT: 0, carryKey: carryKey(model.carry), whole: !running, d: Infinity };
   setSoldierWeapon(game, s);
@@ -141,6 +144,8 @@ function builtGun(game, id, lod) {
   return gun;
 }
 
+const throws = (s) => (s.puppet ? s.doing?.kind === THROW : !!s.throwing);
+
 // Put the soldier's current weapon in its hands. Guns are built once per soldier
 // and level of detail (copies share their geometry); dist (m from the camera)
 // picks the detail: the lighter gun beyond GUN_LOD2_DISTANCE, with a 10% band
@@ -148,7 +153,8 @@ function builtGun(game, id, lod) {
 export function setSoldierWeapon(game, s, dist = 0) {
   const m = s.model;
   if (!m) return;
-  const w = s.weapon;
+  // (His last grenade thrown, his hand is empty until he takes something else in it.)
+  const w = s.weapon?.def.type === 'grenade' && !hasGrenade(s.weapon) && !throws(s) ? null : s.weapon;
   // (Its model as fitted: a scope upgrade puts the rifle in its mount with the scope on it, as in his own hands.)
   const id = w ? modelOf(w) : null;
   const lod = gunLodForDistance(s.view.gunLod === 2 ? dist * 1.1 : dist / 1.1);
@@ -222,6 +228,8 @@ function footShade(world) {
 export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   const m = s.model;
   if (!m) return;
+  const hit = s.struck ?? null;
+  s.struck = null;
   const b = s.body;
   // Getting in and out, and killed in his seat (until he is out of it he is posed
   // as if he still sat there).
@@ -326,7 +334,8 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   st.actionT = 0;
   let doing = s.puppet ? s.doing : doingOf(s, _doing);
   // (Sitting down with a reload or the bolt half done, he does not go on with it
-  // before he is out again: his hands are not held up at it all the way.)
+  // before he is out again: his hands are not held up at it all the way. As
+  // doingOf has it; another man online is seen in his seat a moment before that comes.)
   if (v && doing?.kind >= RELOAD) doing = null;
   if (v && seat === 0 && !st.ride && !(doing?.kind <= REPAIR)) st.action = 'use'; // (at the wheel, unless he sees to a wound)
   else if (doing) poseOf(doing, st);
@@ -365,7 +374,8 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   // A fired launcher's tube stays empty until it's reloaded.
   const gun = s.view.guns.get(s.view.gunId);
   if (gun && (gun.parts.rocket || gun.parts.warhead)) {
-    const empty = w?.def.type === 'launcher' && w.loaded === 0 && w.state !== 'reloading';
+    const loading = s.puppet ? s.doing?.kind === RELOAD : w?.state === 'reloading';
+    const empty = w?.def.type === 'launcher' && w.loaded === 0 && !loading;
     for (const r of [gun.parts.rocket, gun.parts.warhead]) if (r) r.visible = !empty;
   }
   const [d0, d1] = lodDistances(game);
@@ -377,6 +387,7 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
     s.view.lod = lod;
     m.setLod(lod);
   }
+  if (hit !== null && alive) flinch(m, struck(hit));
   m.update(dt, st);
   if (!hidden) footShade(game.world).add(v ? null : s, d);
   // His gun was dropped (it lies on the ground as a pickup): not in the dead hands.

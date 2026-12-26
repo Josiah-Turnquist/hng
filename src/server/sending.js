@@ -29,7 +29,8 @@
 // and his browser puts that soldier away until a row for him comes again.
 //
 // What the soldiers he is sent are doing with their hands (a reload, a throw)
-// goes with it, for those near enough to be seen at it: net/doing.js.
+// goes with it, for those near enough to be seen at it, and that one of them was
+// hit (an enemy only when he is in plain sight at that moment): net/doing.js.
 //
 //   const sending = new Sending(game, { sendAll })   // sendAll: everyone sent every soldier (SEND_ALL=1)
 //   sending.step(soldiers)                          // each step: the players' soldiers (the sight checks)
@@ -38,7 +39,7 @@
 //                                                   // and again when he joins or comes back
 //   sending.rays                                    // rays cast so far (for the measuring tool)
 import { soldierRow, vehicleRows, pointRows, clockOf } from '../net/protocol.js';
-import { Doings } from '../net/doing.js';
+import { Doings, watchHits } from '../net/doing.js';
 import { FLAG_SIGHT, RayHit } from '../physics/collision.js';
 import * as THREE from 'three';
 
@@ -65,6 +66,9 @@ export class Sending {
     this.sendAll = sendAll;
     this.sight = sendAll ? null : new Sight(game);
     this.doings = new Doings();
+    watchHits(game);
+    // (A man hit: his own side is told, and an enemy who has him in plain sight.)
+    this.sees = (me, x) => x.team === me.team || !this.sight || this.sight.inSight(me, x);
   }
 
   get rays() {
@@ -105,7 +109,10 @@ export class Sending {
   textFor(memory, me, ack) {
     const fresh = !memory.rows;
     const sentRows = (memory.rows ??= new Map());
-    if (fresh) memory.doing = new Map();
+    if (fresh) {
+      memory.doing = new Map();
+      memory.spent = new Map();
+    }
     const out = [];
     const away = [];
     for (const r of this.rows) {
@@ -124,9 +131,10 @@ export class Sending {
     for (const id of sentRows.keys())
       if (!this.ids.has(id)) {
         sentRows.delete(id);
+        memory.spent.delete(id);
         away.push(id);
       }
-    const doing = this.doings.textFor(memory.doing, me, sentRows);
+    const doing = [this.doings.textFor(memory.doing, me, sentRows), this.doings.spentFor(memory.spent, me, sentRows), this.doings.hitsFor(me, sentRows, this.sees)].filter(Boolean).join(',');
     const hurt = this.hurt.get(me.id);
     const events = hurt ? [this.commonText, JSON.stringify(hurt).slice(1, -1)].filter(Boolean).join(',') : this.commonText;
     const points = fresh || memory.points !== this.points ? `,"p":${(memory.points = this.points)}` : '';
@@ -228,6 +236,12 @@ export class Sight {
     else if (!yes) yes = p.seenUntil > now || now - p.checked > STALE;
     p.sent = yes;
     return yes;
+  }
+
+  // Is there a clear line from s to the enemy e, this moment?
+  inSight(s, e) {
+    const view = s.alive && this.views.get(s);
+    return !!view && this._look(s, this._pair(view, e), e);
   }
 
   // The lines from where s may look to where e may be: clear, and he is seen.

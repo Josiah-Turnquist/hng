@@ -390,6 +390,7 @@ export class SoldierModel {
     this.applyPose();
     this._placeGun(holder);
     this._outputs();
+    this.flinch?.lay(this, dt, s); // (hit a moment ago: soldierFlinch.js, on the drawn bones only)
   }
 
   _startRagdoll(s) {

@@ -6,7 +6,7 @@
 //   of a second, as the connection allows), gliding between snapshots rather
 //   than jumping, and carried on a moment when one is late (shown.js). What
 //   they do with their hands (a reload, a throw, a bandage) is played from the
-//   moment the server says it began (doing.js).
+//   moment the server says it began (doing.js), and one who is hit flinches.
 // - The player's own soldier moves at once from his keys, run by the same
 //   controls as offline, and is quietly corrected when the server saw him
 //   somewhere else (compared at the input the server last used). So does the
@@ -38,7 +38,7 @@ import { ACTION_LIST, encodeInput, readSnapshot, ammoOf, applyVehicleState, read
 import { badgeValue } from '../game/badges.js';
 import { token } from './auth.js';
 import { Shown, MIN_DELAY } from './shown.js';
-import { Seen } from './doing.js';
+import { Seen, setSpent, hitCode, GRAZE } from './doing.js';
 import { ListReader } from './shared.js';
 import { Soldier } from '../game/soldier.js';
 import { attachSoldierModel, removeSoldierModel } from '../game/soldierView.js';
@@ -291,7 +291,7 @@ export class OnlineBattle {
     for (const [id, s] of this.puppets) {
       if (seen.has(id)) continue;
       this.puppets.delete(id);
-      this.seen.of.delete(id);
+      this.seen.forget(id);
       g.soldiers.splice(g.soldiers.indexOf(s), 1);
       removeSoldierModel(s);
     }
@@ -723,6 +723,10 @@ export class OnlineBattle {
       if (!s.alive) s.deathTime += dt;
       // What he is doing with his hands, from the moment he began it.
       s.doing = this.seen.at(s.id, this.shown.clock, this.shown.clock + this.shown.delay, (s._doing ??= {}));
+      // Hit just now, and what he has used up (an empty launcher, his last grenade).
+      const how = this.seen.struck(s.id);
+      if (how != null && s.alive) s.struck = how;
+      setSpent(s, this.seen.spent.get(s.id));
       const v = nb.vehicle ? this.vehicles.get(nb.vehicle) : null;
       s.vehicle = v || null;
       s.seat = v ? nb.seat : -1;
@@ -905,6 +909,8 @@ export class OnlineBattle {
         const [, who, amount, x, z] = e;
         if (who !== this.me.id || !this.me.alive) continue;
         g.hurt?.(amount);
+        // (Seen on his own body from outside a car, as offline.)
+        if (x != null && z != null && amount >= GRAZE && this.me.model) this.me.struck = hitCode(this.me.body.x - x / 100, this.me.body.z - z / 100);
         if (x != null && z != null) g.hud?.shotFrom?.(x / 100, z / 100, 'hit', amount / 40);
       } else if (e[0] === 'x') {
         const [, x, y, z, size] = e;

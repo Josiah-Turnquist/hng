@@ -102,8 +102,11 @@ async function measure(players) {
     if (measuring) for (const x of texts) count(ways.before, x);
 
     // Only those who changed, then only those he could know about too.
+    // (Each takes note of the men hit since its last: net/doing.js.)
+    const hits = g.soldiers.map((x) => x.struck);
     for (const k of ['changed', 'known']) {
       const w = ways[k];
+      g.soldiers.forEach((x, i) => (x.struck = hits[i]));
       t = performance.now();
       w.sending.begin(tick, { events: ev, sent: w.sent, full });
       const out = viewers.map((s, i) => w.sending.textFor(w.memory[i], s, i));
@@ -115,6 +118,7 @@ async function measure(players) {
           const part = /,"d":\[.*?\](?=,"v")/.exec(x)?.[0];
           if (!part) continue;
           doing.bytes += part.length;
+          for (const [, kind] of part.matchAll(/\[\d+,(9|10),\d+\]/g)) doing[kind] = (doing[kind] || 0) + 1;
           doing.deflated += zlib.deflateRawSync(x).length - zlib.deflateRawSync(x.replace(part, '')).length;
         }
     }
@@ -127,7 +131,7 @@ async function measure(players) {
   console.log(`    before:                           ${each(ways.before).join(' / ')}`);
   console.log(`    only who changed (part B):        ${each(ways.changed).join(' / ')}`);
   console.log(`    and only whom he knows (part C):  ${each(ways.known).join(' / ')}`);
-  console.log(`      of it what others do with their hands, bytes a second: ${(doing.bytes / players / MEASURE).toFixed(1)} / ${(doing.deflated / players / MEASURE).toFixed(1)}`);
+  console.log(`      of it what others do with their hands, bytes a second: ${(doing.bytes / players / MEASURE).toFixed(1)} / ${(doing.deflated / players / MEASURE).toFixed(1)} (men seen hit ${((doing[9] || 0) / players / MEASURE).toFixed(2)} a second, used up ${((doing[10] || 0) / players / MEASURE).toFixed(2)})`);
   const base = stepMs / steps;
   console.log('  a step, thousandths of a second (the battle itself, then with the sending):');
   console.log(`    the battle alone:  ${base.toFixed(2)}`);

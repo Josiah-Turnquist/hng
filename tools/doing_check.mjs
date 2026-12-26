@@ -4,7 +4,10 @@
 // real browser side (src/net/online.js, src/game/soldierView.js) with nothing
 // drawn. For each it says whether Able's Baker does the same, how long after
 // the server's he starts, how much longer or shorter he is at it, and how far
-// the two ever are apart (once that delay is taken off).
+// the two ever are apart (once that delay is taken off). And what else shows on
+// him: that he flinches when he is hit, that a launcher he has fired is empty,
+// that his hand is after his last grenade, and that a reload he had begun stops
+// as he gets into a car.
 //
 //   node tools/doing_check.mjs
 import * as THREE from 'three';
@@ -23,10 +26,11 @@ const TICK = 1 / 60;
 
 // A model that only notes what it is told to do.
 function fakeModel(s) {
-  const model = { root: new THREE.Object3D(), mp: { p: new Proxy({}, { get: () => CAM }) }, skeleton: { bones: [], boneMatrices: new Float32Array(64), update() {} }, pose: { q: [], hips: new THREE.Vector3() }, anim: { _glance: () => 0 }, gun: null, saw: { action: null, t: 0 }, setLod() {}, setCarry() {}, setWeapon() {}, update(dt, st) { this.saw = { action: st.action, t: st.actionT }; } };
+  const model = { root: new THREE.Object3D(), mp: { p: new Proxy({}, { get: () => CAM }) }, skeleton: { bones: [], boneMatrices: new Float32Array(64), update() {} }, pose: { q: [], hips: new THREE.Vector3() }, anim: { _glance: () => 0 }, gun: null, hand: null, saw: { action: null, t: 0 }, setLod() {}, setCarry(c) { this.gear = c; }, setWeapon(gun) { this.hand = gun; }, update(dt, st) { this.saw = { action: st.action, t: st.actionT }; } };
   s.model = model;
-  // (Every gun counts as built.)
-  s.view = { gunId: null, gunLod: 1, guns: { get: () => ({ parts: {}, root: model.root }), set() {} }, recoil: 0, lod: 0, ride: {}, carryT: 1e9, carryKey: '' };
+  // (Every gun counts as built, and has a rocket in it that shows or doesn't.)
+  const gun = { parts: { rocket: { visible: true } }, root: model.root };
+  s.view = { gunId: null, gunLod: 1, guns: { get: (id) => (id ? gun : undefined), set() {} }, recoil: 0, lod: 0, ride: {}, carryT: 1e9, carryKey: '' };
 }
 
 const CAM = new THREE.Vector3();
@@ -35,8 +39,10 @@ export function sawDoing(game, s) {
   if (!s.model) fakeModel(s);
   game.camera ??= { fov: 70 };
   s.model.saw = { action: null, t: 0 };
+  s.model.flinch = null;
   updateSoldierView(game, s, TICK, CAM.set(s.body.x, s.body.y, s.body.z + 5), false);
-  return { ...s.model.saw, gun: s.weapon?.def.id };
+  // hand: what is in his hand, or null; rocket: is one seen in it; flinch: he was hit, just now.
+  return { ...s.model.saw, gun: s.weapon?.def.id, hand: s.model.hand && s.weapon?.def.id, rocket: s.model.hand?.parts.rocket.visible, flinch: s.model.flinch?.to.join() ?? null };
 }
 
 // The room, Baker (client 'B', driven by his keys) and the watchers' browsers.
@@ -136,6 +142,83 @@ export async function scene({ vehicles = false, dist = 20 } = {}) {
   return s;
 }
 
+// Baker hit in a part of him by a shot that goes the way x, z (he is hurt, no more).
+export function hurt(s, part, x, z, by = s.able.mine, amount = 5) {
+  s.baker.health = 100;
+  s.baker.lastHitDir = { x: -x, z: -z };
+  Soldier.prototype.damage.call(s.baker, amount, { kind: 'bullet', part, attacker: by });
+}
+
+// What a browser watching sees of it: [the step he flinches at, how, how many times] (or null).
+// (On the server itself nobody looks: a hit is taken note of once, by who is told of it.)
+export function flinches(s, watcher = s.able, seconds = 0.3) {
+  const seen = [];
+  s.run(seconds, () => seen.push(watcher.sees(s.baker).flinch));
+  const i = seen.findIndex(Boolean);
+  return i < 0 ? null : { late: (i + 1) * TICK, how: seen[i], times: seen.filter(Boolean).length };
+}
+
+// The longest the two differ in one thing (s).
+export function differ({ real, shown }, of) {
+  let most = 0;
+  for (let i = 0, n = 0; i < real.length; i++) most = Math.max(most, (n = of(real[i]) === of(shown[i]) ? 0 : n + 1));
+  return most * TICK;
+}
+
+// A launcher fired and then loaded again (key: also the reload stopped halfway, and begun again).
+export function fireLauncher(s, id = 'panzerschreck') {
+  s.give(1, id);
+  s.press('slot1');
+  s.run(1);
+  s.press('slot2');
+  s.run(1.5);
+  s.held = ['aim'];
+  s.run(1);
+  const z = record(s, 0.1);
+  s.press('fire');
+  const a = record(s, 0.5);
+  s.held = [];
+  const b = record(s, 0.7);
+  s.press('reload');
+  const c = record(s, 1);
+  s.press('reload');
+  const d = record(s, 1);
+  s.press('reload');
+  const e = record(s, 9);
+  return { real: [z, a, b, c, d, e].flatMap((x) => x.real), shown: [z, a, b, c, d, e].flatMap((x) => x.shown) };
+}
+
+// The last grenade thrown.
+export function lastGrenade(s) {
+  s.press('slot1');
+  s.run(0.5);
+  const w = s.baker.weapons[2];
+  w.fill();
+  w.spareMags = [];
+  s.press('slot3');
+  s.run(1.2);
+  s.press('fire');
+  return record(s, 2);
+}
+
+// Into a car with a reload half done, a while in it, and out again.
+export function reloadIntoCar(s, id, change) {
+  s.give(0, id);
+  s.press('slot2');
+  s.run(0.2);
+  s.press('slot1');
+  s.run(1.2);
+  Object.assign(s.baker.weapon, change);
+  s.press('reload');
+  const a = record(s, 0.8);
+  s.press('use');
+  const b = record(s, 3);
+  const inIt = !!s.baker.vehicle;
+  s.press('use');
+  const c = record(s, 2.5);
+  return { inIt, out: !s.baker.vehicle, seat: b, real: [a, b, c].flatMap((x) => x.real), shown: [a, b, c].flatMap((x) => x.shown) };
+}
+
 // Baker's hands and Able's view of them, step by step, while do() is acted out.
 export function record(s, seconds) {
   const real = [],
@@ -226,5 +309,31 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const a = real.findIndex((x) => x.gun === 'mp40'),
     b = shown.findIndex((x) => x.gun === 'mp40');
   console.log(`${'change weapon'.padEnd(34)} ${b < 0 ? 'NO' : `yes        ${ms((b - a) * TICK)}`}`);
+  // And what else shows on him.
+  const row = (what, seen, note) => console.log(`${what.padEnd(34)} ${seen ? 'yes' : 'NO '}   ${note}`);
+  const secs = (t) => `${Math.round(t * 1000)} ms`;
+  s.press('slot1');
+  s.run(1);
+  for (const [part, x, z] of [['chest', 0, 1], ['upperArmL', 1, 0], ['thighR', 0, -1], ['head', -1, 0]]) {
+    hurt(s, part, x, z);
+    const r = flinches(s);
+    row(`hit (${part})`, r, r ? `${secs(r.late)} after` : '');
+  }
+  for (const id of ['panzerschreck', 'panzerfaust60', 'bazooka_m1a1']) {
+    const r = fireLauncher(s, id);
+    const at = (l) => l.findIndex((v) => v.rocket === false);
+    row(`${id} fired`, at(r.shown) >= 0, `empty ${secs((at(r.shown) - at(r.real)) * TICK)} after; never different for more than ${secs(differ(r, (v) => v.rocket))}`);
+  }
+  const g = lastGrenade(s);
+  const again = g.shown.findIndex((v, i) => i > 0 && !v.action && g.shown[i - 1].action === 'throw');
+  row('last grenade thrown', !g.shown.slice(again).some((v) => v.hand?.match(/grenade|granate|rgd/)), `(none in his hand after it) ${[...new Set(g.shown.slice(again).map((v) => v.hand))].join(', ')}`);
+  s.room.close();
+  const v = await scene({ vehicles: true });
+  v.g.spawnVehicle('willys_mb', v.at.x + 1.6, v.at.z, 0);
+  for (const [id, change] of [['mp40', { mag: 5 }], ['kar98k', { mag: 1 }], ['mosin_9130', { mag: 0, chambered: false }]]) {
+    v.put(v.baker, v.at.x, v.at.z);
+    const r = reloadIntoCar(v, id, change);
+    row(`${id} reload, into a car`, r.inIt && !r.seat.shown.slice(15).some((x) => x.action === 'reload'), `${r.inIt ? '' : 'NOT IN IT '}never different for more than ${secs(differ(r, (x) => x.action))}`);
+  }
   process.exit(0);
 }

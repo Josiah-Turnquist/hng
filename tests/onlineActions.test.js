@@ -3,10 +3,12 @@
 // moment he does it and for as long as he does; from the middle, for one who
 // comes back or comes near in the middle of it; stopped when he stops; told
 // only to those near enough to see; and told by the server, not by a browser.
+// And what else shows on him: that he is hit, that his launcher is empty, that
+// his last grenade is gone, and that getting into a car stops a reload.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { scene, record, spell, act, sawDoing, ACTS } from '../tools/doing_check.mjs';
-import { Doings, Seen, magnification, doingOf, SEEN_WITHIN, RELOAD, REPAIR, THROW, BOLT } from '../src/net/doing.js';
+import { scene, record, spell, act, sawDoing, hurt, flinches, differ, fireLauncher, lastGrenade, reloadIntoCar, ACTS } from '../tools/doing_check.mjs';
+import { Doings, Seen, magnification, doingOf, struck, setSpent, SEEN_WITHIN, RELOAD, REPAIR, THROW, BOLT, HIT, SPENT } from '../src/net/doing.js';
 import { Weapon } from '../src/weapons/weapon.js';
 import { WEAPONS } from '../src/weapons/defs.js';
 import { readSnapshot, encodeInput } from '../src/net/protocol.js';
@@ -228,17 +230,144 @@ test('back after a dropped connection, he sees the reload already under way', ()
   assert.equal(sees(), null);
 });
 
+test('a man hit is seen to flinch, once, the way he was hit; an enemy only by who has him in sight', async () => {
+  quiet();
+  const { sending } = s.room;
+  const hows = new Set();
+  for (const [part, x, z] of [['chest', 0, 1], ['upperArmL', 1, 0], ['thighR', 0, -1], ['head', -1, 0]]) {
+    hurt(s, part, x, z);
+    const r = flinches(s);
+    assert.ok(r, `${part}: seen`);
+    assert.equal(r.times, 1);
+    assert.ok(r.late <= 0.07, `${r.late} s after`);
+    hows.add(r.how);
+  }
+  assert.equal(hows.size, 4, 'each its own');
+  // A scratch, and a fall: no.
+  hurt(s, 'chest', 0, 1, s.able.mine, 0.5);
+  assert.equal(flinches(s), null);
+  // Behind a wall, near enough to be sent: his row is, that he is hurt is not.
+  const clear = sending.sight._clear;
+  sending.sight._clear = () => false;
+  hurt(s, 'chest', 0, 1);
+  const told = s.bytes.doing;
+  assert.equal(flinches(s), null);
+  assert.equal(s.bytes.doing, told);
+  assert.ok(!s.able.cli.online.puppets.get(s.baker.id).hidden);
+  // (One of his own side is told, as he is of his health.)
+  const team = s.baker.team;
+  s.baker.team = s.able.mine.team;
+  hurt(s, 'chest', 0, 1);
+  assert.ok(flinches(s));
+  s.baker.team = team;
+  sending.sight._clear = clear;
+  // Too far off to be seen at it, and inside a tank.
+  s.put(s.able.mine, s.at.x + SEEN_WITHIN + 40, s.at.z);
+  s.run(0.5);
+  hurt(s, 'chest', 0, 1);
+  assert.equal(flinches(s), null);
+  quiet();
+  s.baker.vehicle = { id: 999, def: { kind: 'tracked' }, seats: [{}], occupants: [] };
+  s.baker.struck = 5;
+  sending.doings.look(s.g.soldiers, s.g.time);
+  assert.equal(sending.doings.hits.length, 0);
+  s.baker.vehicle = null;
+  // Killed by it: he falls, no flinch.
+  hurt(s, 'chest', 0, 1, s.able.mine, 500);
+  assert.equal(flinches(s), null);
+  assert.ok(!s.baker.alive);
+  quiet();
+});
+
+test('a launcher fired is seen empty, until he has loaded it again', () => {
+  for (const id of ['panzerschreck', 'panzerfaust60', 'bazooka_m1a1']) {
+    quiet();
+    const r = fireLauncher(s, id);
+    assert.ok(r.real[0].rocket && r.shown[0].rocket, `${id}: loaded`);
+    assert.ok(r.real[60].rocket === false && r.shown[60].rocket === false, `${id}: fired`);
+    // (A Panzerfaust is fired once.)
+    const again = !!WEAPONS[id].reserve;
+    assert.deepEqual([r.real.at(-1).rocket, r.shown.at(-1).rocket], [again, again], `${id}: loaded again`);
+    assert.ok(differ(r, (x) => x.rocket) < 0.12, `${id}: ${differ(r, (x) => x.rocket)} s different`);
+  }
+});
+
+test('his last grenade thrown, his hand is empty and none hang on him; back in, he has them again', () => {
+  quiet();
+  const on = () => s.able.cli.online.puppets.get(s.baker.id);
+  const isGrenade = (x) => WEAPONS[x.hand]?.type === 'grenade';
+  const r = lastGrenade(s);
+  assert.ok(r.shown.some((x) => x.action === 'throw' && isGrenade(x)));
+  const after = r.shown.findLastIndex((x) => x.action === 'throw') + 1;
+  assert.ok(after > 0 && after < r.shown.length - 5);
+  assert.ok(!r.shown.slice(after).some(isGrenade), 'none in his hand after it');
+  on().view.carryT = 0;
+  s.run(0.1);
+  sawDoing(s.able.cli, on());
+  assert.equal(!!on().model.gear.grenades, false);
+  // One he has yet: in his hand again.
+  s.baker.weapons[2].fill();
+  s.press('slot3');
+  s.run(1.2);
+  assert.ok(isGrenade(s.able.sees(s.baker)));
+  // The last one again, killed, and back in with his loadout.
+  lastGrenade(s);
+  s.baker.die({ kind: 'test' });
+  s.run(0.3);
+  quiet();
+  assert.equal(on().weapons[2].loaded > 0, true);
+});
+
+test('who comes back sees at once what is used up; told once', () => {
+  quiet();
+  s.baker.weapons[2].spareMags = [];
+  s.baker.weapons[2].chambered = false;
+  s.run(0.2);
+  const told = s.bytes.doing;
+  s.run(1);
+  assert.equal(s.bytes.doing, told);
+  const box = [];
+  const was = s.boxes.get('A');
+  s.room.gone('A');
+  s.boxes.set('A', (m) => box.push(m));
+  s.room.rejoin('A', 'A');
+  s.run(0.1);
+  assert.ok(box.some((m) => m.d?.some((r) => r[0] === s.baker.id && r[1] === SPENT && r[2] === 2)));
+  for (const m of box) was(m);
+  s.boxes.set('A', was);
+  s.baker.weapons[2].fill();
+  s.run(0.2);
+  assert.equal(s.able.cli.online.seen.spent.get(s.baker.id), 0);
+});
+
+test('into a car with a reload half done: it stops, for him and for who watches', () => {
+  quiet();
+  s.g.pickups.list.length = 0; // (or he would pick his old gun up instead)
+  s.g.spawnVehicle('willys_mb', s.at.x + 1.6, s.at.z, 0);
+  for (const [id, change, goesOn] of [['mp40', { mag: 5 }, false], ['kar98k', { mag: 1 }, true]]) {
+    s.put(s.baker, s.at.x, s.at.z);
+    const r = reloadIntoCar(s, id, change);
+    assert.deepEqual([r.inIt, r.out], [true, true], `${id}: in it, and out`);
+    assert.ok(differ(r, (x) => x.action) < 0.12, `${id}: ${differ(r, (x) => x.action)} s different`);
+    for (const x of [...r.seat.real.slice(2), ...r.seat.shown.slice(10)]) assert.notEqual(x.action, 'reload', `${id}: not at it in his seat`);
+    // (A magazine half changed is put off, as when he puts the gun away; an open bolt is closed once he is out.)
+    const outside = (l) => l.slice(-150).some((x) => x.action === 'reload');
+    assert.deepEqual([outside(r.real), outside(r.shown)], [goesOn, goesOn], id);
+  }
+});
+
 test('a browser cannot make a man seem to do anything', () => {
   quiet();
   rifle();
   const told = s.bytes.doing;
-  for (const d of [[[s.baker.id, RELOAD, 0, 300]], [[s.able.mine.id, BOLT, 0, 100]]]) {
-    s.room.input('B', { k: 'i', q: 1e6, h: [], p: [], l: [0, 0], w: 0, d, action: 'reload', doing: d });
+  for (const d of [[[s.baker.id, RELOAD, 0, 300]], [[s.able.mine.id, BOLT, 0, 100]], [[s.baker.id, HIT, 20], [s.baker.id, SPENT, 3]]]) {
+    s.room.input('B', { k: 'i', q: 1e6, h: [], p: [], l: [0, 0], w: 0, d, action: 'reload', doing: d, struck: 20, hits: d, spent: 3 });
     s.room.input('B', { k: 's', d });
   }
   const { real, shown } = record(s, 1);
   assert.equal(spell(real, 'reload'), null);
-  assert.ok(shown.every((x) => x.action === null));
+  assert.ok(shown.every((x) => x.action === null && x.flinch === null));
+  assert.equal(s.able.cli.online.seen.spent.get(s.baker.id) || 0, 0);
   assert.equal(s.bytes.doing, told);
 });
 
@@ -259,6 +388,20 @@ test('nonsense in the message is passed over; one told late is not begun again',
   assert.equal(seen.at(7, 12, 12.1).kind, REPAIR);
   snap(13, undefined, { h: [7] });
   assert.equal(seen.at(7, 13, 13.1), null);
+  // Hit, or something used up: only what makes sense, and what he is at goes on.
+  snap(13, [[7, RELOAD, 0, 100], [7, HIT, 20], [8, HIT, 112], [8, HIT, -1], [8, HIT, 1.5], [8, HIT], [8, SPENT, 4], [8, SPENT, 'x']]);
+  assert.deepEqual([...seen.hits], [[7, 20], [8, 0]]);
+  assert.equal(seen.spent.size, 0);
+  assert.deepEqual([seen.struck(7), seen.struck(7)], [20, null]);
+  assert.equal(seen.at(7, 13.5, 13.6).kind, RELOAD);
+  assert.equal(struck(1e9).zone, 'chest');
+  const w = new Weapon(WEAPONS.panzerschreck),
+    n = new Weapon(WEAPONS.mk2_grenade),
+    carrier = { weapons: [w, null, n] };
+  for (const [what, a, b] of [[1, 0, 1], [2, 1, 0], [3, 0, 0], [0, 1, 1]]) {
+    setSpent(carrier, what);
+    assert.deepEqual([w.loaded > 0 ? 1 : 0, n.loaded > 0 ? 1 : 0], [a, b]);
+  }
   // A throw goes by the newest battle time, everything else by the time shown.
   snap(14, [[7, THROW, 0], [8, BOLT, 0, 100]]);
   assert.equal(seen.at(7, 13.95, 14.05).kind, THROW);
