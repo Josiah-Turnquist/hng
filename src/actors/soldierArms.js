@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { FINGER_BONES, B, BIND, LEN, PALM_X, solveTwoBone, setModelRotation, quatFromAxes, poseHand, poseFitted, gripCenter } from './soldierRig.js';
 import { fitOf, rightRow, leftRow, ROW, ROW_R, ROW_L } from './handFit.js';
-import { loadOf, boltOf, loadHold, loadHand, loadParts, restParts } from './soldierReload.js';
+import { loadOf, boltOf, loadHold, loadHand, loadParts, restParts, showLoose, hideLoose } from './soldierReload.js';
 import { clamp, lerp, smooth, ease, track, liftJoint, yawOf, AX, AY, AZ, qAxis, TAU } from './soldierAnim.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -217,6 +217,7 @@ export function weaponInfo(gun, kind, { fitted = true } = {}) {
     far,
     drum: !!holds.front?.flat,
     outline,
+    tail: outline.at.reduce((m, z, i) => (i % 4 === 2 ? Math.max(m, z) : m), 0) - (anchors.gripL || anchors.gripR).z, // (what is behind the left hand)
     reach: anchors.shoulder ? clamp(0.75 - (anchors.shoulder.z - (holds.front?.c.z ?? anchors.gripL?.z ?? 0) - (fit?.slideF ?? fit?.slide ?? holds.hold?.slide ?? 0)), 0, 0.08) : 0,
     reachKneeling: clamp(0.655 - ahead, 0, 0.08), // (with that elbow on his knee)
     reachLying: holds.hold?.axis.y > 0.5 ? 0 : 0.02, // (and lying down, where that arm is nearly straight already)
@@ -620,15 +621,25 @@ const THROW_L = [
 // The gun meanwhile, in the left hand at its balance: held out as he draws back,
 // drawn in to his side as he throws, lying down, and how far it goes out ahead
 // on its way there (turn and rise in rad, the hand from the chest in m).
-const THROW_HOLD = [
-  { turn: -0.709, rise: 0.689, x: -0.257, y: -0.099, z: -0.282 },
-  { turn: 0.287, rise: 0.192, x: -0.371, y: -0.13, z: -0.192 },
-  { turn: 0.133, rise: -0.261, x: -0.262, y: 0.021, z: -0.434 },
-  { y: 0.203, z: -0.391 },
+export const THROW_HOLD = [
+  { turn: -0.709, rise: 0.789, x: -0.257, y: -0.039, z: -0.322 },
+  { turn: 0.087, rise: 0.192, x: -0.311, y: -0.07, z: -0.232 },
+  { turn: 0.333, rise: -0.411, x: -0.352, y: 0.021, z: -0.434 },
+];
+// On its way there (first) and back (second) it goes round the front of him:
+// that much further out and turned that much more halfway, and per metre of
+// what is behind his left hand past half a metre. The last: lying down.
+const OUT = 0.28, // (there by this much of the throw, and on its way back from then on)
+  BACK = 0.74;
+export const THROW_WAY = [
+  { turn: 0.5, rise: 0, x: 0.03, y: 0.203, z: -0.391 },
+  { turn: 0, rise: 0.2, x: 0, y: 0.203, z: -0.471 },
+  { turn: 0.1, rise: -0.2, x: 0.06, y: 0, z: 0 },
+  { turn: 0.6, rise: 0.4, x: -0.105, y: 0.098, z: -0.311 },
 ];
 // Binding a wound: the left hand from the chest, how much further ahead lying
 // down, how far the other palm turns with the bandage, and that elbow's side.
-const BANDAGE = { x: 0.03, y: -0.03, z: -0.3, lie: -0.28, fx: 0.551, turn: 0.195, out: 0.735, down: -0.643, back: 0.307, over: 0.1, under: 0.05, up: 0.12 };
+const BANDAGE = { x: 0.03, y: 0.03, z: -0.325, lie: -0.28, fx: 0.551, turn: 0.095, out: 0.735, down: -0.518, back: 0.307, over: 0.1, under: 0.05, up: 0.16, side: 0.105, ahead: -0.03, hx: -0.75, hy: -0.65, hz: -0.15 };
 const _tk = new Array(12).fill(0);
 // The rim of a small lorry's or jeep's steering wheel from the driver's seat
 // (the hip point, m; measured on the game's own: they differ by a few cm): its
@@ -772,6 +783,7 @@ export class SoldierArms {
     this.was = null; // what he was doing last frame, and how far into it
     this.wasT = 0;
     this.swap = 0; // time left to go over to another weapon (s)
+    this.easeK = [0, 1].map(() => ({ q: new THREE.Quaternion(), n: -1 })); // the turn each hand on the gun makes to spare its wrist (_easeWrist)
     this.handAt = [0, 1].map(() => ({ q: new THREE.Quaternion(), n: -9 })); // how each hand was turned last frame (_gestureArm)
     this.satFor = 0; // how long he has sat with nothing to do (s)
     this.took = 1; // how far the left hand has taken the gun over for an action
@@ -812,6 +824,10 @@ export class SoldierArms {
     this.triggerT = 0;
     this.slideK = 0; // how far back the support hand has slid (0..1 of what it may)
     this.far = false; // drawn at the lowest detail (set by the model)
+    this.near = true; // near enough for the clip or the round in his hand to be seen (set by game/soldierView.js)
+    this.workRow = [null, null]; // each hand's fingers on what it loads, as fitted to it (soldierReload.js)
+    this.workT = [0, 0]; // whether they are to be, and how far they are (0..1)
+    this.workK = [0, 0];
     this.fingerT = [[0.35, 0.3, 0.25, 0], [0.35, 0.3, 0.25, 0]];
   }
 
@@ -823,7 +839,14 @@ export class SoldierArms {
     g[1] = i;
     g[2] = t;
     g[3] = wrap;
-    this.fitT[handOf(side)] = 0;
+    this.fitT[handOf(side)] = this.workT[handOf(side)] = 0;
+  }
+  // The working hand's fingers in a reload: plain curls, or a row fitted to the clip or round.
+  _loadGrip3(side, g) {
+    if (g.length <= 4) return this.grip(side, ...g);
+    this.grip(side, 0.6, 0.5, 0.5);
+    this.workRow[handOf(side)] = g;
+    this.workT[handOf(side)] = 1;
   }
   // The fingers at a bandage, at some work, or round a steering wheel.
   _workGrip(act) {
@@ -857,7 +880,17 @@ export class SoldierArms {
       let w = this.fitK[i] + (to - this.fitK[i]) * k;
       if (Math.abs(w - to) < 0.01) w = to;
       this.fitK[i] = w;
+      let r = this.workK[i] + (this.workT[i] - this.workK[i]) * k;
+      if (Math.abs(r - this.workT[i]) < 0.01) r = this.workT[i];
+      this.workK[i] = r;
       if (this.far) continue; // (at the lowest detail his hands have no fingers)
+      if (r > 0) {
+        poseHand(pose, side, f[0], f[1], f[2], 0, f[3]);
+        if (w > 0) poseFitted(pose, side, side > 0 ? this.rowR : this.rowL, this.onTrigger, w);
+        poseFitted(pose, side, this.workRow[i], 0, r);
+        this.fingersAt[i][4] = 9;
+        continue;
+      }
       // Posed again only when they have moved enough to see (a tenth of a degree or so).
       const was = this.fingersAt[i];
       if (w >= 1) {
@@ -993,8 +1026,8 @@ export class SoldierArms {
     const c = Math.cos(a) * e,
       d = Math.sin(a) * e;
     const y = (c > 0 ? K.over : K.under) * c + 0.03 * (1 - e),
-      o = 0.095 * d + 0.03 * (1 - e);
-    this._place(1, K.x - 0.1 * fx - o * fz + 0.05 + tug, high - 0.005 + y + tug, far - 0.1 * fz + o * fx, _rc.set(-0.85, -0.45 * c, -0.45 * d - 0.25), _rf.set(0.1, -K.turn * c - 0.3, -0.7 * d), R);
+      o = K.side * d + 0.03 * (1 - e);
+    this._place(1, K.x - 0.1 * fx - o * fz + 0.05 + tug, high - 0.005 + y + tug, far - 0.1 * fz + o * fx - K.ahead, _rc.set(K.hx, K.hy * c, K.hy * d + K.hz), _rf.set(0.1, -K.turn * c - 0.3, -0.7 * d), R);
     const q = this._workFrame().q;
     poleR.set(K.out, K.down + 0.25 * c, K.back).applyQuaternion(q);
     poleL.set(-0.75, -0.6, 0.25).applyQuaternion(q);
@@ -1454,6 +1487,18 @@ export class SoldierArms {
     G.p.set(gx, gy, gz);
   }
 
+  // The same in a throw and slung on his back, but at an arm's pace, for as much
+  // of the gun as is on its way there (e, 0..1; first: it only begins).
+  _keepOff(G, e, first) {
+    const off = this.gunOff || (this.gunOff = new THREE.Vector3()),
+      was = this._gunWas || (this._gunWas = new THREE.Vector3());
+    if (first) off.set(0, 0, 0);
+    was.copy(G.p);
+    this._clearOfBody(G);
+    off.add(G.p.sub(was).multiplyScalar(smooth(0, 0.15, e)).sub(off).multiplyScalar(1 - Math.exp(-25 * this.dt)).clampLength(0, 2.4 * this.dt));
+    G.p.copy(was).addScaledVector(off, smooth(0, 0.12, e));
+  }
+
   // The legs of a bipod under a gun near the ground: swung forward until their
   // feet stand on it instead of in it.
   _standLegs() {
@@ -1596,7 +1641,7 @@ export class SoldierArms {
     if (tL) {
       const short = _v.copy(tL).sub(mp.p[B.upperArmL]).length() - ARM_REACH;
       if (short > 0) {
-        pose.q[B.shoulderL].multiply(qAxis(_q, AY, -Math.min(0.5, short / 0.12)));
+        pose.q[B.shoulderL].multiply(qAxis(_q, AY, -Math.min(0.7, short / 0.12)));
         mp.fk(pose, B.shoulderL, B.handL);
       }
     }
@@ -1806,11 +1851,17 @@ export class SoldierArms {
     else at.copy(grip).applyQuaternion(H.q).add(H.p);
     T.q.copy(H.q);
     T.p.copy(H.p);
+    const want = (this._palmWant || (this._palmWant = new THREE.Vector3())).copy(at);
     for (let i = 0; i < 2; i++) {
       this._offBody(T.p, at, 0.045);
       const near = _ep2.copy(at).sub(S),
         d = near.length();
       if (d < NEAREST) at.addScaledVector(near, NEAREST / d - 1);
+      T.p.copy(grip).applyQuaternion(T.q).negate().add(at);
+    }
+    // (Back at the gun after a throw it ends exactly on it, however near his body that is.)
+    if (this.homing > 0) {
+      at.lerp(want, this.homing);
       T.p.copy(grip).applyQuaternion(T.q).negate().add(at);
     }
     const out = this._elbowOut(side, T.p, pole);
@@ -1839,6 +1890,64 @@ export class SoldierArms {
     }
     was.q.copy(T.q);
   }
+  // A hand on a gun (H) that would be bent further than a wrist goes turns on it,
+  // about its palm, as far as it must; the gun stays as it is.
+  _easeWrist(pose, side, H, pole) {
+    if (this.far) return; // (too far off to see a wrist: not worth solving the arm again)
+    const mp = this.anim.mp,
+      f = side > 0 ? B.forearmR : B.forearmL;
+    // (Aiming, or with a Panzerschreck on his shoulder, the shooting hand stays as
+    // it is fitted, that finger on the trigger.)
+    const aim = side > 0 ? Math.max(this.anim.sm.aim, clamp(this.info.far || 0, 0, 1)) : 0;
+    const e = this.easeK[handOf(side)],
+      over = bendOf(mp.q[f], H.q, side) > WRIST_MOST;
+    const kept = e.n === this.frame - 1 || e.n < 0;
+    if (!kept) e.q.identity();
+    if ((!over || aim > 0.999) && e.q.w > 0.99999) {
+      e.n = this.frame;
+      return;
+    }
+    const grip = gripCenter(side, 0.015, _gc),
+      at = (this._easeAt || (this._easeAt = new THREE.Vector3())).copy(grip).applyQuaternion(H.q).add(H.p),
+      from = (this._easeFrom || (this._easeFrom = new THREE.Quaternion())).copy(H.q);
+    // (Last frame's turn, as long as it still does.)
+    if (over && side > 0 && kept && e.n >= 0 && aim < 0.001 && e.q.w < 0.99999) {
+      H.q.multiply(e.q);
+      H.p.copy(grip).applyQuaternion(H.q).negate().add(at);
+      this._solveArm(pose, side, H, pole);
+      e.n = this.frame;
+      if (Math.abs(bendOf(mp.q[f], H.q, side) - WRIST_MOST) < 0.03) return;
+      H.q.copy(from);
+      H.p.copy(grip).applyQuaternion(H.q).negate().add(at);
+      this._solveArm(pose, side, H, pole);
+    }
+    for (let i = 0; i < 3; i++) {
+      const bend = bendOf(mp.q[f], H.q, side);
+      if (bend <= WRIST_MOST) break;
+      H.q.slerp(mp.q[f], Math.min(1, (bend - WRIST_MOST) / H.q.angleTo(mp.q[f]) + 0.01));
+      H.p.copy(grip).applyQuaternion(H.q).negate().add(at);
+      this._solveArm(pose, side, H, pole);
+    }
+    // (The turn made goes from what it was last frame to this at a hand's pace:
+    // near his shoulder there are two ways to spare a wrist, and it would jump
+    // from one to the other.)
+    const turn = _q.copy(from).invert().multiply(H.q);
+    if (aim > 0) turn.slerp(_q2.identity(), aim);
+    if (e.n < 0) e.q.copy(turn);
+    else {
+      const a = e.q.angleTo(turn),
+        most = EASE_PACE * this.dt;
+      if (a > most) turn.copy(e.q.slerp(turn, most / a));
+      else e.q.copy(turn);
+      if (a > most || aim > 0) {
+        H.q.copy(from).multiply(e.q);
+        H.p.copy(grip).applyQuaternion(H.q).negate().add(at);
+        this._solveArm(pose, side, H, pole);
+      }
+    }
+    e.n = this.frame;
+  }
+
   // A hand bent further than a wrist goes comes back to where it does.
   _wristIn(pose, side) {
     const mp = this.anim.mp,
@@ -2090,6 +2199,7 @@ export class SoldierArms {
     if (this.satFor > 0.7) return this.applyFingers(pose, dt); // (as they were, on the gun on his lap)
     const G = this._gunPose(s, this.Gt);
     let holder = 'right';
+    this.homing = act === 'throw' ? smooth(0.86, 1, t) : 0;
     let handRT = null,
       handLT = null; // overrides (Xf) for the free hand
     let wR = 0,
@@ -2109,7 +2219,10 @@ export class SoldierArms {
       if (work.hold) {
         G.lerp(loadHold(this, work, R), e);
         // (A spent Panzerfaust goes round the front of him.)
-        if (work.hold === 'spent') G.p.add(_v.set(0, 0.1, -0.1).applyQuaternion(this._workFrame().q).multiplyScalar(4 * e * (1 - e) * (1 - anim.info.prone)));
+        if (work.hold === 'spent') {
+          const F = this._workFrame();
+          G.p.add(_v.set(0, 0.1, -0.1).applyQuaternion(F.q).multiplyScalar(4 * e * (1 - e) * (1 - anim.info.prone)));
+        }
         if (e > 0 && !anim.info.seated) this._clearOfBody(G);
       } else {
         // (Working the bolt the rifle stays up, tipped a little toward that hand.)
@@ -2142,6 +2255,11 @@ export class SoldierArms {
         // The left arm lets go, reaches out at the target and comes in again.
         handLT = this._throwHand(-1, t, THROW_L, this.handLwork || (this.handLwork = new Xf()), poleL);
         wL = smooth(0.02, 0.2, t) * (1 - smooth(0.78, 1, t));
+        // (Lying down it goes out ahead of him first, not across under his chest.)
+        if (anim.info.prone > 0) {
+          const F = this._workFrame();
+          handLT.p.add(_v.set(0, 0, -1.2 * (1 - wL) * anim.info.prone).applyQuaternion(F.q));
+        }
       } else {
         holder = t < 0.97 && info.qLG && this.took > 0 ? 'left' : 'right';
         const R = this.tmp3 || (this.tmp3 = new Xf());
@@ -2157,15 +2275,25 @@ export class SoldierArms {
         const at = _v.set(h('x'), h('y'), h('z')).applyQuaternion(F.q).add(F.p);
         R.placeAnchor(info.qLG ? an.gripL : an.gripR, at);
         poleL.set(-0.8, -0.6, 0.35).applyQuaternion(F.q);
-        const e = smooth(0, 0.2, t) * (1 - smooth(0.74, 1, t)) * (info.qLG ? smooth(0, 1, this.took) : 1);
+        const e = smooth(0, OUT, t) * (1 - smooth(BACK, 1, t)) * (info.qLG ? smooth(0, 1, this.took) : 1);
+        const W = THROW_WAY,
+          tail = clamp(info.tail - 0.5, -0.4, 0.6),
+          mid = 4 * e * (1 - e);
+        const w = (k) => mid * lerp(lerp(W[0][k], W[1][k], back) + tail * W[2][k], W[3][k], lie);
         G.lerp(R, e);
         // (Round the front of him on its way there and back.)
-        G.p.add(_v.set(-0.15 * long, H[3].y + 0.15 * long, H[3].z).applyQuaternion(F.q).multiplyScalar(4 * e * (1 - e)));
-        
+        const c = this._throwAt || (this._throwAt = new THREE.Vector3());
+        G.point(info.qLG ? an.gripL : an.gripR, c);
+        G.q.premultiply(_q.setFromAxisAngle(AY, w('turn'))).multiply(qAxis(_q, AX, w('rise')));
+        G.placeAnchor(info.qLG ? an.gripL : an.gripR, c.add(_v.set(w('x') - 0.15 * long * mid, w('y') + 0.15 * long * mid, w('z')).applyQuaternion(F.q)));
+        this._keepOff(G, e, t < 0.02);
         this._offGround(G, G.point(info.qLG ? an.gripL : an.gripR, _gp));
         const gripH = this._gripHand(G);
         if (info.qLG) wR *= smooth(0, 1, this.took);
+        const far = 4 * wR * (1 - wR);
         handRT = gripH.lerp(handRT, wR);
+        // (That hand too goes back to it round the front of him.)
+        if (t > 0.6) handRT.p.add(_v.set(0, 0, -0.12).applyQuaternion(F.q).multiplyScalar(far * (1 - lie)));
         if (!info.qLG) {
           // A knife or a spade: the left hand takes it by the handle, as the
           // right one had it, just below that hand, and gives it back.
@@ -2189,6 +2317,7 @@ export class SoldierArms {
         // (Over the shoulder on his right, not through his face.)
         const way = Math.sin(Math.PI * e);
         G.p.add(_v.set((0.3 + 0.15 * info.far) * way * (1 - anim.info.prone), 0, 0.08 * info.far * way).applyQuaternion(anim.mp.q[B.chest]));
+        if (!drive) this._keepOff(G, e * (1 - anim.info.prone), t < 0.02);
         this._offGround(G, G.point(an.gripR, _gp));
       }
       holder = e > 0.5 && !handheld ? 'sling' : 'right';
@@ -2237,6 +2366,7 @@ export class SoldierArms {
     // Place the hands.
     const tR = holder === 'right' || (work && work.keep > 0) ? handFromGun(G, info.qHG, info.tHG, this.handR) : handRT || handFromGun(G, info.qHG, info.tHG, this.handR);
     let tL = null;
+    this.handOut = !!(work && handLT);
     if (holder === 'left') tL = this._reachGrip(G, this.handL, dt);
     else if (work && handLT) tL = handLT;
     else if (handLT && wL > 0) tL = info.qLG && act === 'throw' ? this._reachGrip(G, new Xf()).lerp(handLT, wL) : handLT;
@@ -2273,6 +2403,7 @@ export class SoldierArms {
           const pole = _rd.copy(poleR).applyAxisAngle(u, this.gripSwing);
           this._solveArm(pose, 1, tR, pole);
           if (info.kind === 'melee') this._wristIn(pose, 1);
+          else this._easeWrist(pose, 1, tR, pole);
           // (The gun's place in the rolled hand, so it follows the hand as before.)
           qHG = this._qHG.copy(tR.q).invert().multiply(G.q);
           tHG = this._tHG.copy(G.p).sub(tR.p).applyQuaternion(_q.copy(tR.q).invert());
@@ -2320,7 +2451,9 @@ export class SoldierArms {
         }
       } else if (info.qLG) {
         const H = this._reachGrip(this.G, this.handL, dt);
-        this._solveArm(pose, -1, H, this._elbowBeside(this.G, H, poleL, this.dt));
+        const beside = this._elbowBeside(this.G, H, poleL, this.dt);
+        this._solveArm(pose, -1, H, beside);
+        this._easeWrist(pose, -1, H, beside);
         // (Getting up with field glasses, that hand turns on them before its wrist breaks.)
         if (info.kind === 'binoculars' && bendOf(mp.q[B.forearmL], mp.q[B.handL], -1) > WRIST_MOST) this._gestureArm(pose, -1, H, null, poleL);
       }
@@ -2344,7 +2477,12 @@ export class SoldierArms {
       // What of the gun goes with that hand, now that the hand is where it is.
       const at = work.boltAt ? work.boltAt(t) : NONE;
       this._bolt(at[0], at[1]);
-      if (act === 'reload') loadParts(info, work, t, this.G, this._handXf(-work.keep, this.tmp), this._work);
+      if (act === 'reload') {
+        const H = this._handXf(-work.keep, this.tmp);
+        loadParts(info, work, t, this.G, H, this._work);
+        if (this.near) showLoose(info, work, t, this.G, H, this._work);
+        else hideLoose(info);
+      }
     }
     this._kneeUnderElbow();
     this._standLegs();
@@ -2362,8 +2500,8 @@ export class SoldierArms {
       const ready = Math.max(anim.sm.aim, this.hot);
       this.grip(1, 1, info.kind === 'melee' || info.kind === 'binoculars' ? 1 : act === 'bolt' || act === 'reload' ? 0.75 : this.trail > 0.5 ? 1 : lerp(0.42, 0.55, ready), 0.82, info.gripRadius);
     }
-    if (work?.path && handRT && wR > 0.5) this.grip(1, ...handRT.grip);
-    if (work?.path && handLT && wL > 0.5) this.grip(-1, ...handLT.grip);
+    if (work?.path && handRT && wR > 0.5) this._loadGrip3(1, handRT.grip);
+    if (work?.path && handLT && wL > 0.5) this._loadGrip3(-1, handLT.grip);
     else if (info.kind === 'melee' && act === 'throw' && wL > 0.5) this.grip(-1, 1, 1, 0.82, info.gripRadius);
     else if (handLT && wL > 0.5) this.grip(-1, act === 'throw' ? 0.2 : 0.5, act === 'throw' ? 0.12 : 0.55, act === 'throw' ? 0.2 : 0.5);
     else if (this.trail >= 0.3 || this.letGo >= 0.3) this.grip(-1, 0.6, 0.5, 0.45);
@@ -2713,7 +2851,7 @@ export class SoldierArms {
           back = Math.max(this.slideAt + Math.sign(back - this.slideAt) * step, need);
         }
       }
-      if (dt > 0) this.slideAt = back;
+      if (dt > 0 || this.handOut) this.slideAt = back; // (off it to load, it comes back to where it is easy by then)
       this.slideK = room > 0 ? back / room : 0;
       X.p.addScaledVector(h.axis, -back);
     }
@@ -2820,6 +2958,7 @@ const TIP_LOW = 0.06; // how near the ground the end of a bat comes (m)
 const SWAPS = [B.shoulderR, B.upperArmR, B.forearmR, B.handR, B.shoulderL, B.upperArmL, B.forearmL, B.handL];
 const SWAP = 0.28; // how long his arms take over to another weapon (s)
 const NEAREST = 0.2; // (m)
+const EASE_PACE = 8; // how fast a hand on the gun turns to spare its wrist (rad/s)
 const HAND_PACE = 16; // how fast a hand turns over (rad/s)
 const WRIST_MOST = 1.2; // the furthest a hand is bent off the line of its forearm (rad)
 const _gc = V(0, 0, 0),

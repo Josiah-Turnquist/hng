@@ -31,7 +31,7 @@ test('no weapon is inside the man who carries it', () => {
       const c = check(id, state, { men: [0], cache });
       assert.ok(c.d < (STEEP[state] ?? DEEPEST), `${id}, ${state}: ${c.what} by ${(c.d * 100).toFixed(1)} cm`);
       const wrist = Math.max(c.bad['right wrist bent'] || 0, c.bad['left wrist bent'] || 0);
-      assert.ok(wrist < 52, `${id}, ${state}: a wrist bent ${wrist.toFixed(0)} degrees too far`);
+      assert.ok(wrist < 33, `${id}, ${state}: a wrist bent ${wrist.toFixed(0)} degrees too far`);
       sum += c.d;
       n++;
     }
@@ -60,7 +60,7 @@ test('aiming down at the ground, his eye stays where it is', () => {
 });
 
 test('nothing leaps from frame to frame', () => {
-  const most = { 'elbow leaps (cm)': 11.5, 'knee leaps (cm)': 8.5, 'foot leaps (cm)': 8.5, 'hand leaps (cm)': 13, 'gun leaps (cm)': 6.5, 'muzzle leaps (cm)': 13, 'gun turns at once (degrees)': 0, 'knee snaps (degrees)': 23, 'slides along the gun (m/s)': 5.4 };
+  const most = { 'elbow leaps (cm)': 8.5, 'knee leaps (cm)': 8, 'foot leaps (cm)': 6.5, 'hand leaps (cm)': 13, 'gun leaps (cm)': 6.5, 'muzzle leaps (cm)': 13, 'gun turns at once (degrees)': 0, 'knee snaps (degrees)': 20, 'slides along the gun (m/s)': 4 };
   for (const id of ['kar98k', 'mp40', 'mg42', 'medic_ge']) {
     for (const run of ['stand, sprint, stop', 'sprint, take aim', 'stand to lying', 'lying to stand', 'crouch to lying, aiming', 'stand, takes aim']) {
       const M = man(id, 0, { surface: false });

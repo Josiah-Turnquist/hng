@@ -14,6 +14,8 @@
 //           (and from when to when it comes into line with the barrel, which
 //           it then slides along);
 //   gone    when a part is out of sight, in his pouch: [name, from, to]
+//   play    the loose things that go into it (a clip, a round: looseKit): when each
+//           is seen and where (see showLoose)
 //   bolt, open, out   how far the bolt, the feed cover and a revolver's cylinder
 //           have moved: [t, ...]
 // Between places the hand bends with the forearm, as a hand does with nothing
@@ -21,6 +23,9 @@
 import * as THREE from 'three';
 import { B, LEN, gripCenter, quatFromAxes } from './soldierRig.js';
 import { clamp, lerp, smooth, AX, AY, AZ, qAxis } from './soldierAnim.js';
+import { ROW, decode } from './handFit.js';
+import { HOLDS_FP } from './handHoldsFP.js';
+import { looseFor } from '../weapons/models/rounds.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const xf = () => ({ q: new THREE.Quaternion(), p: V(0, 0, 0) });
@@ -74,6 +79,12 @@ export const HOLDS = {
     { turn: 0.108, rise: 0.288, roll: -0.267, x: 0.086, y: 0.173, z: -0.362 },
     { turn: 0.386, rise: 0.522, roll: -0.156, x: 0.031, y: 0.034, z: -0.461 },
   ],
+  // (A revolver, its open cylinder up toward the left hand.)
+  moon: [
+    { turn: 0.989, rise: -0.288, roll: -1.104, x: 0.1, y: 0.02, z: -0.253 },
+    { turn: -0.142, rise: 0.338, roll: -0.192, x: 0.126, y: 0.213, z: -0.362 },
+    { turn: 0.536, rise: 0.122, roll: 0.219, x: -0.009, y: 0.024, z: -0.421 },
+  ],
   pistolTop: [
     { turn: 0.4, rise: 0, roll: 0.2, x: 0.08, y: 0.0, z: -0.34 },
     { turn: 0.4, rise: 0, roll: 0.2, x: 0.08, y: 0.02, z: -0.36 },
@@ -81,9 +92,9 @@ export const HOLDS = {
   ],
   // (In the left hand, its right side up to him.)
   gate: [
-    { turn: 0.6, rise: 0.3, roll: 0.7, x: 0.0, y: 0.0, z: -0.34 },
-    { turn: 0.6, rise: 0.3, roll: 0.7, x: 0.0, y: 0.02, z: -0.36 },
-    { turn: 0.6, rise: 0.3, roll: 0.7, x: 0.0, y: -0.02, z: -0.42 },
+    { turn: 0.8, rise: 0.2, roll: 0.7, x: -0.1, y: 0, z: -0.38 },
+    { turn: 0.7, rise: 0, roll: 0.7, x: -0.04, y: 0, z: -0.38 },
+    { turn: 0.2, rise: 0.5, roll: 1, x: -0.04, y: 0.02, z: -0.47 },
   ],
   // (A launcher across him by the left hand, the mouth down ahead of him, the open end up by the right hand.)
   tube: [
@@ -125,6 +136,38 @@ function turned(H, c, axis, a, out) {
   out.q.copy(H.q).premultiply(_q);
   return out;
 }
+
+// The hand on a clip or a round as it goes into this gun, as the player's own is
+// fitted to it (handHoldsFP.js): the hand in the gun's space and, in row, its
+// fingers. Null where there is none.
+const fitted = new Map();
+// (Seen from outside: a thumb a little further off the first finger, and a first
+// finger less bent, which from the trigger would close in a jerk.)
+const OUTSIDE = {
+  'm1903a1_unertl|roundSide': (r) => (r[ROW.thumb] += 0.045),
+  'nagant_m1895|gate': (r) => ((r[ROW.index + 1] *= 0.7), (r[ROW.index + 2] *= 0.7)),
+};
+function fittedHand(info, job) {
+  const name = ((info.gun.root || info.gun).name || '').split('+')[0],
+    key = `${name}|${job}`;
+  if (!fitted.has(key)) {
+    let h = HOLDS_FP[name];
+    if (typeof h === 'string') h = HOLDS_FP[h];
+    h = h?.[job];
+    fitted.set(key, h ? { q: new THREE.Quaternion(...h[2].slice(3)).normalize(), p: V(...h[2]).multiplyScalar(1e-4), row: decode(h[3]) } : null);
+    const own = OUTSIDE[key];
+    if (own && h) own(fitted.get(key).row);
+  }
+  return fitted.get(key);
+}
+
+const DEEPER = 0.014; // (rounds pushed in go this much deeper than the thumb)
+// The empty strip of a clip, thrown up and out to the right from t0 on.
+const thrown = (t0) => (o, t) => {
+  const s = 3 * Math.max(0, t - t0);
+  o.position.add(_v.set(0.9 * s, 1.3 * s - 4.9 * s * s, 0.5 * s));
+  o.rotation.set(-7 * s, 0, -11 * s);
+};
 
 const OPEN = [0.25, 0.2, 0.3],
   ROUND = [0.55, 0.5, 0.6],
@@ -242,21 +285,63 @@ const LOADS = {
       open = a.clipGuide || a.ejectionPort || V(0, 0.018, a.boltHandle.z - 0.1); // (a rifle with a bare opening ahead of the bolt)
     const L = withBolt({ keep: -1, hold: 'top' }, [[0, 0, 0], [0.11, 0, 0], [0.17, 1, 0], [0.26, 1, 1], [0.74, 1, 1], [0.8, 1, 0], [0.85, 0, 0], [1, 0, 0]]);
     const knob = knobPlace(info, L, 1);
-    // (Palm down over the action, the thumb on top of the rounds. Under a scope
-    // it comes in from the right.)
-    const under = !!a.eyepiece && !!a.ejectionPort && Math.abs(a.eyepiece.x) < 0.02;
-    const top = under ? V(0.03, 0.015, a.ejectionPort.z) : V(0.004, open.y + 0.022, open.z + 0.01);
-    const down = under ? hand(1, top, V(-0.5, -0.35, -0.8), V(-0.6, -0.8, 0), 0.012) : hand(1, top, V(-0.45, -0.1, -0.9), V(-0.15, -1, 0.1), 0.012);
-    const over = moved(down, under ? V(0.06, 0.03, 0) : V(0.01, 0.06, 0));
-    L.path = [[0, 'grip', null], [0.11, knob, HOOK], [0.27, knob, HOOK], [0.41, 'pouch', GRAB], [0.47, 'pouch', PINCH]];
-    if (under) L.path.push([0.55, over, PINCH], [0.59, down, PINCH], [0.62, over, PINCH], [0.66, down, PINCH], [0.69, over, OPEN, 1]);
-    else L.path.push([0.57, over, PINCH], [0.66, down, PINCH], [0.695, over, OPEN, 1]);
-    L.path.push([0.745, knob, HOOK], [0.86, knob, HOOK], [0.96, 'grip', null], [1, 'grip', null]);
-    if (info.parts.clip) {
-      // (The Garand's: the clip goes in with the rounds and stays there.)
-      L.carry = [['clip', 0.47, 0.66, moved(down, V(0, 0, 0))]];
-      L.gone = [['clip', 0.08, 0.47]];
+    // A clip, or under a scope rounds one by one, or the PTRD's one big round.
+    const big = fittedHand(info, 'shell'),
+      side = !big && !fittedHand(info, 'round') && fittedHand(info, 'roundSide');
+    const F = info.parts.clip ? null : big || side || fittedHand(info, 'clip');
+    L.path = [[0, 'grip', null], [0.11, knob, HOOK], [0.27, knob, HOOK], [0.41, 'pouch', GRAB], [0.47, 'pouch', F?.row || PINCH]];
+    if (F && F !== big && F !== side) {
+      // (Stood in its guide, then the rounds pushed down out of it with the thumb.
+      // The bolt throws the empty strip out as it goes forward.)
+      const push = info.gun.loose?.push ?? 0.057,
+        down = moved(F, V(0, -push, 0)),
+        high = moved(F, V(0.03, 0.06, 0.01));
+      L.path.push([0.535, high, F.row, 1], [0.58, F, F.row], [0.59, F, F.row], [0.66, down, F.row], [0.7, moved(F, V(0.035, 0.03, 0.02)), OPEN, 1]);
+      const inIt = (o, t) => {
+        const k = smooth(0.59, 0.66, t);
+        o.scale.y = 1 - 0.5 * k; // (they lie side by side in there)
+        o.position.y -= DEEPER * k;
+      };
+      L.play = [
+        { n: 'clip', from: 0.44, to: 0.66, at: F, line: [0.53, 0.575], put: inIt },
+        { n: 'clip', from: 0.66, to: 0.8, put: (o, t) => inIt(o, t, (o.position.y -= push)) },
+        { n: 'strip', from: 0.44, to: 0.59, at: F, line: [0.53, 0.575] },
+        { n: 'strip', from: 0.59, to: 0.86, put: thrown(0.76) },
+      ];
+    } else if (F) {
+      const off = V(0.06, 0.012, 0.02),
+        on = big ? V(0.012, 0.014, 0) : V(0, -0.012, 0);
+      const out = moved(F, big ? V(0.07, 0.045, 0.02) : off),
+        in_ = moved(F, on),
+        near = moved(F, big ? on : V(0, 0, 0));
+      const sunk = (o) => o.position.add(on);
+      if (big) {
+        L.path.push([0.57, out, F.row, 1], [0.64, near, F.row], [0.66, in_, F.row], [0.7, out, OPEN, 1]);
+        L.play = [
+          { n: 'round', from: 0.44, to: 0.655, at: F, line: [0.55, 0.63] },
+          { n: 'round', from: 0.655, to: 0.8, put: (o, t) => (o.position.addScaledVector(on, 1 - smooth(0.655, 0.68, t)), (o.position.z -= 0.09 * smooth(0.74, 0.8, t))) },
+        ];
+      } else {
+        L.path.push([0.545, out, F.row, 1], [0.575, near, F.row], [0.59, in_, F.row], [0.625, out, F.row], [0.655, near, F.row], [0.67, in_, F.row], [0.7, out, OPEN, 1]);
+        L.play = [
+          { n: 'round', from: 0.44, to: 0.59, at: F, line: [0.53, 0.57] },
+          { n: 'round', from: 0.59, to: 0.61, put: sunk },
+          { n: 'round', from: 0.61, to: 0.67, at: F, line: [0.61, 0.63] }, // (the next one, that he had in his palm)
+          { n: 'round', from: 0.67, to: 0.8, put: sunk },
+        ];
+      }
+    } else {
+      // (Palm down over the action, the thumb on top of the rounds.)
+      const down = hand(1, V(0.004, open.y + 0.022, open.z + 0.01), V(-0.45, -0.1, -0.9), V(-0.15, -1, 0.1), 0.012),
+        over = moved(down, V(0.01, 0.06, 0));
+      L.path.push([0.57, over, PINCH], [0.66, down, PINCH], [0.695, over, OPEN, 1]);
+      if (info.parts.clip) {
+        // (The Garand's: the clip goes in with the rounds and stays there.)
+        L.carry = [['clip', 0.47, 0.66, down]];
+        L.gone = [['clip', 0.08, 0.47]];
+      }
     }
+    L.path.push([0.745, knob, HOOK], [0.86, knob, HOOK], [0.96, 'grip', null], [1, 'grip', null]);
     return L;
   },
 
@@ -396,9 +481,23 @@ const LOADS = {
       pull.p.z += L.boltAt(t)[1] * (info.meta.boltThrow ?? 0.03);
       return pull;
     };
-    const down = hand(-1, V(-0.002, g.y + 0.024, g.z), V(0.8, -0.1, -0.55), V(0.2, -1, 0), 0.01),
-      over = moved(down, V(-0.02, 0.07, 0));
-    L.path = [[0, 'grip', null], [0.12, knob, PINCH], [0.21, knob, PINCH], [0.27, over, OPEN, 1], [0.4, 'pouch', GRAB], [0.47, 'pouch', PINCH], [0.59, over, PINCH], [0.68, down, PINCH], [0.74, over, OPEN, 1], [0.8, knob, PINCH], [0.87, knob, PINCH], [0.98, 'grip', null], [1, 'grip', null]];
+    const F = fittedHand(info, 'clip') || hand(-1, V(-0.002, g.y + 0.094, g.z), V(0.8, -0.1, -0.55), V(0.2, -1, 0), 0.01),
+      push = info.gun.loose?.push ?? 0.096,
+      row = F.row || PINCH;
+    const down = moved(F, V(0, -push, 0)),
+      high = moved(F, V(-0.03, 0.05, 0.005));
+    L.path = [[0, 'grip', null], [0.12, knob, PINCH], [0.21, knob, PINCH], [0.27, moved(down, V(-0.02, 0.07, 0)), OPEN, 1], [0.4, 'pouch', GRAB], [0.47, 'pouch', row], [0.55, high, row, 1], [0.6, F, row], [0.61, F, row], [0.69, down, row], [0.74, moved(down, V(-0.03, 0.06, 0.03)), OPEN, 1], [0.8, knob, PINCH], [0.87, knob, PINCH], [0.98, 'grip', null], [1, 'grip', null]];
+    const inIt = (o, t) => {
+      const k = smooth(0.61, 0.69, t);
+      o.scale.y = 1 - 0.5 * k;
+      o.position.y -= DEEPER * k;
+    };
+    L.play = [
+      { n: 'clip', from: 0.44, to: 0.69, at: F, line: [0.55, 0.595], put: inIt },
+      { n: 'clip', from: 0.69, to: 0.85, put: (o, t) => inIt(o, t, (o.position.y -= push)) },
+      { n: 'strip', from: 0.44, to: 0.61, at: F, line: [0.55, 0.595] },
+      { n: 'strip', from: 0.61, to: 0.92, put: thrown(0.82) },
+    ];
     return L;
   },
 
@@ -407,7 +506,7 @@ const LOADS = {
   moon(info) {
     const box = info.cylinderBox,
       c = box.getCenter(V(0, 0, 0));
-    const L = { keep: 1, hold: 'pistol', pouch: 'belt' };
+    const L = { keep: 1, hold: 'moon', pouch: 'belt' };
     const o = [0];
     const outKs = [[0, 0], [0.12, 0], [0.2, 1], [0.8, 1], [0.87, 0], [1, 0]];
     L.outAt = (t) => along(outKs, t, o)[0];
@@ -419,9 +518,23 @@ const LOADS = {
       side.p.copy(K.p).addScaledVector(CRANE, k);
       return side;
     };
-    const in_ = hand(-1, c.clone().add(CRANE).add(V(0, 0.002, 0.045)), V(0.2, 0.75, -0.6), V(0.35, -0.1, -1), 0.01),
-      back = moved(in_, V(-0.01, 0, 0.06));
-    L.path = [[0, 'grip', null], [0.11, at, OPEN], [0.21, at, OPEN], [0.38, 'pouch', GRAB], [0.45, 'pouch', PINCH], [0.55, back, PINCH], [0.62, in_, PINCH], [0.65, back, PINCH], [0.71, in_, PINCH], [0.74, back, OPEN, 1], [0.8, at, OPEN], [0.88, at, OPEN], [0.98, 'grip', null], [1, 'grip', null]];
+    const F = fittedHand(info, 'moon') || hand(-1, c.clone().add(CRANE).add(V(0, 0.002, 0.045)), V(0.2, 0.75, -0.6), V(0.35, -0.1, -1), 0.01),
+      row = F.row || PINCH;
+    // (Turned round the cylinder by two rounds, hand and clip, which keeps his arm easier.)
+    const at0 = c.clone().add(CRANE),
+      by = (-2 * Math.PI) / 3;
+    const T = turned(F, at0, AZ, by, xf());
+    const in_ = moved(T, V(0, 0, 0.002)),
+      back = moved(T, V(-0.012, 0.004, 0.06));
+    L.path = [[0, 'grip', null], [0.11, at, OPEN], [0.21, at, OPEN], [0.38, 'pouch', GRAB], [0.45, 'pouch', row], [0.55, back, row], [0.62, in_, row], [0.65, back, row], [0.71, in_, row], [0.74, back, OPEN, 1], [0.8, at, OPEN], [0.88, at, OPEN], [0.98, 'grip', null], [1, 'grip', null]];
+    // (They go in with the cylinder as it is shut.)
+    const shut = (o, t) => o.position.addScaledVector(CRANE, L.outAt(t) - 1);
+    L.play = [
+      { n: 'moon', from: 0.42, to: 0.62, at: T, line: [0.52, 0.55], turn: by },
+      { n: 'moon', from: 0.62, to: 0.87, put: shut, turn: by },
+      { n: 'moon2', from: 0.64, to: 0.71, at: T, line: [0.64, 0.66], turn: by },
+      { n: 'moon2', from: 0.71, to: 0.87, put: shut, turn: by },
+    ];
     return L;
   },
 
@@ -430,10 +543,17 @@ const LOADS = {
     const box = info.cylinderBox,
       c = box.getCenter(V(0, 0, 0));
     const L = { keep: -1, hold: 'gate' };
-    const in_ = hand(1, V(box.max.x + 0.004, c.y + 0.002, box.max.z + 0.012), V(-0.45, 0.35, -0.8), V(-0.6, 0.1, -0.8), 0.006),
-      back = moved(in_, V(0.02, 0, 0.05));
-    L.path = [[0, 'grip', null], [0.12, in_, PINCH], [0.16, in_, PINCH], [0.27, 'pouch', GRAB], [0.32, 'pouch', PINCH]];
-    for (const [i, t] of [0.42, 0.52, 0.62, 0.72].entries()) L.path.push([t, back, PINCH, i ? 1 : 0], [t + 0.05, in_, PINCH]);
+    const F = fittedHand(info, 'gate') || hand(1, V(box.max.x + 0.004, c.y + 0.002, box.max.z + 0.012), V(-0.45, 0.35, -0.8), V(-0.6, 0.1, -0.8), 0.006),
+      row = F.row || PINCH;
+    const in_ = moved(F, V(0, 0, 0.004)),
+      back = moved(F, V(0.022, 0.004, 0.055));
+    L.play = [];
+    L.path = [[0, 'grip', null], [0.12, in_, row], [0.16, in_, row], [0.27, 'pouch', GRAB], [0.32, 'pouch', row]];
+    for (const [i, t] of [0.42, 0.52, 0.62, 0.72].entries()) {
+      L.path.push([t, back, row, i ? 1 : 0], [t + 0.05, in_, row]);
+      // (Each the next of the few he has in his palm.)
+      L.play.push({ n: 'round', from: i ? t - 0.03 : 0.3, to: t + 0.055, at: F, line: i ? [t - 0.03, t - 0.02] : [t - 0.04, t] });
+    }
     L.path.push([0.82, back, OPEN, 1], [0.96, 'grip', null], [1, 'grip', null]);
     // (The cylinder goes round by a round each time.)
     const n = [0];
@@ -621,8 +741,73 @@ export function loadParts(info, L, t, G, H, W) {
     if (L.spinAt) parts.cylinder.quaternion.multiply(qAxis(_q, AZ, L.spinAt(t)));
   }
 }
+
+// The clip, the rounds or the half moons that go into this gun, for a man near
+// enough for them to be seen: made once for all the guns of a kind (mats: the
+// guns' materials) and given to the gun, which others of its kind share it with.
+// Returns what there is to draw, or null.
+const kits = new WeakMap();
+export function looseKit(gun, mats) {
+  const g = gun.root || gun,
+    { parts, anchors: a, meta } = g.userData;
+  let known = kits.get(mats);
+  if (!known) kits.set(mats, (known = new Map()));
+  let L = known.get(g.name);
+  if (L === undefined) {
+    const H = HOLDS_FP[g.name] || {};
+    const feed = parts.rocket || parts.clip ? null : parts.cylinder ? (meta.cylinderSeal ? 'gate' : 'moon') : H.shell || H.clip ? 'stripper' : null;
+    L = feed && looseFor({ model: g.name, feed: H.shell ? 'single' : feed, type: H.shell ? 'atRifle' : '', clipsBlocked: !!H.roundSide && !H.round }, { root: g, parts, anchors: a, meta }, mats, { lod: 1 });
+    known.set(g.name, L);
+  }
+  g.loose = L;
+  return L?.root || null;
+}
+// They are where his hand has them, or lie in the gun, at t (after loadParts).
+// Of L.play: { n: which, from, to: when, at: the hand's place in the gun at which
+// the thing is in its own (none: it is there now), line: from when to when it
+// comes into line with that and only slides there, put: moves it from there, turn: it is
+// turned by that much about the line of the barrel }.
+export function showLoose(info, L, t, G, H, W) {
+  const kit = info.gun.loose;
+  if (!kit || !L.play) return;
+  if (!info.loose) {
+    const root = kit.root.clone();
+    info.loose = { root, items: Object.fromEntries(root.children.map((o) => [o.name, o])) };
+    info.gun.add(root);
+  }
+  const { root, items } = info.loose;
+  root.visible = false;
+  for (const n in items) items[n].visible = false;
+  for (const { n, from, to, at, line, put, turn = 0 } of L.play) {
+    const o = items[n];
+    if (t < from || t >= to || !o) continue;
+    const home = kit.items[n].userData.home;
+    root.visible = o.visible = true;
+    o.position.copy(home);
+    qAxis(o.quaternion, AZ, turn);
+    o.scale.set(1, 1, 1);
+    if (at) {
+      // (In his hand as it lies there with the hand at its place.)
+      _q.copy(at.q).invert();
+      o.position.sub(at.p).applyQuaternion(_q).applyQuaternion(H.q).add(H.p);
+      o.quaternion.premultiply(_q).premultiply(H.q);
+      _q.copy(G.q).invert();
+      o.position.sub(G.p).applyQuaternion(_q);
+      o.quaternion.premultiply(_q);
+      const k = smooth(line[0], line[1], t);
+      _v.copy(W.palm).sub(G.p).applyQuaternion(_q).sub(palmOf(-L.keep, at, _v2)).add(home);
+      o.position.lerp(_v, k);
+      o.quaternion.slerp(qAxis(_q, AZ, turn), k);
+    }
+    put?.(o, t);
+  }
+}
+export function hideLoose(info) {
+  if (info?.loose) info.loose.root.visible = false;
+}
 // Everything back where it belongs, once he is done or has stopped.
 export function restParts(info) {
+  hideLoose(info);
   if (!info?.apart) return;
   info.apart = false;
   for (const n of Object.keys(info.rest)) {

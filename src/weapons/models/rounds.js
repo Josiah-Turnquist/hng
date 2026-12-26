@@ -9,6 +9,10 @@
 //   gun.loose.show(step, u, dur, pouch)       // put everything where it is then
 //   gun.loose.off                             // how far the held one is from its place (gun space)
 //
+// Other soldiers show the same pieces, plainer (lod 1), one set for all the guns
+// of a kind; where each is follows their own hands: looseKit and showLoose in
+// actors/soldierReload.js.
+//
 // Every piece is modelled where it lies once it is in the gun's mouth (a clip
 // standing in its guide), and only ever slid from there.
 import * as THREE from 'three';
@@ -61,11 +65,11 @@ export function looseJob(L, step, u) {
   return null;
 }
 
-export function looseFor(def, gun, mats) {
+export function looseFor(def, gun, mats, { lod = 0 } = {}) {
   const A = gun.anchors,
     P = gun.parts,
     name = def.model || def.id;
-  const b = new GunBuilder(mats);
+  const b = new GunBuilder(mats, { lod });
   // keys: the way of the held thing in each job; from: the share of the step at
   // which it is in the hand; moves: how it goes at the gun (the hand is fitted
   // to be clear of the gun there: tools/fit_hands_fp.mjs).
@@ -144,7 +148,7 @@ export function looseFor(def, gun, mats) {
         round(b, R, at.x + Math.cos(a) * 0.0135, at.y + Math.sin(a) * 0.0135, z);
       }
       const mid = Math.PI / 2 + ((1 + 3 * k) * Math.PI) / 3;
-      for (const d of [-0.52, 0.52]) b.box({ x: at.x + Math.cos(mid + d) * 0.0112, y: at.y + Math.sin(mid + d) * 0.0112, z: z - 0.0022, w: 0.005, h: 0.0165, d: 0.0011, rz: mid + d, mat: 'steelBright', r: 0 });
+      for (const d of [-0.52, 0.52]) b.box({ x: at.x + Math.cos(mid + d) * 0.0112, y: at.y + Math.sin(mid + d) * 0.0112, z: z - 0.0022, w: 0.005, h: 0.0165, d: 0.0011, rz: mid + d, mat: lod ? 'brass' : 'steelBright', r: 0 });
     }
     L.steps.cylinderOut = L.steps.cylinderIn = 'crane';
     L.steps.moonIn = 'moon';

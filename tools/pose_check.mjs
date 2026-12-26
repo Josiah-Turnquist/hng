@@ -25,9 +25,10 @@ import { pathToFileURL } from 'node:url';
 import { SoldierModel } from '../src/actors/soldierModel.js';
 import { roleOf } from '../src/actors/soldierKit.js';
 import { handFromGun, Xf } from '../src/actors/soldierArms.js';
-import { B, BIND } from '../src/actors/soldierRig.js';
+import { B, BIND, gripCenter } from '../src/actors/soldierRig.js';
 import { buildGun, MODELS } from '../src/weapons/models/index.js';
 import { WEAPONS } from '../src/weapons/defs.js';
+import { looseKit } from '../src/actors/soldierReload.js';
 import { bodySurface } from './bodySurface.mjs';
 
 const DEG = 180 / Math.PI;
@@ -125,7 +126,9 @@ export function man(id, who = 0, { surface = true } = {}) {
   m.anim.habit = [0.2, 0.8][who];
   m.anim.time = 1;
   m.arms._gripN = m.arms._holdN = 0;
-  m.setWeapon(buildGun(MODELS[def.model] ? def.model : id, mats, { lod: 1 }), kindOf(id));
+  const gun = buildGun(MODELS[def.model] ? def.model : id, mats, { lod: 1 });
+  looseKit(gun, mats); // (the clip or the rounds that go into it)
+  m.setWeapon(gun, kindOf(id));
   let S = null;
   if (surface) {
     const key = `${army}|${role}|${who}`;
@@ -153,6 +156,7 @@ export function gunPoints(gun) {
     gun.traverse((o) => {
       if (!o.isMesh || !o.geometry?.attributes.position) return;
       let name = 'gun';
+      for (let q = o; q && q !== gun; q = q.parent) if (q.name === 'loose') return; // (not of the gun)
       for (let q = o; q && q !== gun.parent; q = q.parent)
         if (nameOf.has(q)) {
           name = nameOf.get(q);
@@ -260,8 +264,10 @@ export const WRIST = 75,
 export function handOff({ m }) {
   const A = m.arms;
   if (!A.info?.qLG || A.trail > 0.02 || A.holderOut !== 'right' || A.letGo > 0.02) return 0;
+  // (By the palm: a hand that turns on the gun to spare its wrist is still on it.)
   handFromGun(A.G, A.qLGcur, A.tLGcur, _x);
-  return _x.p.distanceTo(m.mp.p[B.handL]);
+  const palm = gripCenter(-1, 0.015, _p2).applyQuaternion(_x.q).add(_x.p);
+  return palm.distanceTo(gripCenter(-1, 0.015, _p).applyQuaternion(m.mp.q[B.handL]).add(m.mp.p[B.handL]));
 }
 
 // One case: { id, state, d (m), what, other: [[what, how much over]] }.

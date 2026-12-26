@@ -109,11 +109,15 @@ const LOOSE_AT = 0.45, // when he begins to go slack (s after he falls), and
 const CALM = 0.35; // for how long at first nothing may fling a limb about (s)
 const SLIDE = 2.5; // the fastest anything of him goes sideways or up once he is down (m/s)
 const AT_ONCE = 0.008; // a knee or an elbow bent the wrong way comes round this much at a time (m, ten times a step)
+const JUMP = 0.04, // an elbow, hand, knee or foot whose step changes by more than this at once (m) is drawn on its way there,
+  CATCH = 0.85; // with this much of what it is behind left a sixtieth of a second later
 const QUIET = 1.6; // how long it takes him to lie quite still, once he only stirs (s)
 const EASE_IN = 0.7; // how long a joint held past its limit takes to come back within it (s)
 // Limbs vs torso: [limb particle, body particle].
 const BODY = ['chest', 'sternum', 'spine', 'pelvis', 'pubis'].map((n) => I[n]);
 const LIMBS = ['wrist-1', 'wrist1', 'tip-1', 'tip1', 'elbow-1', 'elbow1', 'knee-1', 'knee1'].map((n) => I[n]);
+
+const FREE = ['elbow', 'wrist', 'tip', 'knee', 'ankle', 'toe'].flatMap((n) => [I[`${n}-1`], I[`${n}1`]]);
 
 // His trunk as his arms meet it: this thick round the line from hips to neck,
 // and wider by FLANK to either side (m). [first point, second point, how far
@@ -140,6 +144,10 @@ export class Ragdoll {
   constructor() {
     this.x = P.map(() => new THREE.Vector3());
     this.o = P.map(() => new THREE.Vector3());
+    // Where he is drawn: as he is, but for a limb that was somewhere else a moment ago.
+    this.drawn = P.map(() => new THREE.Vector3());
+    this.late = FREE.map(() => ({ at: new THREE.Vector3(), step: new THREE.Vector3(), off: new THREE.Vector3() }));
+    this.drawnAt = -1;
     this.active = false;
     this.asleep = false;
     this.still = 0;
@@ -220,6 +228,7 @@ export class Ragdoll {
       this.gunRest = [butt.distanceTo(muzzle), butt.distanceTo(top), muzzle.distanceTo(top)];
       this.gripOffset = this.gx[0].clone().sub(this.x[I.wrist1]);
     }
+    this.drawnAt = -1;
     this.active = true;
     this.asleep = false;
     this.still = this.quiet = 0;
@@ -555,9 +564,41 @@ export class Ragdoll {
     }
   }
 
+  // Where his joints are drawn. A limb caught under him that comes free, or an
+  // elbow that goes over to its other side, does so from one step to the next:
+  // it is drawn on its way there. (What the ground stops, stops at once.)
+  _draw() {
+    const { x, drawn, late, ground } = this;
+    const steps = Math.round((this.time - this.drawnAt) / STEP),
+      first = this.drawnAt < 0;
+    if (!first && !steps) return drawn;
+    this.drawnAt = this.time;
+    for (let i = 0; i < N; i++) drawn[i].copy(x[i]);
+    FREE.forEach((i, k) => {
+      const l = late[k],
+        p = x[i];
+      if (first) {
+        l.step.set(0, 0, 0);
+        l.off.set(0, 0, 0);
+      } else {
+        l.off.multiplyScalar(CATCH ** steps);
+        const step = _a.subVectors(p, l.at).divideScalar(steps),
+          jump = _b.subVectors(step, l.step),
+          d = jump.length();
+        if (d > JUMP && step.lengthSq() > l.step.lengthSq()) l.off.addScaledVector(jump, (JUMP / d - 1) * steps);
+        l.step.copy(step);
+      }
+      l.at.copy(p);
+      if (l.off.lengthSq() < 1e-6) return;
+      const to = drawn[i].add(l.off);
+      if (ground) to.y = Math.max(to.y, ground(to.x, to.z) + P[i].r);
+    });
+    return drawn;
+  }
+
   // Write bone rotations (and the hips position) for the current particles.
   toPose(pose, mp) {
-    const x = this.x;
+    const x = this._draw();
     const bindV = (a, b) => _a.copy(P[I[b]].bind).sub(P[I[a]].bind);
     const curV = (a, b) => _b.copy(x[I[b]]).sub(x[I[a]]);
     const sideBind = _c.copy(BIND[B.thighR]).sub(BIND[B.thighL]);

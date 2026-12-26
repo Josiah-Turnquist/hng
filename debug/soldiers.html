@@ -35,6 +35,7 @@ import { makeGunMaterials } from '../src/weapons/models/kit.js';
 import { MODELS, buildGun } from '../src/weapons/models/index.js';
 import { SoldierModel } from '../src/actors/soldierModel.js';
 import { roleOf } from '../src/actors/soldierKit.js';
+import { looseKit } from '../src/actors/soldierReload.js';
 import { WEAPONS } from '../src/weapons/defs.js';
 import { soldierMaterial } from '../src/actors/soldierMaterials.js';
 
@@ -202,6 +203,11 @@ const gunFor = (f, cls) => {
   const alt = { m1903a4: 'm1903', kar98k_zf39: 'kar98k', mosin_pu: 'mosin_9130', m3_greasegun: 'thompson_m1a1', pps43: 'ppsh41' }[want];
   return MODELS[alt] ? alt : 'kar98k';
 };
+const gunOf = (id) => {
+  const g = buildGun(id, gunMats, { lod: gunLod });
+  looseKit(g, gunMats);
+  return g;
+};
 const kindFor = (id) =>
   params.get('kind') ||
   (/mp40|mp34|thompson|m3_|ppsh|pps43|ppd|stg|grease/.test(id) ? 'smg'
@@ -319,7 +325,7 @@ if (strip) {
     const f = factions[0];
     const id = gunFor(f, classes[0]);
     const m = new SoldierModel(f, lib, { seed, lod, cls: classes[0], role: params.get('role') || roleOf(WEAPONS[id]), camo: camoOf(0), carry });
-    if (params.get('gun') !== 'none') m.setWeapon(buildGun(id, gunMats, { lod: gunLod }), kindFor(id));
+    if (params.get('gun') !== 'none') m.setWeapon(gunOf(id), kindFor(id));
     m.setGround(ground);
     const z0 = i * 1.4;
     m.root.position.set(0, ground(0, z0), z0);
@@ -332,7 +338,7 @@ if (strip) {
       const id = gunFor(f, cls);
       const kind = kindFor(id);
       const m = new SoldierModel(f, lib, { seed: seed + i * 7 + row * 31, lod, cls, role: params.get('role') || roleOf(WEAPONS[id]), variant: params.has('variant') ? Number(params.get('variant')) : undefined, camo: camoOf(i), carry });
-      if (params.get('gun') !== 'none') m.setWeapon(buildGun(id, gunMats, { lod: gunLod }), kind);
+      if (params.get('gun') !== 'none') m.setWeapon(gunOf(id), kind);
       m.setGround(ground);
       const wide = /prone|crawl|dead/.test(pose);
       let x0 = (i - (factions.length - 1) / 2) * (wide ? 1.6 : 1.1);

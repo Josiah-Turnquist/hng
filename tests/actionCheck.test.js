@@ -10,9 +10,9 @@ import { checkAction, checkDeath, LET } from '../tools/action_check.mjs';
 import { man } from '../tools/pose_check.mjs';
 
 // All the faults of a test added up (before this was looked after: 368 and 171).
-const SUMS = { load: 75, rest: 65 };
+const SUMS = { load: 55, rest: 33 };
 // The most of each kind of fault, past what the tool lets go (cm, wrists in degrees).
-const MOST = { gun: 5, ground: 5, hand: 5.5, arm: 6.5, grip: 5, off: 4, joint: 30, leap: 6 };
+const MOST = { gun: 3.5, ground: 3, hand: 3.5, arm: 3.5, grip: 4.5, off: 3.5, joint: 20, leap: 2 };
 const men = new Map();
 const manWith = (id) => {
   if (!men.has(id)) men.set(id, Object.assign(man(id, 0), {}));
@@ -49,6 +49,24 @@ test('loading: every kind of feed by a hand that is on it, nothing through him',
     ['bazooka_m1a1', 'reload', 'standing'],
   ]);
   assert.ok(sum < SUMS.load, `all of it together ${sum.toFixed(0)}`);
+});
+
+test('the clip or the rounds he loads are seen in his hand, for two more draws at most', () => {
+  for (const id of ['kar98k', 'kar98k_zf39', 'c96', 'm1917_revolver', 'nagant_m1895', 'ptrd41']) {
+    const r = checkAction(id, 'reload', 'standing', { M: manWith(id), every: 6 });
+    assert.ok(r.loose > 20, `${id}: seen for ${r.loose} frames`);
+    assert.ok(r.draws <= 2, `${id}: ${r.draws} draws`);
+    assert.ok(!r.bad.off, `${id}: ${r.bad.off?.what}`);
+  }
+  // (And farther men show none of it.)
+  const { m } = manWith('kar98k');
+  m.arms.near = false;
+  const s = { stance: 0, stanceBlend: 0, speed: 0, localVelX: 0, localVelZ: 0, onGround: true, yaw: 0, aimPitch: 0, aimYawOffset: 0, aiming: false, lean: 0, recoil: 0, action: 'reload', actionT: 0, alive: true, deathT: 0 };
+  for (let i = 0; i < 60; i++) {
+    m.update(1 / 60, { ...s, actionT: i / 60 });
+    assert.ok(!m.gun.children.some((o) => o.name === 'loose' && o.visible));
+  }
+  m.arms.near = true;
 });
 
 test('a bolt, a throw, a blow, a bandage, another weapon', () => {

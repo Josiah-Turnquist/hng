@@ -238,7 +238,8 @@ export function checkAction(id, act, stance, { who = 0, M = null, kinds = null, 
   const hands = { R: [], L: [] };
   const hist = [];
   const parts = {};
-  let feedAt = 9;
+  let feedAt = 9,
+    looseWas = new Set();
   const feed = act.startsWith('reload') ? feedPoint(m, id) : null;
   const fast = act === 'throw' || act === 'blow' ? 1.7 : 1;
   const n = Math.round((A.secs + A.tail) / dt);
@@ -275,6 +276,25 @@ export function checkAction(id, act, stance, { who = 0, M = null, kinds = null, 
         now.last = was.p;
         now.lv = was.v;
       }
+    // The clip or round he puts in: it comes in his hand, and is gone when he is done.
+    const loose = m.gun?.children.find((o) => o.name === 'loose');
+    if (act.startsWith('reload') && loose) {
+      const up = loose.visible ? loose.children.filter((o) => o.visible) : [];
+      let draws = 0;
+      for (const o of up) {
+        o.traverse((x) => (draws += x.isMesh ? 1 : 0));
+        if (!doing) say('off', 9, `the ${o.name} still to be seen when he is done`);
+        if (looseWas.has(o.name) || o.name === 'strip') continue; // (the empty strip was there under the rounds)
+        _M.compose(G.p, G.q, ONE);
+        const at = new THREE.Box3().setFromObject(o, true); // (the gun's own space: it is in no scene here)
+        _G.copy(m.gun.matrixWorld).invert().premultiply(_M);
+        at.applyMatrix4(_G);
+        say('off', 100 * Math.min(...both.flat().map((b) => at.distanceToPoint(b.p) - b.r)), `the ${o.name} comes with no hand on it`);
+      }
+      out.draws = Math.max(out.draws || 0, draws);
+      out.loose = (out.loose || 0) + (up.length ? 1 : 0);
+      looseWas = new Set(up.map((o) => o.name));
+    }
     if (feed && doing) {
       G.point(feed, _w);
       for (const H of both) for (const b of H) feedAt = Math.min(feedAt, b.p.distanceTo(_w) - b.r);
@@ -372,7 +392,7 @@ export function checkAction(id, act, stance, { who = 0, M = null, kinds = null, 
     if (m.gun?.visible && doing && m.arms.holderOut !== 'sling' && !/change|bandage|use/.test(act)) {
       let near = 9;
       for (const C of gunPoints(m.gun)) {
-        if (C.name === 'sling' || C.name === 'bipod' || MOVES.includes(C.name)) continue;
+        if (C.name === 'sling' || C.name === 'bipod' || (MOVES.includes(C.name) && !(C.name === 'mag' && act === 'throw'))) continue; // (a drum is what he holds it by)
         _q.copy(G.q).invert();
         for (const H of both)
           for (const b of H) {

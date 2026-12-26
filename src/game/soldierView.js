@@ -6,6 +6,7 @@
 import { SoldierModel, OUTFIT_TOOK, Took, LODS } from '../actors/soldierModel.js';
 import { stanceNow } from '../actors/body.js';
 import { roleOf, carryOf, carryKey } from '../actors/soldierKit.js';
+import { looseKit } from '../actors/soldierReload.js';
 import { buildGun, gunLodForDistance, MODELS } from '../weapons/models/index.js';
 import { makeGunMaterials } from '../weapons/models/kit.js';
 import { doingOf, poseOf, watchHits, struck, REPAIR, RELOAD, THROW } from '../net/doing.js';
@@ -138,6 +139,9 @@ const gunsOf = (world) => known.get(world) || known.set(world, new Set()).get(wo
 function builtGun(game, id, lod) {
   const t = performance.now();
   const gun = buildGun(id, worldGunMaterials(game), { lod });
+  // (And the clip or the rounds others see go into it, once for all of its kind.)
+  const loose = lod === 1 && looseKit(gun, worldGunMaterials(game));
+  if (loose) game.world.shadows.prepare(loose);
   const have = gunsOf(game.world);
   if (!have.has(`${id}@${lod}`)) {
     have.add(`${id}@${lod}`);
@@ -394,6 +398,7 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   // his hips; a car or a tank counts only for a man on his feet, who may be on it).
   const at = m.root.position;
   if (!st.sit) s.view.under?.near(at.x, at.y - (st.ride ? 0.9 : 0), at.z, !alive, alive && !v && !clear && !(mount.t < mount.T));
+  if (m.arms) m.arms.near = lod === 0; // (the clip or round in his hand is only shown that near)
   m.update(dt, st);
   if (!hidden) footShade(game.world).add(v ? null : s, d);
   // His gun was dropped (it lies on the ground as a pickup): not in the dead hands.
