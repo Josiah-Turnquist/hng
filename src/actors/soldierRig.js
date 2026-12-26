@@ -445,8 +445,24 @@ export class ModelPose {
         q[i].copy(pose.q[i]);
         p[i].copy(pose.hips);
       } else {
-        q[i].multiplyQuaternions(q[par], pose.q[i]);
-        p[i].copy(OFFSET[i]).applyQuaternion(q[par]).add(p[par]);
+        // (q = q[par] * pose.q[i], p = p[par] + OFFSET[i] turned by q[par], in
+        // plain numbers: this is done some 15 times a frame for every man.)
+        const { _x: ax, _y: ay, _z: az, _w: aw } = q[par],
+          { _x: bx, _y: by, _z: bz, _w: bw } = pose.q[i],
+          Q = q[i],
+          P = p[i],
+          at = p[par],
+          { x, y, z } = OFFSET[i];
+        Q._x = ax * bw + aw * bx + ay * bz - az * by;
+        Q._y = ay * bw + aw * by + az * bx - ax * bz;
+        Q._z = az * bw + aw * bz + ax * by - ay * bx;
+        Q._w = aw * bw - ax * bx - ay * by - az * bz;
+        const tx = 2 * (ay * z - az * y),
+          ty = 2 * (az * x - ax * z),
+          tz = 2 * (ax * y - ay * x);
+        P.x = x + aw * tx + ay * tz - az * ty + at.x;
+        P.y = y + aw * ty + az * tx - ax * tz + at.y;
+        P.z = z + aw * tz + ax * ty - ay * tx + at.z;
       }
     }
     return this;
@@ -457,12 +473,21 @@ export class ModelPose {
   }
 }
 
+// b as seen from a: out = a turned back, times b. (In plain numbers: some 15
+// times a frame for every man.)
+function turnedBack(a, b, out) {
+  const { _x: ax, _y: ay, _z: az, _w: aw } = a,
+    { _x: bx, _y: by, _z: bz, _w: bw } = b;
+  out._x = -ax * bw + aw * bx - ay * bz + az * by;
+  out._y = -ay * bw + aw * by - az * bx + ax * bz;
+  out._z = -az * bw + aw * bz - ax * by + ay * bx;
+  out._w = aw * bw + ax * bx + ay * by + az * bz;
+}
 // Set a bone's local rotation so that its model-space rotation becomes `world`.
-const _qi = new THREE.Quaternion();
 export function setModelRotation(pose, mp, bone, world) {
   const par = PARENT[bone];
   if (par < 0) pose.q[bone].copy(world);
-  else pose.q[bone].copy(_qi.copy(mp.q[par]).invert()).multiply(world);
+  else turnedBack(mp.q[par], world, pose.q[bone]);
 }
 
 // ---------------------------------------------------------------------------
@@ -554,11 +579,22 @@ const _f0 = new THREE.Vector3(),
 function turnTo(rest, d1, n1, out) {
   _f0.copy(d1).normalize();
   _f1.copy(n1).addScaledVector(_f0, -_f0.dot(n1)).normalize();
-  _m1.makeBasis(_f0, _f1, _f.crossVectors(_f0, _f1)).multiply(rest);
+  _f.crossVectors(_f0, _f1);
+  // (Three rows of three, times those of rest.)
+  const e = _m1.elements,
+    r = rest.elements;
+  for (let k = 0; k < 12; k += 4) {
+    const a = r[k],
+      b = r[k + 1],
+      c = r[k + 2];
+    e[k] = _f0.x * a + _f1.x * b + _f.x * c;
+    e[k + 1] = _f0.y * a + _f1.y * b + _f.y * c;
+    e[k + 2] = _f0.z * a + _f1.z * b + _f.z * c;
+  }
   return out.setFromRotationMatrix(_m1);
 }
 export function solveTwoBone(pose, mp, a, b, target, pole, maxStretch = 0.999) {
-  const info = CHAINS[`${a}`];
+  const info = CHAINS[a];
   const A = mp.p[a];
   _u.copy(target).sub(A);
   let dist = _u.length();
@@ -582,7 +618,7 @@ export function solveTwoBone(pose, mp, a, b, target, pole, maxStretch = 0.999) {
   turnTo(info.r1, _dd.copy(_E).sub(A), _n, _q1);
   turnTo(info.r2, _dd.copy(_T).sub(_E), _n, _q2);
   setModelRotation(pose, mp, a, _q1);
-  pose.q[b].copy(_q1).invert().multiply(_q2);
+  turnedBack(_q1, _q2, pose.q[b]);
   // Keep the model pose in step for the bones we changed (and the end joint).
   mp.q[a].copy(_q1);
   mp.q[b].copy(_q2);

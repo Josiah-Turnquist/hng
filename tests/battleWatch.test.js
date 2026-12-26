@@ -11,10 +11,10 @@ import { watch } from '../tools/battle_watch.mjs';
 // [how many faults, the worst (cm, degrees or mm: tools/battleLook.mjs)] by what is measured.
 const OFFLINE = {
   'gun in him': [13, 6],
-  'limb in the ground': [2, 9],
-  hand: [4, 40],
+  'limb in the ground': [1, 9],
+  hand: [2, 15],
   leap: [10, 14],
-  'all of him leaps': [1, 62], // (the game pushes a man out of a parked motorcycle he lies against)
+  'all of him leaps': [0, 0], // (the game no longer pushes a man out of a parked motorcycle in one step)
   joint: [2, 82],
   'man in a wall': [2, 15], // (seed 7 has five: one man reloading hard up against a bank)
   'gun in a wall': [2, 18],
@@ -50,8 +50,7 @@ function holds(r, limits) {
 }
 
 // (Any change to how men move makes a short battle play out differently, so it is
-// four of them. Seed 3 holds all but one: the game puts a man out of a parked
-// sidecar outfit 64 cm in one step, src/game/game.js.)
+// four of them. Seed 3 holds all but one: a gun is in its man 16 times.)
 for (const seed of [4, 5, 9, 10])
   test(`men fighting in a battle on this machine (${seed})`, async () => {
     holds(await watch({ seed }, { seconds: 6, perSide: 4, alike: true, skip: 60 }), OFFLINE);

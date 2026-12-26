@@ -18,7 +18,7 @@
 //
 // Levels of detail (triangles, about): 0 = 30-46k (fine enough for cloth folds), 1 = 3.5-5.6k, 2 = 0.9-1.3k.
 import * as THREE from 'three';
-import { B, BONE_NAMES, PARENT, BIND, OFFSET, EYE_R } from './soldierRig.js';
+import { B, BONE_NAMES, BODY_BONES, PARENT, BIND, OFFSET, EYE_R } from './soldierRig.js';
 import { buildOutfit, storePerson, personParams, variantCount, mulberry, carryKey, clearClothes } from './soldierKit.js';
 import './soldierKitUS.js';
 import './soldierKitGE.js';
@@ -46,6 +46,7 @@ const OUTFIT_CACHE = new Map();
 // an army's kits look the same with and without them, and one outfit does for
 // both. (tests/soldierWork.test.js holds the kits to it.)
 export const GRENADES_GONE = { US: 1, GE: 1, SU: 2 };
+const nothing = () => {};
 const seenAt = (faction, lod, carry) => (carry?.grenades && lod >= GRENADES_GONE[faction] ? { ...carry, grenades: false } : carry);
 const outfitKey = (m, lod) => `${m.faction}|${m.cls}|${m.variant}|${m.role}|${lod}|${m.camo || ''}|${carryKey(seenAt(m.faction, lod, m.carry))}`;
 // How long something has been taking to build (ms): as a rule, and the longest
@@ -171,7 +172,7 @@ export class SoldierModel {
       const b = new THREE.Bone();
       b.name = n;
       b.position.copy(OFFSET[i]);
-      b.quaternion._onChange(() => {}); // (its angles about x, y and z, which nothing reads, are not worked out)
+      b.quaternion._onChange(nothing); // (its angles about x, y and z, which nothing reads, are not worked out)
       return b;
     });
     for (let i = 1; i < this.bones.length; i++) this.bones[PARENT[i]].add(this.bones[i]);
@@ -201,6 +202,7 @@ export class SoldierModel {
     this._groundFn = null;
     this._gunXf = new Xf();
     this._hitboxes = [];
+    this._stoodAt = [0, 0, 0, 0, 0]; // (his root last frame: see update)
     this._groundModel = (x, z) => {
       if (!this._groundFn) return 0;
       const e = this.root.matrixWorld.elements;
@@ -310,6 +312,7 @@ export class SoldierModel {
   // Terrain height function groundAt(x, z) -> y (world). Used for foot placement
   // and for the ragdoll to settle on.
   setGround(fn) {
+    if ((fn || null) !== this._groundFn) this.anim.moves++;
     this._groundFn = fn || null;
   }
 
@@ -350,10 +353,18 @@ export class SoldierModel {
       if (s.yaw !== undefined) root.rotation.y = s.yaw;
     }
     root.updateWorldMatrix(true, false);
+    // (Whether he has stayed where he was: then so has the ground under him.)
+    const e = root.matrixWorld.elements,
+      at = this._stoodAt;
+    if (!(at[0] === e[0] && at[1] === e[8] && at[2] === e[12] && at[3] === e[13] && at[4] === e[14])) {
+      this.anim.moves++;
+      (at[0] = e[0]), (at[1] = e[8]), (at[2] = e[12]), (at[3] = e[13]), (at[4] = e[14]);
+    }
     let holder = 'right';
     this.arms.far = this.anim.far = this.lod === LODS - 1;
     if (!alive) {
       if (!this.ragdoll.active) this._startRagdoll(s);
+      this.arms.fall();
       const steps = this._pending || 0;
       this._pending = 0;
       if (steps > 0) for (let i = 0; i < steps; i++) this.ragdoll.update(1 / 60, this._groundModel, 1);
@@ -474,7 +485,16 @@ export class SoldierModel {
   // Write the current pose to the bones.
   applyPose() {
     const pose = this.pose;
-    for (let i = 0; i < this.bones.length; i++) this.bones[i].quaternion.copy(pose.q[i]);
+    // (At the lowest detail his hands have no fingers.)
+    const n = this.lod === LODS - 1 ? BODY_BONES : this.bones.length;
+    for (let i = 0; i < n; i++) {
+      const to = this.bones[i].quaternion,
+        q = pose.q[i];
+      to._x = q._x;
+      to._y = q._y;
+      to._z = q._z;
+      to._w = q._w;
+    }
     this.bones[0].position.copy(pose.hips);
   }
 

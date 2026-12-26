@@ -16,11 +16,17 @@ export const damp = (cur, target, rate, dt) => cur + (target - cur) * (1 - Math.
 // The same, but it starts gently too (a man brings his rifle up from rest: with
 // damp the first frame was the fastest of all). o[k] moves, v[k] is its speed.
 export const ease = (o, v, k, target, rate, dt) => {
+  const j = o[k] - target,
+    now = v[k] || 0;
+  // (There already, as most of them are at any one time.)
+  if (j < 1e-9 && j > -1e-9 && now < 1e-9 && now > -1e-9) {
+    v[k] = 0;
+    return (o[k] = target);
+  }
   const w = 2 * rate,
     e = Math.exp(-w * dt),
-    j = o[k] - target,
-    c = (v[k] || 0) + w * j;
-  v[k] = ((v[k] || 0) - w * c * dt) * e;
+    c = now + w * j;
+  v[k] = (now - w * c * dt) * e;
   return (o[k] = target + (j + c * dt) * e);
 };
 // A smooth path through keys [[t, a, b, c, ...], ...], at rest at both ends:
@@ -92,6 +98,8 @@ const HIP_GIVE = 0.06;
 // Where a lying man asks what is under him (x, z in his own frame, m): his
 // chest, ahead of it, either side of it, his hips, and his feet.
 const UNDER = [[0, -0.2], [0, -0.65], [-0.24, -0.25], [0.24, -0.25], [0, 0.16], [-0.22, 0.95], [0.22, 0.95]];
+const HIPS_ON = [[-0.13, 0.12], [0.13, 0.12], [0, -0.02], [0, 0.32]]; // (round the hips: _groundUnder)
+const HIP_THICK = 0.17; // his hips, front to back, from the bone to the ground (m)
 const FOOT_ON = 0.3; // how much further ahead his front foot goes, kneeling uphill (m)
 const STEEP = 0.8; // the steepest he follows (rise over run: stairs are 0.7)
 const LEAN_RATE = 14; // how fast he settles onto ground that changes under him (1/s)
@@ -222,6 +230,26 @@ class Foot {
   }
 }
 
+// Which way his chest faces (yaw). Lying down its front points at the ground:
+// there the way his head lies from it tells. In between it passes from the one
+// to the other: they are some degrees apart, and his chest, and all he held or
+// had slung, jumped by as much half way down. (Each counts for as much as it
+// lies level. first: a turn put on both before they are looked at.)
+const _fa = new THREE.Vector3(),
+  _fb = new THREE.Vector3();
+export function facing(chest, prone, first = null) {
+  if (prone <= 0.3 || prone >= 0.7) {
+    _fa.set(0, prone < 0.5 ? 0 : 1, prone < 0.5 ? -1 : 0).applyQuaternion(chest);
+    if (first) _fa.applyQuaternion(first);
+    return yawOf(_fa.x, _fa.z);
+  }
+  const w = smooth(0.3, 0.7, prone);
+  _fa.set(0, 0, -1).applyQuaternion(chest);
+  _fb.set(0, 1, 0).applyQuaternion(chest);
+  if (first) _fa.applyQuaternion(first), _fb.applyQuaternion(first);
+  return yawOf((1 - w) * _fa.x + w * _fb.x, (1 - w) * _fa.z + w * _fb.z);
+}
+
 export class SoldierAnimator {
   constructor() {
     this.pose = new Pose();
@@ -252,7 +280,11 @@ export class SoldierAnimator {
     this.kneeTurn = [0, 0]; // each knee's swing out to keep off the ground (rad)
     this.under = UNDER.map(() => 0); // the ground under him as he lies (UNDER, eased, m)
     this.underTo = UNDER.map(() => 0); // (what it is easing to)
+    this.hipsOver = [0, 0, 0, 0];
+    this.hipsTurn = 0;
     this.underN = 0;
+    this.moves = 0; // (one more each time his root is elsewhere than a frame ago: set by the model)
+    this.known = [0, 1, 2, 3, 4, 5].map(() => ({ x: 0, z: 0, y: 0, n: 0, moves: -1 })); // the ground at his feet and knee, as last looked up (_groundAt)
     this.far = false; // (drawn at the lowest detail: set by the model)
     // How the ground lies under a lying man's chest and arms: how high at his
     // root (h) and how steep to the right (x) and to the back (z), as far as he
@@ -414,6 +446,23 @@ export class SoldierAnimator {
     return pose;
   }
 
+  // The ground at a place by his feet or knee (i: which). While he stays where
+  // he is it is looked up anew only now and then: that is dear, on a map.
+  _groundAt(i, x, z) {
+    const K = this.known[i],
+      dx = x - K.x,
+      dz = z - K.z,
+      near = this.far ? 5e-3 : 1e-4;
+    if (K.moves === this.moves && K.n > 0 && dx < near && dx > -near && dz < near && dz > -near) {
+      K.n--;
+      return K.y;
+    }
+    K.n = 10;
+    K.moves = this.moves;
+    K.x = x;
+    K.z = z;
+    return (K.y = this.groundOffset(x, z));
+  }
   // What the ground (or the floor or the stairs) does under him as he lies.
   _groundUnder(dt) {
     const S = this.slope,
@@ -429,6 +478,22 @@ export class SoldierAnimator {
     if (!this.lay || --this.underN <= 0) {
       this.underN = this.far ? 8 : 3;
       for (let i = 0; i < T.length; i++) T[i] = clamp(g(UNDER[i][0], UNDER[i][1]), -0.8, 0.8);
+      // (Over the edge of a step or a landing his hips rest on the highest of
+      // what is under them, not on what is under the middle of them. Ground
+      // that only slopes gives nothing here.)
+      if (!this.far) {
+        const hx = clamp((T[6] - T[5]) / 0.44, -STEEP, STEEP),
+          hz = clamp((0.5 * (T[5] + T[6]) - T[0]) / 1.15, -STEEP, STEEP);
+        // (Two of the four places each time, the other two the next.)
+        const V = this.hipsOver;
+        this.hipsTurn = this.lay ? (this.hipsTurn ? 0 : 1) : 2;
+        for (let i = 0; i < 4; i++) {
+          if (this.hipsTurn !== 2 && (i & 1) !== this.hipsTurn) continue;
+          const [x, z] = HIPS_ON[i];
+          V[i] = g(x, z) - T[4] - hx * x - hz * (z - UNDER[4][1]);
+        }
+        T[4] += clamp(Math.max(V[0], V[1], V[2], V[3]), 0, 0.25);
+      }
     }
     let any = 0;
     for (let i = 0; i < U.length; i++) {
@@ -483,7 +548,8 @@ export class SoldierAnimator {
     tilted(_qh, hipW, hz);
     const hq = _q3.copy(pose.q[B.hips]).premultiply(_qh);
     const h = _ph.copy(pose.hips);
-    h.y += w * U[4];
+    // (As thick as he is there: on a steep stair that reaches further straight down.)
+    h.y += w * (U[4] + HIP_THICK * (Math.sqrt(1 + hx * hx + hz * hz) - 1));
     // (They stay as far from his chest as his back is long.)
     const to = _v.copy(OFFSET[B.spine]).applyQuaternion(hq).add(h).sub(c).negate();
     const flat = Math.hypot(to.x, to.z),
@@ -846,22 +912,23 @@ export class SoldierAnimator {
         const x = _v.x,
           z = _v.z;
         for (let i = 0; i < 3; i++) {
-          gt = clamp(g(_v.x, _v.z), -0.3, 0.3);
+          gt = clamp(this._groundAt(2, _v.x, _v.z), -0.3, 0.3);
           const s = gt > 0 ? aimK * Math.min(FOOT_ON, Math.sqrt(LEN.shin ** 2 - (0.98 * LEN.shin - gt) ** 2) - 0.2 * LEN.shin) : 0;
           _v.x = x - sk * s;
           _v.z = z - ck * s;
+          if (!s) break;
         }
         _v.y += gt;
       }
       this.ankleT[0].lerp(_v, k);
       // (That foot well under him and the knee a little out, or it ends up in the ground.)
       rot(0.13, 0.12 - 0.01 * sit, 0.29 - 0.03 * aimK - 0.13 * sit, _v);
-      if (g) _v.y += this.kneeFoot = clamp(g(_v.x, _v.z), -0.12, 0.2);
+      if (g) _v.y += this.kneeFoot = clamp(this._groundAt(3, _v.x, _v.z), -0.12, 0.2);
       this.ankleT[1].lerp(_v, k);
       if (g) {
         // (That boot flat on the slope.)
         rot(-0.14, 0, -0.5, _v2);
-        gt = clamp((g(_v2.x, _v2.z) - gt) / 0.15, -0.5, 0.5);
+        gt = clamp((this._groundAt(4, _v2.x, _v2.z) - gt) / 0.15, -0.5, 0.5);
       }
       this.footQ[0].slerp(_q.setFromAxisAngle(AY, ky + 0.25).multiply(qAxis(_q2, AX, gt - up2 / BALL)), k);
       this.footQ[1].slerp(_q.setFromAxisAngle(AY, ky - 0.1).multiply(qAxis(_q2, AX, -1.2)), k);
@@ -908,13 +975,15 @@ export class SoldierAnimator {
     for (let i = 0; i < 2 && h > 0.02 && R > 0.05; i++) {
       const cs = Math.cos(turn) * h,
         sn = Math.sin(turn) * h;
-      const g = clamp(this.groundOffset(hip.x + u.x * along + p.x * cs + c.x * sn, hip.z + u.z * along + p.z * cs + c.z * sn), -0.3, 0.3);
+      const g = clamp(this._groundAt(5, hip.x + u.x * along + p.x * cs + c.x * sn, hip.z + u.z * along + p.z * cs + c.z * sn), -0.3, 0.3);
       // (As far from the ground as on the level.)
       // (And never in it, half way down as well.)
       const a = Math.acos(clamp(Math.max(p.y + (g - (this.kneeFoot * along) / d) / h, (g + KNEE_ON - hip.y - u.y * along) / h) / R, -1, 1));
       const x = wrap(phi - a),
         y = wrap(phi + a);
-      turn = clamp(Math.abs(x - was) < Math.abs(y - was) ? x : y, -1.2, 1.2);
+      const to = clamp(Math.abs(x - was) < Math.abs(y - was) ? x : y, -1.2, 1.2);
+      if (Math.abs(to - turn) < 1e-3) i = 2; // (it is there already)
+      turn = to;
     }
     // (Taken up as he gets down onto it, with a bent leg, and never at once.)
     turn *= smooth(0.05, 0.15, h);
@@ -1037,7 +1106,7 @@ export class SoldierAnimator {
     const fy = sm.hipYaw - f.side * (0.08 + (0.16 + 0.07 * this.own()[1]) * (sm.relax || 0));
     const fwdX = -Math.sin(fy),
       fwdZ = -Math.cos(fy);
-    const gy = this.groundOffset ? clamp(this.groundOffset(f.x, f.z), -0.35, 0.35) : 0;
+    const gy = this.groundOffset ? clamp(this._groundAt(i, f.x, f.z), -0.35, 0.35) : 0;
     if (f.planted && f.pitch > 0) {
       const p = f.pitch;
       const ux = -BALL * Math.cos(p) + ANKLE_H * Math.sin(p);
@@ -1098,6 +1167,13 @@ export class SoldierAnimator {
           pole.applyAxisAngle(_v3, step - go);
           at.rate = Math.min(KNEE_PACE * this.quick, Math.abs(step) / this.dtNow + this.quick ** 2);
         }
+        // (On its way round it passes low, out at his side, and went into the
+        // ground there: it is lifted a little on the way. Not when it would
+        // take much, or it would jump over to the other side.)
+        const low = smooth(0.02, 0.2, down) * (1 - smooth(0.4, 0.7, down));
+        const over = low > 0 ? liftJoint(hip, t, LEN.thigh, LEN.shin, pole, up + 0.02, i ? 1 : -1, _v3) : 0,
+          o = Math.abs(over);
+        if (o > 1e-3 && o < 0.5) pole.applyAxisAngle(_v3, (low * over * o * (1 - o / 0.5)) / (o + 0.15));
       } else at.rate = 3;
       at.to.copy(pole);
       _v2.copy(this.kneeWas[i]).addScaledVector(_v3, -this.kneeWas[i].dot(_v3));
@@ -1355,13 +1431,7 @@ export class SoldierAnimator {
     const blade = ((this.bladeAngle ?? 0.35) + 0.2 * (this.info.kneel || 0) * (this.elbowRest || 0)) * sm.aim * lerp(1, 0.3, prone); // (lying down too, his body a little across the line)
     const lie = (this.lieTurn || 0) * sm.aim * prone; // (more so behind a gun held far out)
     const target = sm.yaw - blade - lie + (this.info.seated ? 0 : this.sway * (1 - prone));
-    _v.set(0, 0, -1).applyQuaternion(mp.q[B.chest]);
-    let cur = yawOf(_v.x, _v.z);
-    if (prone > 0.5) {
-      // Lying down the chest's forward points down; use its up axis instead.
-      _v.set(0, 1, 0).applyQuaternion(mp.q[B.chest]);
-      cur = yawOf(_v.x, _v.z);
-    }
+    const cur = facing(mp.q[B.chest], prone);
     let d = wrap(target - cur);
     const lim = lerp(1.3, 0.45, prone) + lie;
     d = clamp(d, -lim, lim);

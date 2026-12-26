@@ -99,7 +99,7 @@ export const HOLDS = {
   // (A launcher across him by the left hand, the mouth down ahead of him, the open end up by the right hand.)
   tube: [
     { turn: 1.15, rise: -0.55, roll: 0, x: -0.18, y: -0.24, z: -0.42 },
-    { turn: 1.15, rise: -0.4, roll: 0, x: -0.18, y: -0.08, z: -0.42 },
+    { turn: 1.15, rise: -0.2, roll: 0, x: -0.18, y: 0.03, z: -0.5 },
     { turn: 1.3, rise: 0, roll: 0, x: -0.2, y: 0, z: -0.5 },
   ],
   // (A spent Panzerfaust: down beside him, and a new one up again.)
@@ -115,6 +115,8 @@ export const POUCH = {
   belt: [V(0.14, 0.075, -0.186), V(0.175, 0.123, -0.176), V(0.42, -0.073, -0.293)],
   // (A drum, a pan or a box of belt out of the bag at his side.)
   bag: [V(0.434, 0.024, -0.234), V(0.434, 0.028, -0.017), V(0.47, -0.03, -0.142)],
+  // (A rocket out of it: lying, held higher, for its length.)
+  rocket: [V(0.434, 0.024, -0.234), V(0.434, 0.028, -0.017), V(0.47, 0.045, -0.142)],
 };
 
 // A hand (side 1 the right) with something r thick against its palm at p, the
@@ -574,7 +576,7 @@ const LOADS = {
     const mid = moved(M, V(0, 0, half)),
       out = moved(M, V(0, 0, end - r.min.z + 0.02)),
       tail = moved(H, V(0, 0, half));
-    const L = { keep: -1, hold: 'tube', pouch: 'bag', slide: half };
+    const L = { keep: -1, hold: 'tube', pouch: 'rocket', slide: half };
     L.path = [[0, 'grip', null], [0.2, 'pouch', ROUND], [0.27, 'pouch', ROUND], [0.48, out, ROUND], [0.58, mid, ROUND], [0.6, mid, OPEN], [0.67, tail, FLAT], [0.78, H, FLAT], [0.81, H, FLAT], [0.97, 'grip', null], [1, 'grip', null]];
     L.carry = [['rocket', 0.24, 0.59, M, 0.5, 0.56], ['rocket', 0.59, 0.67, null], ['rocket', 0.67, 0.79, H, 0, 0.1]];
     L.gone = [['rocket', 0, 0.24]];

@@ -49,3 +49,12 @@ for (const id of ['mosin_9130', 'thompson_m1a1', 'm1911a1', 'nagant_m1895', 'dp2
     await watchOwn(id, w.see);
     w.done();
   });
+// (Its thumb was half a millimetre into the first finger all through a reload,
+// lying and running, which is most of what the tool's count had gone up by.)
+test("bar_m1918a2: another soldier's thumb clear of his first finger", () => {
+  let bad = 0;
+  watchSoldier('bar_m1918a2', (what, side, H, was) => {
+    if (side > 0) for (const [kind] of handFaults(H, was)) if (kind === 'thumb inside') bad++;
+  }, { acts: { reload: ['lying'] }, stances: { lying: { stance: 2, stanceBlend: 2 } } });
+  assert.ok(bad < 10, `${bad} times in it (about 150)`);
+});
