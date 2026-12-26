@@ -18,12 +18,14 @@ import './soldierKitUS.js';
 import './soldierKitGE.js';
 import './soldierKitSU.js';
 import { SoldierArms, weaponInfo, handFromGun, Xf } from './soldierArms.js';
-import { rightRow, leftRow, ROW_L, ROW_R } from './handFit.js';
+import { rightRow, leftRow, decode, ROW_L, ROW_R } from './handFit.js';
+import { HOLDS_FP } from './handHoldsFP.js';
 
 const ARM = {
   [-1]: new Set([B.upperArmL, B.forearmL, B.handL, ...Object.values(FINGER_BONES[-1]).flat()]),
   [1]: new Set([B.upperArmR, B.forearmR, B.handR, ...Object.values(FINGER_BONES[1]).flat()]),
 };
+const FINGER_LIST = { [-1]: Object.values(FINGER_BONES[-1]).flat(), [1]: Object.values(FINGER_BONES[1]).flat() };
 const _v = new THREE.Vector3(),
   _v2 = new THREE.Vector3(),
   _v3 = new THREE.Vector3(),
@@ -43,13 +45,37 @@ const holdXf = SoldierArms.prototype._holdXf;
 const HOLD_TH = 0.67,
   HOLD_AL = 0.52;
 const CUP = { cy: -0.06, cup: 0.004, tilt: 0, thumbAlong: true }; // (a gun with no fit)
-const MOVE = 0.11; // a hand goes from one hold or part to the next in this time (s)
+// A hand goes from one hold or part to the next at this pace (m/s), in no less
+// and no more than these times (s), swinging out clear of the gun on the way.
+const PACE = 2.7,
+  MOVE = [0.09, 0.26],
+  SWING_OUT = 0.3;
+const OVER = new Set(['cover', 'clip', 'slide']); // what is worked from above the gun
+// How a hand comes to the clip guide with the rounds (m, gun space): from above,
+// or from the right where a scope is over it.
+export const clipStroke = (anchors) => (anchors.scopeEye || anchors.eyepiece ? [0.05, 0.004, 0.02] : [0, 0.045, 0]);
+const FINGER_PACE = 28 * (Math.PI / 180); // the most a finger's joint turns in a 60th of a second
+
+// The hands fitted to the parts of a gun that are worked (tools/fit_hands_fp.mjs),
+// unpacked once per model: { job: { side, part, q, p, row } }.
+const worked = new Map();
+function worksOf(name) {
+  name = (name || '').split('+')[0];
+  let W = worked.get(name);
+  if (W === undefined) {
+    let h = HOLDS_FP[name];
+    if (typeof h === 'string') h = HOLDS_FP[h];
+    W = h ? Object.fromEntries(Object.entries(h).map(([job, [side, part, at, row]]) => [job, { side, part, p: new THREE.Vector3(at[0], at[1], at[2]).multiplyScalar(1e-4), q: new THREE.Quaternion(at[3], at[4], at[5], at[6]).normalize(), row: decode(row) }])) : null;
+    worked.set(name, W);
+  }
+  return W;
+}
 
 // Two-bone arm IK for the first-person arms: the elbow for wrist W, bending
 // toward pole. When W is out of the arm's reach (or too close), the shoulder,
 // which is never in view, is moved along the line to it, so the forearm always
 // ends exactly at the wrist. Writes the shoulder used to outS, the elbow to outE.
-function armIK(S, W, pole, outS, outE) {
+export function armIK(S, W, pole, outS, outE) {
   const L1 = LEN.upperArm,
     L2 = LEN.forearm;
   const d = _ik.copy(W).sub(S);
@@ -136,7 +162,7 @@ export class FirstPersonArms {
     const person = personParams(faction, rng);
     const nv = variantCount(faction, cls);
     // (Without the baked shading of the body round them: these arms are held up.)
-    const { b, info } = buildOutfit(faction, cls, (variant ?? v0) % nv, 0, role, { bakes: false, camo });
+    const { b, info } = buildOutfit(faction, cls, (variant ?? v0) % nv, 0, role, { bakes: false, camo, ownView: true });
     const arms = cutArms(b, new SkinBuilder(1));
     cutArms(buildPerson(person, 0, info), arms);
     if (this.mesh) {
@@ -155,8 +181,16 @@ export class FirstPersonArms {
     this.key = `${faction}|${cls}|${seed}|${role}|${variant}|${camo || ''}`;
   }
 
-  setWeapon(gun, kind) {
+  // rest: where its parts stand at rest ({ name: { p, q } }).
+  setWeapon(gun, kind, rest = null) {
     this.info = gun ? weaponInfo(gun, kind) : null;
+    this.works = gun ? worksOf((gun.root || gun).name) : null;
+    // (A drum or a pan: a hand goes round it. One on top of the gun: over it.)
+    const mag = this.info?.parts?.mag || this.info?.parts?.magazine;
+    const size = mag ? new THREE.Box3().setFromObject(mag, true).getSize(_v).toArray().sort((a, b) => b - a) : [0, 0];
+    this.broadMag = size[1] > 0.11;
+    this.magOnTop = !!mag && (rest?.mag?.p.y ?? mag.position.y) > 0.03;
+    this.partRest = rest || Object.fromEntries(Object.entries(this.info?.parts || {}).map(([n, p]) => [n, { p: p.position.clone(), q: p.quaternion.clone() }]));
     // The support hand on a fore-end, tube or magazine: the ways it may lie
     // round it, worked out once (gun space), and the way it lies now.
     // (A drum is cupped from below, as standing men hold it.)
@@ -180,6 +214,7 @@ export class FirstPersonArms {
     this.rowR ||= new Float32Array(ROW_R);
     this.rowL ||= new Float32Array(ROW_L);
     if (this.info?.fit) rightRow(this.info.fit.R, 0, this.rowR);
+    this._fingers = null; // (a new gun comes up already held)
     this.now = { [1]: null, [-1]: null }; // where each hand was, on the gun, and what it was at
     this.onTrigger = 0;
     this._occ(null);
@@ -194,6 +229,46 @@ export class FirstPersonArms {
       X.p.add(_v.set(-row[0], row[1], row[2]).applyQuaternion(X.q));
     }
     return X;
+  }
+
+  // The hand that works a part (viewmodel.js jobOf), as fitted to it, where that
+  // part is now: { side, at, p, q (gun space), row }; null: nothing to hold.
+  // lift: how far a turning bolt's handle is up (0 .. 1).
+  workHold(job, step, u, lift = 0) {
+    if (job === 'aimedBolt') job = 'bolt';
+    const W = this.works?.[job === 'belt' ? 'mag' : job === 'chargeL' ? 'charge' : job];
+    if (!W) return null;
+    const out = ((this._work ||= {})[W.side] ||= { p: new THREE.Vector3(), q: new THREE.Quaternion() });
+    out.side = W.side;
+    out.at = job;
+    out.row = W.row;
+    out.p.copy(W.p);
+    out.q.copy(W.q);
+    const part = W.part && this.info.parts[W.part],
+      R = W.part && this.partRest[W.part];
+    const up = this.works.boltUp;
+    if (job === 'bolt' && up) {
+      // Round with the handle's end, the hand turning as it was fitted to it
+      // with the handle down and up.
+      const K = _a.copy(this.info.anchors.boltHandle).sub(R.p);
+      const K1 = _b.copy(K).applyAxisAngle(_c.set(0, 0, 1), Math.PI / 2);
+      const off = _hs.copy(out.p).sub(R.p).sub(K).lerp(_v.copy(up.p).sub(R.p).sub(K1), lift);
+      const back = part.position.z - R.p.z;
+      out.p.copy(K).applyAxisAngle(_c, (lift * Math.PI) / 2).add(off).add(R.p);
+      out.p.z += back;
+      out.q.slerp(up.q, lift);
+      out.row = this._boltRow ||= new Float32Array(ROW_L);
+      for (let i = 0; i < ROW_L; i++) out.row[i] = W.row[i] + (up.row[i] - W.row[i]) * lift;
+    } else if (part) {
+      // As it lay on the part at rest, wherever the part has gone.
+      _q.copy(part.quaternion).multiply(_q2.copy(R.q).invert());
+      out.p.sub(R.p).applyQuaternion(_q).add(part.position);
+      out.q.premultiply(_q);
+    } else if (step === 'clip' || step === 'round') {
+      // Down from above with the rounds, pushed in, and up again.
+      out.p.addScaledVector(_v.fromArray(clipStroke(this.info.anchors)), 1 - Math.sin(Math.PI * Math.min(1, Math.max(0, (u - 0.1) / 0.9))) ** 2);
+    }
+    return out;
   }
 
   // The gun's occluding capsules for the arms' shading (soldierMaterial, first
@@ -277,42 +352,71 @@ export class FirstPersonArms {
     const ua = side > 0 ? B.upperArmR : B.upperArmL;
     const H = (this._h ||= { [1]: new Xf(), [-1]: new Xf() })[side];
     // The support hand on a fore-end, a tube or a magazine ahead of the trigger.
-    const fore = side < 0 && info && G && this.fore && target.mode === 'grip';
+    // (own: a hold fitted for his own view, where the plain one is not good enough.)
+    const own = target.mode === 'grip' && G ? (side > 0 ? this.works?.hold : this.works?.holdL) : null;
+    const fore = side < 0 && info && G && this.fore && target.mode === 'grip' && !own;
     if (side < 0) this.foreHeld = !!fore;
-    if (fore) this._foreHold(G, shoulder, target.pole, H, dt);
+    if (fore) {
+      this._foreHold(G, shoulder, target.pole, H, dt);
+      // (A drum it holds the gun by comes away in it.)
+      const mag = info.drum && target.withMag && info.magPart;
+      if (mag) H.p.add(_v.copy(mag.position).sub(this.partRest[mag.name]?.p || mag.position).applyQuaternion(G.q));
+    }
+    else if (own) {
+      H.q.copy(G.q).multiply(own.q);
+      H.p.copy(own.p).applyQuaternion(G.q).add(G.p);
+    } else if (target.mode === 'work') {
+      H.q.copy(G.q).multiply(target.hold.q);
+      H.p.copy(target.hold.p).applyQuaternion(G.q).add(G.p);
+    }
     else if (info && G && target.mode !== 'point' && (side > 0 || info.qLG)) {
       handFromGun(G, side > 0 ? info.qHG : info.qLG, side > 0 ? info.tHG : info.tLG, H);
     } else if (info && G) {
-      // Work with the fingertips at a point (bolt, magazine, clip), the hand
-      // turned as on its grip.
-      // (At a bolt or its handle the handle lies in the crook of the bent
-      // fingers, the hand outside the gun; the left hand there lies as the right
-      // one would on that side.)
-      const bolt = target.at === 'bolt';
-      if (bolt && side < 0) {
-        H.q.copy(G.q).multiply(_q.set(-info.qHG.x, info.qHG.y, info.qHG.z, info.qHG.w));
-      } else if (side > 0 || info.qLG) handFromGun(G, side > 0 ? info.qHG : info.qLG, side > 0 ? info.tHG : info.tLG, H);
+      // The fingertips at a point, the hand turned as on its grip.
+      if (side > 0 || info.qLG) handFromGun(G, side > 0 ? info.qHG : info.qLG, side > 0 ? info.tHG : info.tLG, H);
       else H.q.copy(G.q);
-      const tip = (bolt ? _v.set(side * -0.03, -0.095, -0.015) : _v.set(side * -0.02, -0.11, -0.025)).applyQuaternion(H.q);
-      H.p.copy(target.point).sub(tip);
+      H.p.copy(target.point).sub(_v.set(side * -0.02, -0.11, -0.025).applyQuaternion(H.q));
     }
     // From one thing to the next in a moment: from where it was on the gun.
     if (info && G && this.now) {
+      const on = target.on || G; // (the gun itself, where G is turned for the hand's sake)
       const at = target.at || target.mode;
-      const N = (this.now[side] ||= { at, t: 1, from: new Xf(), is: new Xf(), fit: target.mode === 'grip' ? 1 : 0 });
+      const N = (this.now[side] ||= { at, was: at, t: 1, T: MOVE[0], out: 0, from: new Xf(), is: new Xf() });
+      const Gi = _q.copy(on.q).invert();
       if (N.at !== at) {
         N.at = at;
         N.t = 0;
         N.from.copy(N.is);
+        const far = _v.copy(H.p).sub(on.p).applyQuaternion(Gi).distanceTo(N.is.p);
+        N.T = Math.min(MOVE[1], Math.max(MOVE[0], far / PACE));
+        // (Round a box or drum of belt, further.)
+        const round = (a) => a === 'belt' || (a === 'mag' && this.broadMag);
+        const wide = round(at) || round(N.was);
+        // (The shooting finger comes off the trigger at once as the hand goes.)
+        N.trig = side > 0 && N.was === 'grip';
+        N.late = wide ? (round(at) ? 1 : -1) : 0;
+        N.out = wide ? 0.12 : Math.min(0.045, far * SWING_OUT);
+        // (Over the top of the gun, or under it.)
+        const over = OVER.has(at) || OVER.has(N.was) || (wide && this.magOnTop);
+        if (over) N.out *= 1.6;
+        N.was = at;
       }
-      N.t = Math.min(1, N.t + dt / MOVE);
-      const Gi = _q.copy(G.q).invert();
+      N.t = Math.min(1, N.t + dt / N.T);
       if (N.t < 1) {
-        const w = 1 - N.t * N.t * (3 - 2 * N.t);
-        H.p.lerp(_v.copy(N.from.p).applyQuaternion(G.q).add(G.p), w);
-        H.q.slerp(_q2.copy(G.q).multiply(N.from.q), w);
+        // (Out from what it held first, or in to what it goes to last.)
+        const a = N.late < 0 ? N.t ** 1.6 : N.late > 0 ? 1 - (1 - N.t) ** 1.6 : N.t;
+        const b = N.late < 0 ? N.t ** 0.7 : N.late > 0 ? 1 - (1 - N.t) ** 0.7 : N.t;
+        const w = 1 - a * a * (3 - 2 * a);
+        // (It leaves what it held, and comes to what it takes hold of, the back of
+        // the hand first and the palm first: that way the fingers clear it.)
+        const off = _v2.set(side * (1 - N.t), 0, 0).applyQuaternion(_q2.copy(on.q).multiply(N.from.q)).add(_v3.set(side * N.t, 0, 0).applyQuaternion(H.q));
+        if (off.lengthSq() < 0.09) off.add(_v3.set(side * 0.85, -0.5, 0).applyQuaternion(on.q));
+        off.normalize();
+        H.p.lerp(_v.copy(N.from.p).applyQuaternion(on.q).add(on.p), w);
+        H.p.addScaledVector(off, N.out * Math.sin(Math.PI * b) ** 0.7);
+        H.q.slerp(_q2.copy(on.q).multiply(N.from.q), w);
       }
-      N.is.p.copy(H.p).sub(G.p).applyQuaternion(Gi);
+      N.is.p.copy(H.p).sub(on.p).applyQuaternion(Gi);
       N.is.q.copy(Gi).multiply(H.q);
     }
     // Two-bone IK, the elbow on the side of the pole; the unseen shoulder gives
@@ -342,23 +446,33 @@ export class FirstPersonArms {
     set(hb, W, H.q);
     // Fingers: as fitted to the gun; working at a part, or on a thing with no
     // fit, bent by the curl asked for.
+    const N = this.now?.[side];
+    const moving = N && N.t < 1 ? Math.sin(Math.PI * N.t) ** (N.trig ? 0.5 : 1) : 0;
     const c = target.curl || [1, 0.55, 0.8];
-    const row = !info?.fit || info.kind === 'grenade' ? null : side > 0 ? this.rowR : fore ? this.rowL : info.fit.V;
-    let w = 0;
-    if (row) {
-      const N = this.now[side];
-      const want = target.mode === 'grip' ? 1 : 0;
-      N.fit += (want - N.fit) * (1 - Math.exp(-22 * dt));
-      if (Math.abs(want - N.fit) < 0.01) N.fit = want;
-      w = N.fit;
-      if (side > 0) this.onTrigger += ((target.trigger || 0) - this.onTrigger) * (1 - Math.exp(-18 * dt));
-    }
-    if (w < 1) {
+    const row = target.open ? null : own ? own.row : target.mode === 'work' ? target.hold.row : !info?.fit || info.kind === 'grenade' ? null : side > 0 ? this.rowR : fore ? this.rowL : info.fit.V;
+    if (side > 0) this.onTrigger += ((target.trigger || 0) - this.onTrigger) * (1 - Math.exp(-18 * dt));
+    // (On its way from one thing to the next a hand opens a little.)
+    const w = row && target.mode !== 'point' ? 1 - 0.6 * moving : 0;
+    if (w > 0) {
+      if (w < 1) poseHand(this.pose, side, 0.3, 0.25, 0.2);
+      poseFitted(this.pose, side, row, target.mode === 'grip' && !own ? this.onTrigger : 0, w);
+    } else {
       const wrap = target.mode === 'grip' && info ? (side > 0 ? info.gripRadius : fore ? this.fore.r : info.leftGrip === 'vertical' ? info.vertRadius : info.foreRadius) : 0;
       if (fore) CUP.tilt = this.fore.flat ? 0 : Math.tan(this.holdAl);
       poseHand(this.pose, side, c[0], c[1], c[2], 0, wrap, fore ? CUP : undefined);
     }
-    if (w > 0) poseFitted(this.pose, side, row, this.onTrigger, w);
+    // No joint turns faster than a finger can.
+    const F = ((this._fingers ||= {})[side] ||= FINGER_LIST[side].map(() => null));
+    const most = FINGER_PACE * Math.max(1, dt * 60);
+    FINGER_LIST[side].forEach((b, i) => {
+      const q = this.pose.q[b];
+      if (!F[i]) F[i] = q.clone();
+      else if (dt < 0.5) {
+        const a = F[i].angleTo(q);
+        if (a > most) q.copy(_q.copy(F[i]).slerp(q, most / a));
+      }
+      F[i].copy(q);
+    });
     for (const name of ['thumb', 'index', 'middle', 'ring', 'pinky']) {
       const [b1, b2] = FINGER_BONES[side][name];
       const q1 = _q.copy(H.q).multiply(this.pose.q[b1]);

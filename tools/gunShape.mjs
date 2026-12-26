@@ -246,3 +246,85 @@ export function handOnGun(bones, gunRoot, side, S) {
   return out;
 }
 const PARTS = ['palm', 'thumb', 'index', 'middle', 'ring', 'pinky'];
+
+// The skin of a drawn hand (world space, m), for many looks at it: p has three
+// numbers a point, part says which finger each belongs to (0 the palm). The end of the
+// forearm is left out. The lists are used again by the next call.
+const skins = new Map();
+export function handSkinPoints(bones, side) {
+  let K = skins.get(side);
+  if (!K) {
+    const M = handMesh();
+    const wrist = BIND[side > 0 ? B.handR : B.handL];
+    const boneOf = (n) => (n === 'hand' ? (side > 0 ? B.handR : B.handL) : n === 'fore' ? (side > 0 ? B.forearmR : B.forearmL) : FINGER_BONES[side][n.slice(0, -1)][Number(n.slice(-1)) - 1]);
+    const bind = [],
+      wt = [],
+      part = [];
+    for (let i = 0; i < M.count; i++) {
+      let all = 0,
+        arm = 0;
+      for (const [n, w] of M.bones[i]) {
+        all += w;
+        if (n === 'fore') arm += w;
+      }
+      if (arm > 0.2 * all) continue;
+      bind.push(side * M.positions[i * 3] + wrist.x, M.positions[i * 3 + 1] + wrist.y, M.positions[i * 3 + 2] + wrist.z);
+      wt.push(M.bones[i].map(([n, w]) => [boneOf(n), w / all]));
+      part.push(M.part[i]);
+    }
+    skins.set(side, (K = { bind, wt, part, count: part.length, p: new Float32Array(bind.length) }));
+  }
+  const mats = new Map();
+  for (let i = 0; i < K.count; i++) {
+    let x = 0,
+      y = 0,
+      z = 0;
+    const bx = K.bind[i * 3],
+      by = K.bind[i * 3 + 1],
+      bz = K.bind[i * 3 + 2];
+    for (const [b, w] of K.wt[i]) {
+      let e = mats.get(b);
+      if (!e) mats.set(b, (e = new THREE.Matrix4().makeTranslation(-BIND[b].x, -BIND[b].y, -BIND[b].z).premultiply(bones[b].matrixWorld).elements));
+      x += w * (e[0] * bx + e[4] * by + e[8] * bz + e[12]);
+      y += w * (e[1] * bx + e[5] * by + e[9] * bz + e[13]);
+      z += w * (e[2] * bx + e[6] * by + e[10] * bz + e[14]);
+    }
+    K.p[i * 3] = x;
+    K.p[i * 3 + 1] = y;
+    K.p[i * 3 + 2] = z;
+  }
+  return K;
+}
+// A drawn hand's whole skin as triangles in the space M takes the world to (for
+// gunShape's extra: something the other hand must keep out of).
+export function handTriangles(bones, side, M) {
+  const H = handMesh();
+  const wrist = BIND[side > 0 ? B.handR : B.handL];
+  const boneOf = (n) => (n === 'hand' ? (side > 0 ? B.handR : B.handL) : n === 'fore' ? (side > 0 ? B.forearmR : B.forearmL) : FINGER_BONES[side][n.slice(0, -1)][Number(n.slice(-1)) - 1]);
+  const mats = new Map();
+  const at = [];
+  const v = new THREE.Vector3(),
+    q = new THREE.Vector3(),
+    p = new THREE.Vector3();
+  for (let i = 0; i < H.count; i++) {
+    v.set(side * H.positions[i * 3], H.positions[i * 3 + 1], H.positions[i * 3 + 2]).add(wrist);
+    p.set(0, 0, 0);
+    let all = 0;
+    for (const [n, w] of H.bones[i]) {
+      const b = boneOf(n);
+      let m = mats.get(b);
+      if (!m) mats.set(b, (m = new THREE.Matrix4().makeTranslation(-BIND[b].x, -BIND[b].y, -BIND[b].z).premultiply(bones[b].matrixWorld)));
+      p.addScaledVector(q.copy(v).applyMatrix4(m), w);
+      all += w;
+    }
+    at.push(...p.divideScalar(all).applyMatrix4(M).toArray());
+  }
+  const out = new Float32Array(H.index.length * 3);
+  for (let i = 0; i < H.index.length; i += 3)
+    for (let k = 0; k < 3; k++) {
+      // (Turned round for a left hand, whose skin is the right one's mirror image.)
+      const j = H.index[i + (side < 0 && k ? 3 - k : k)];
+      out.set(at.slice(j * 3, j * 3 + 3), (i + k) * 3);
+    }
+  return out;
+}

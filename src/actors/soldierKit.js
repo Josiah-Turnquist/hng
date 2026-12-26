@@ -198,7 +198,7 @@ export class Outfit {
     b.paint(color);
     // (Rolled: to just under the elbow, two or three turns of the cuff.)
     const end = rolled ? 0.352 + 0.02 * this.r() : 0.555;
-    for (const s of [-1, 1]) buildSleeve(b, s, { lod: this.lod, bulk, cuff, end, roll: rolled ? 0.009 : 0, seed: this.variant * 3 + s, cuffColor, wide });
+    for (const s of [-1, 1]) buildSleeve(b, s, { lod: this.lod, bulk, cuff, end, roll: rolled ? 0.009 : 0, seed: this.variant * 3 + s, cuffColor, wide, ownView: this.ownView });
     if (rolled) this.info.rolled = end;
     this.sleeveCut = { bulk, wide };
   }
@@ -983,7 +983,7 @@ export function variantCount(faction, cls) {
 
 // Build an outfit. role: the primary weapon's kind ('rifle' | 'smg' | 'mg' |
 // 'mgBelt' | 'at'), for the ammunition he carries.
-export function buildOutfit(faction, cls = 'infantry', variant = 0, lod = 0, role = 'rifle', { bakes = true, camo = null, carry = null } = {}) {
+export function buildOutfit(faction, cls = 'infantry', variant = 0, lod = 0, role = 'rifle', { bakes = true, camo = null, carry = null, ownView = false } = {}) {
   const t = OUTFITS[faction] || OUTFITS.US;
   const def = t[cls] || t.infantry;
   const v = variant % def.variants;
@@ -999,6 +999,8 @@ export function buildOutfit(faction, cls = 'infantry', variant = 0, lod = 0, rol
   // (bakes false: no shading, for the first-person arms, which are not by the
   // body where the bind pose has them.)
   o.bakes = bakes;
+  // (ownView: his own arms as he sees them, the sleeves' folds small.)
+  o.ownView = ownView;
   o.key = `${faction}|${cls}|${v}|${lod}|${o.camo ?? ''}`;
   def.build(o);
   const out = o.finish();

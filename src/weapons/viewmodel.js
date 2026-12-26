@@ -75,6 +75,39 @@ const POSES = {
   kit: { hip: [0.15, -0.14, -0.36], dir: [-0.45, -0.4, 0.05], sprint: [0.14, -0.3, -0.24] },
   wrench: { hip: [0.16, -0.21, -0.4], dir: [0.1, -0.45, 0.3], sprint: [0.14, -0.3, -0.24] },
 };
+// What is seen where it differs from where the gun points (drawn only: shots
+// leave along the poses above). Sprinting, the gun is carried low across the
+// body, its barrel to the left; close against a wall it is stood up beside the
+// face. grip: where the shooting hand is; turn: pitch, yaw, roll.
+const CARRIED = {
+  sprint: { grip: [0.17, -0.2, -0.36], turn: [0.12, 0.85, 0.35] },
+  sprintSmall: { grip: [0.13, -0.17, -0.36], turn: [0.5, 0.45, 0.2] },
+  sprintTube: { grip: [0.22, -0.38, -0.5], turn: [0.5, 0.5, 0.2], dip: 0.14 },
+  wall: { grip: [0.15, -0.2, -0.28], turn: [1.42, 0.15, 0.1] },
+  // (A blade, a club or a tool is short: held upright in front of him.)
+  wallMelee: { grip: [0.15, -0.24, -0.34], turn: [1.45, 0, 0.1] },
+  wallSmall: { grip: [0.13, -0.17, -0.32], turn: [1.0, 0.1, 0.1] },
+};
+// Things held so low that little of them or the hands would be seen are drawn a
+// little higher (m): a grenade, a kit, a gun with a drum under it.
+const LIFTED = { grenade: 0.045, kit: 0.03, drum: 0.035 };
+// Loading and working the bolt, the gun is brought in front of him and turned
+// so that he (and the player) sees what his hands do: at: where the part being
+// worked is brought to in camera space (m), turn: pitch, yaw, roll.
+export const AT_WORK = {
+  bolt: { at: [0.105, -0.12, -0.44], turn: [0.16, 0.3, 0.12] },
+  aimedBolt: { at: [0.1, -0.15, -0.5], turn: [0.06, 0.1, 0.05] },
+  clip: { at: [0.09, -0.12, -0.44], turn: [0.16, 0.3, 0.12] },
+  charge: { at: [0.105, -0.12, -0.44], turn: [0.16, 0.3, 0.12] },
+  chargeL: { at: [0.06, -0.1, -0.44], turn: [0.2, 0.05, -0.35] },
+  mag: { at: [0.07, -0.05, -0.5], turn: [0.4, 0.25, -0.55] },
+  pistolMag: { at: [0.06, -0.08, -0.42], turn: [0.35, 0.3, -0.35] },
+  slide: { at: [0.06, -0.12, -0.42], turn: [0.2, 0.3, -0.15] },
+  cover: { at: [0.09, -0.14, -0.44], turn: [0.12, 0.3, 0.05] },
+  belt: { at: [0.06, -0.14, -0.46], turn: [0.16, 0.22, -0.15] },
+};
+const WORK_TIME = 0.17; // to bring it there, and back (s)
+const REACH = { belt: 0.22, cover: 0.17, slide: 0.14 }; // a hand is at a part before it moves (s; else 0.12)
 // At work, in camera space as THROW: a kit held low in front of the chest to
 // treat yourself, or out ahead for the man in front of you; the wrench out at
 // the vehicle.
@@ -90,6 +123,8 @@ const THROW = {
   down: [0.02, -0.45, -0.38, -1.2, 0.1, -0.2], // follow-through, out of view
 };
 const smooth = (x) => x * x * (3 - 2 * x);
+const _zero = new THREE.Vector3();
+const PUT_AWAY = 0.36; // the share of a weapon change in which the old one goes down
 
 // A blow with a close-combat weapon (game/melee.js), in camera space like
 // THROW, the handle's grip point placed and the weapon turned: a thrust drawn
@@ -178,6 +213,45 @@ export const ARMS = {
 // (the shooter points the gun at what he looks at); aimed shots follow the bore.
 export const HIP_CONVERGE = 25;
 
+// What a step of a reload or of the bolt has the hands do (AT_WORK, and the
+// hands fitted for it: actors/handHoldsFP.js), or null.
+export function jobOf(step, gun, def, aiming = false) {
+  const A = gun.anchors,
+    P = gun.parts;
+  const small = def.type === 'pistol';
+  if (/^bolt(Up|Back|Forward|Down|Open|Close)$/.test(step)) return A.boltHandle && P.bolt ? (aiming ? 'aimedBolt' : 'bolt') : small && P.bolt ? 'slide' : null;
+  if (step === 'charge') return A.chargingHandle ? (A.chargingHandle.x < -0.01 ? 'chargeL' : 'charge') : small && P.bolt ? 'slide' : null;
+  if (step === 'boltRelease') return A.chargingHandle && A.chargingHandle.x > 0 ? 'charge' : null;
+  if (step === 'magOut' || step === 'magIn') return P.mag ? (gun.meta?.belt ? 'belt' : 'mag') : null;
+  if (step === 'coverOpen' || step === 'coverClose') return P.cover ? 'cover' : null;
+  if (step === 'clip' || step === 'round' || step === 'clipIn') return A.clipGuide ? 'clip' : null;
+  return null;
+}
+// The point of the gun that is worked at (gun space).
+export function workPoint(job, gun, def, out) {
+  const A = gun.anchors;
+  if (job === 'bolt' || job === 'aimedBolt') return out.copy(A.boltHandle);
+  if (job === 'slide' || def.type === 'pistol') return out.copy(A.gripR).setY(A.gripR.y + 0.02);
+  if (job === 'charge' || job === 'chargeL') return out.copy(A.chargingHandle);
+  if (job === 'clip') return out.copy(A.clipGuide);
+  if (job === 'cover') return out.copy(A.coverHinge || gun.parts.cover.position).setZ(-0.02);
+  out.copy(A.magWell || gun.parts.mag.position);
+  const a = gun.meta?.magAxis;
+  return a ? out.addScaledVector(_wk.fromArray(a), 0.05) : out;
+}
+const _wk = new THREE.Vector3();
+
+// Where a magazine is, u of the way out (0 in .. 1 out of the picture), from
+// its place (gun space): along its own way until it is clear, then down.
+function magPath(meta, u, out) {
+  const [x, y, z] = meta.magAxis || [0, -1, 0];
+  if (y < -0.7) return out.set(x, y, z).multiplyScalar(0.4 * u);
+  // (Out to the side, or a pan lifted off the top: over to the left and down.)
+  const k = 2 * u * (1 - u);
+  const ex = y > 0.7 ? -0.4 : -0.2;
+  return out.set((x * 0.2 + (y > 0.7 ? -0.08 : 0)) * k + ex * u * u, y * 0.22 * k - 0.42 * u * u, z * 0.2 * k + 0.08 * u * u);
+}
+
 function poseKind(def) {
   switch (def.type) {
     case 'pistol':
@@ -241,6 +315,14 @@ export class ViewModel {
     this.kickPitch = new Spring(160, 16);
     this.kickYaw = new Spring(160, 16);
     this.kickRoll = new Spring(140, 14);
+    this.dip = new Spring(170, 17); // the gun sinks a little as he lands (m, drawn only)
+    this.air = 0; // how long he has been off the ground (s)
+    this.workK = 0; // how far the gun is brought in front of him to work on it
+    this.workP = null; // where to, and how turned
+    this.workQ = new THREE.Quaternion();
+    this.partBack = 0; // how far back the bolt is drawn (0 .. 1)
+    this.leaving = null; // the gun that is being put away
+    this.riseFrom = 0; // how far through the change the new one starts to come up
     this.lagYaw = new Spring(90, 13);
     this.lagPitch = new Spring(90, 13);
     this.bobT = 0;
@@ -308,7 +390,14 @@ export class ViewModel {
   setWeapon(def, atm) {
     const variant = this._variant(def);
     if (this.def === def && this.variant === variant) return;
-    if (this.gun) this.root.remove(this.gun.root);
+    // The one he has goes down out of sight before the new one comes up.
+    if (this.leaving) this.root.remove(this.leaving.gun.root);
+    this.leaving = null;
+    if (this.gun) {
+      if (def && this.def !== def && this.swap > 0.6 && this.drawnP && this.gun.root.visible) this.leaving = { gun: this.gun, kind: this.kind, rest: this.rest, p: this.drawnP.clone(), q: this.drawnQ.clone() };
+      else this.root.remove(this.gun.root);
+    }
+    this.workK = 0;
     this.def = def;
     this.atm = atm;
     this.variant = variant;
@@ -346,6 +435,10 @@ export class ViewModel {
     this.rest = entry.rest;
     this.root.add(this.gun.root);
     this.kind = poseKind(def);
+    this.partBack = 0;
+    // (The same model again, in other hands so to say: nothing to put away.)
+    if (this.leaving?.gun === this.gun) this.leaving = null;
+    this.riseFrom = this.leaving ? PUT_AWAY : 0;
     this.swap = 0;
   }
 
@@ -446,8 +539,8 @@ export class ViewModel {
     // --- hip pose -----------------------------------------------------------------
     const hip = this.localPose;
     const hd = poses.dir;
-    const hipQ = _q.setFromEuler(_e.set(hd[1], hd[0], hd[2]));
-    const hipPos = _v.fromArray(poses.hip);
+    let hipQ = _q.setFromEuler(_e.set(hd[1], hd[0], hd[2]));
+    let hipPos = _v.fromArray(poses.hip);
     // A kit wider than a first-aid pouch (7.5 cm) is held lower, further out
     // and more to the side. (models/kits.js puts muzzle.x at its middle, 12 mm
     // in from its right edge: the width is 0.024 - 2 muzzle.x.)
@@ -472,56 +565,81 @@ export class ViewModel {
     // pushed off the eye rather than into it). (A close-combat weapon is not aimed.)
     const melee = this.kind === 'stab' || this.kind === 'swing';
     const a = melee ? 0 : this.aim * (1 - this.sprint) * (1 - this.blocked);
-    hip.p.copy(hipPos).lerp(adsPos, a);
-    hip.q.copy(hipQ).slerp(adsQ, a);
-
-    // Sprint: gun lowered and turned across the body.
-    if (this.sprint > 0.01) {
-      const sp = poses.sprint;
-      _v.set(sp[0], sp[1], sp[2]);
-      hip.p.lerp(_v, this.sprint);
-      _e.set(-0.55, 0.65, 0.35);
-      _q2.setFromEuler(_e);
-      hip.q.slerp(_q2.premultiply(hipQ), this.sprint * 0.9);
-    }
-
-    // Throwing a grenade (throwing.js): drawn back as the pin comes out (and
-    // held there while it cooks), swung over and let go, then the arm follows
-    // through and the next grenade comes up from below. None left: hand down.
     const th = this.kind === 'grenade' ? ctx.throwing : null;
     this.throwState = th;
-    if (th) {
-      const carry = { p: hip.p.clone(), q: hip.q.clone() };
-      if (th.phase === 'windup') {
-        throwPose(carry, THROW.back, smooth(Math.min(1, th.t / WINDUP)), hip.p, hip.q);
-        // Holding it cooked: a little unsteady.
-        if (th.t > WINDUP) hip.p.y += Math.sin(th.t * 9) * 0.003;
-      } else if (th.phase === 'swing') throwPose(THROW.back, THROW.out, Math.min(1, th.t / SWING) ** 2, hip.p, hip.q);
-      else throwPose(THROW.out, THROW.down, 1 - (1 - Math.min(1, th.t / FOLLOW)) ** 2, hip.p, hip.q);
-      this._threw = th.phase === 'follow';
-    } else if (this._threw) {
+    if (th) this._threw = th.phase === 'follow';
+    else if (this._threw) {
       // Thrown: the next one comes up from below.
       this._threw = false;
-      this.swap = 0;
+      this.swap = this.riseFrom = 0;
     }
     if (this.kind === 'grenade' && ctx.empty) this.swap = 0;
-    // A blow with a close-combat weapon (game/melee.js).
     const ml = melee && ctx.melee?.def === def ? ctx.melee : null;
     this.meleeState = ml;
-    if (ml) meleePose(ml, { p: hip.p.clone(), q: hip.q.clone() }, hip.p, hip.q);
-
-    // A kit at work (treating yourself or the man ahead), or the wrench at a
-    // vehicle: brought out to its working pose (and back when it's done).
     const kitUse = this.kind === 'kit' ? ctx.kitUse : null;
     const working = !!kitUse || (this.kind === 'wrench' && !!ctx.repairing);
     if (kitUse) this.workSelf = kitUse.self;
     this.workW = approach(this.workW || 0, working ? 1 : 0, dt / 0.35);
-    this.workT = working ? (this.workT || 0) + dt : 0;
-    if (this.workW > 0) {
-      const carry = { p: hip.p.clone(), q: hip.q.clone() };
-      throwPose(carry, this.kind === 'wrench' ? WORK.wrench : this.workSelf ? WORK.self : WORK.other, smooth(this.workW), hip.p, hip.q);
-      hip.p.addScaledVector(big, smooth(this.workW));
-    }
+    this.workT = working || (this.kind === 'kit' && this.workW > 0) ? (this.workT || 0) + dt : 0;
+
+    // Where the gun is (into X): as the shots have it, or (drawn) as it is seen.
+    const lift = LIFTED[this.kind] || (this.fpArms.info?.drum ? LIFTED.drum : 0);
+    const gripAt = this.gun.anchors.gripR || _zero;
+    const poseGun = (X, drawn) => {
+      X.p.copy(hipPos).lerp(adsPos, a);
+      X.q.copy(hipQ).slerp(adsQ, a);
+      if (drawn && lift) X.p.y += lift * (1 - a);
+      if (drawn) {
+        const small = !this.gun.anchors.shoulder;
+        for (const [k, C] of [
+          [this.sprint, small ? CARRIED.sprintSmall : this.kind === 'launcher' ? CARRIED.sprintTube : CARRIED.sprint],
+          [this.blocked, melee ? CARRIED.wallMelee : small ? CARRIED.wallSmall : CARRIED.wall],
+        ]) {
+          if (k < 0.002) continue;
+          _q2.setFromEuler(_e.set(...C.turn));
+          _v.fromArray(C.grip).sub(_v3.copy(gripAt).applyQuaternion(_q2));
+          X.p.lerp(_v, k);
+          if (C.dip) X.p.y -= C.dip * Math.sin(Math.PI * k); // (a wide tube past his face, underneath)
+          X.q.slerp(_q2, k);
+        }
+      } else if (this.sprint > 0.01) {
+        // Sprint: gun lowered and turned across the body.
+        const sp = poses.sprint;
+        _v.set(sp[0], sp[1], sp[2]);
+        X.p.lerp(_v, this.sprint);
+        _e.set(-0.55, 0.65, 0.35);
+        _q2.setFromEuler(_e);
+        X.q.slerp(_q2.premultiply(hipQ), this.sprint * 0.9);
+      }
+
+      // Throwing a grenade (throwing.js): drawn back as the pin comes out (and
+      // held there while it cooks), swung over and let go, then the arm follows
+      // through and the next grenade comes up from below. None left: hand down.
+      if (th) {
+        const carry = { p: X.p.clone(), q: X.q.clone() };
+        if (th.phase === 'windup') {
+          throwPose(carry, THROW.back, smooth(Math.min(1, th.t / WINDUP)), X.p, X.q);
+          // Holding it cooked: a little unsteady.
+          if (th.t > WINDUP) X.p.y += Math.sin((th.t - WINDUP) * 9) * 0.003;
+        } else if (th.phase === 'swing') throwPose(THROW.back, THROW.out, Math.min(1, th.t / SWING) ** 2, X.p, X.q);
+        else throwPose(THROW.out, THROW.down, 1 - (1 - Math.min(1, th.t / FOLLOW)) ** 2, X.p, X.q);
+      }
+      // A blow with a close-combat weapon (game/melee.js).
+      if (ml) meleePose(ml, { p: X.p.clone(), q: X.q.clone() }, X.p, X.q);
+
+      // A kit at work (treating yourself or the man ahead), or the wrench at a
+      // vehicle: brought out to its working pose (and back when it's done).
+      if (this.workW > 0) {
+        const carry = { p: X.p.clone(), q: X.q.clone() };
+        throwPose(carry, this.kind === 'wrench' ? WORK.wrench : this.workSelf ? WORK.self : WORK.other, smooth(this.workW), X.p, X.q);
+        X.p.addScaledVector(big, smooth(this.workW));
+      }
+      return X;
+    };
+    // (hipQ and hipPos are used again: kept clear of the scratch ones.)
+    hipQ = hipQ.clone();
+    hipPos = hipPos.clone();
+    poseGun(hip, false);
     this.gun.root.visible = !(th?.phase === 'follow' || (this.kind === 'grenade' && ctx.empty));
 
     // Reload / bolt motions tilt the gun to show the action.
@@ -536,54 +654,79 @@ export class ViewModel {
 
     // Compose extra rotations around the shoulder/grip area.
     const pivot = this.gun.anchors.gripR || new THREE.Vector3();
-    const rot = new THREE.Quaternion();
-    _e.set(
-      this.kickPitch.x + this.lagPitch.x * (1 - a * 0.7) + ctx.sway.pitch * (1 - a) + this.reloadTilt * 0.35 + this.blocked * 0.9,
-      this.kickYaw.x + this.lagYaw.x * (1 - a * 0.7) + ctx.sway.yaw * (1 - a),
-      this.kickRoll.x * 0.5 - this.reloadTilt * 0.6,
-    );
-    rot.setFromEuler(_e);
     // Bob offsets.
     const bx = Math.sin(this.bobT) * 0.012 * this.bob * (1 - a * 0.8);
     const by = -Math.abs(Math.cos(this.bobT)) * 0.012 * this.bob * (1 - a * 0.8);
-    // Lowered while switching weapons or when the muzzle is pushed into a wall.
-    const lower = (1 - this.swap) * 0.35;
-
     // Final gun transform in camera space: pose, then rotate around the grip pivot.
-    const pivotCam = pivot.clone().applyQuaternion(hip.q).add(hip.p);
-    const finalQ = rot.clone().multiply(hip.q);
-    const finalP = hip.p.clone().sub(pivotCam).applyQuaternion(rot).add(pivotCam);
-    finalP.z += this.kickBack.x + this.blocked * 0.12;
-    finalP.x += bx;
-    finalP.y += by - lower - this.reloadTilt * 0.04;
-    // The wrench turning: it swings to and fro in its own plane about the nut
-    // in its jaws (a pull, then back for a fresh bite).
-    if (this.kind === 'wrench' && this.workW > 0 && this.gun.anchors.jaw) {
-      const ph = (this.workT * 0.9) % 1;
-      const swing = (ph < 0.6 ? smooth(ph / 0.6) : 1 - smooth((ph - 0.6) / 0.4)) * 0.55 - 0.2;
-      const jaw = this.gun.anchors.jaw.clone().applyQuaternion(finalQ).add(finalP);
-      const turn = _q2.setFromAxisAngle(_v2.set(1, 0, 0).applyQuaternion(finalQ), swing * this.workW);
-      finalQ.premultiply(turn);
-      finalP.sub(jaw).applyQuaternion(turn).add(jaw);
+    // (blocked: with the muzzle pushed into a wall; lower: while switching weapons.)
+    const place = (X, blocked, lower, p, q) => {
+      _e.set(
+        this.kickPitch.x + this.lagPitch.x * (1 - a * 0.7) + ctx.sway.pitch * (1 - a) + this.reloadTilt * 0.35 + blocked * 0.9,
+        this.kickYaw.x + this.lagYaw.x * (1 - a * 0.7) + ctx.sway.yaw * (1 - a),
+        this.kickRoll.x * 0.5 - this.reloadTilt * 0.6,
+      );
+      const rot = new THREE.Quaternion().setFromEuler(_e);
+      const pivotCam = pivot.clone().applyQuaternion(X.q).add(X.p);
+      q.copy(rot).multiply(X.q);
+      p.copy(X.p).sub(pivotCam).applyQuaternion(rot).add(pivotCam);
+      p.z += this.kickBack.x + blocked * 0.12;
+      p.x += bx;
+      p.y += by - lower - this.reloadTilt * 0.04;
+      // The wrench turning: it swings to and fro in its own plane about the nut
+      // in its jaws (a pull, then back for a fresh bite).
+      if (this.kind === 'wrench' && this.workW > 0 && this.gun.anchors.jaw) {
+        const ph = (this.workT * 0.9) % 1;
+        const swing = (ph < 0.6 ? smooth(ph / 0.6) : 1 - smooth((ph - 0.6) / 0.4)) * 0.55 - 0.2;
+        const jaw = this.gun.anchors.jaw.clone().applyQuaternion(q).add(p);
+        const turn = _q2.setFromAxisAngle(_v2.set(1, 0, 0).applyQuaternion(q), swing * this.workW);
+        q.premultiply(turn);
+        p.sub(jaw).applyQuaternion(turn).add(jaw);
+      }
+    };
+    const finalP = new THREE.Vector3(),
+      finalQ = new THREE.Quaternion();
+    place(hip, this.blocked, (1 - this.swap) * 0.35, finalP, finalQ);
+
+    // As it is drawn: the same, but for how it is carried on the run and at a
+    // wall, how it is held to work on it, the dip as he lands, and the old
+    // weapon going down before this one comes up.
+    const drawnP = (this.drawnP ||= new THREE.Vector3()),
+      drawnQ = (this.drawnQ ||= new THREE.Quaternion());
+    if (this.swap >= 1) this.riseFrom = 0;
+    const rise = clamp((this.swap - this.riseFrom) / (1 - this.riseFrom), 0, 1);
+    if (lift || this.sprint > 0.002 || this.blocked > 0.002 || this.riseFrom) {
+      const seen = (this._seen ||= { p: new THREE.Vector3(), q: new THREE.Quaternion() });
+      place(poseGun(seen, true), 0, (1 - rise) * 0.35, drawnP, drawnQ);
+    } else {
+      drawnP.copy(finalP);
+      drawnQ.copy(finalQ);
     }
+    this._atWork(dt, act, a, drawnP, drawnQ);
+    if (ctx.onGround) {
+      if (this.air > 0.2) this.dip.v -= Math.min(0.9, 0.35 + this.air * 0.7);
+      this.air = 0;
+    } else this.air += dt;
+    drawnP.y += this.dip.step(dt) * (1 - a * 0.85);
 
     // Place in the world, attached to the camera.
     this.camera.position.copy(cam.position);
     this.camera.quaternion.copy(cam.quaternion);
     this.camera.updateMatrixWorld();
     const gunRoot = this.gun.root;
-    gunRoot.position.copy(finalP).applyQuaternion(cam.quaternion).add(cam.position);
-    gunRoot.quaternion.copy(cam.quaternion).multiply(finalQ);
+    // (Where the shots have it: the muzzle.)
+    _m.compose(_v.copy(finalP).applyQuaternion(cam.quaternion).add(cam.position), _q2.copy(cam.quaternion).multiply(finalQ), gunRoot.scale);
+    this.muzzleWorld.copy(this.gun.anchors.muzzle || _v.set(0, 0, -0.6)).applyMatrix4(_m);
+    gunRoot.position.copy(drawnP).applyQuaternion(cam.quaternion).add(cam.position);
+    gunRoot.quaternion.copy(cam.quaternion).multiply(drawnQ);
     gunRoot.updateMatrixWorld(true);
 
     this.emptyTube = !!ctx.emptyTube;
+    this.boltLocked = !!ctx.boltLocked;
     this._animateParts(dt);
     gunRoot.updateMatrixWorld(true);
 
-    // Muzzle position and bore direction in the world.
-    this.muzzleWorld.copy(this.gun.anchors.muzzle || _v.set(0, 0, -0.6)).applyMatrix4(gunRoot.matrixWorld);
-    // From the hip the shot is turned from the bore toward the point of
-    // convergence (fading out as the gun comes up to the eye).
+    // Bore direction in the world. From the hip the shot is turned from the bore
+    // toward the point of convergence (fading out as the gun comes up to the eye).
     const toAim = _q3.identity().slerp(this.hipAim, 1 - a);
     this.boreWorld.set(0, 0, -1).applyQuaternion(finalQ).applyQuaternion(toAim).applyQuaternion(cam.quaternion);
     // Looking through a scope the gun isn't drawn and the reticle stays in the
@@ -599,11 +742,12 @@ export class ViewModel {
     this.flashT -= dt;
     this.flash.visible = this.flashT > 0;
     if (this.flash.visible) {
-      this.flash.position.copy(this.muzzleWorld).addScaledVector(this.boreWorld, 0.04);
+      this.flash.position.copy(this.gun.anchors.muzzle || _v.set(0, 0, -0.6)).applyMatrix4(gunRoot.matrixWorld).addScaledVector(this.boreWorld, 0.04);
       this.flash.quaternion.copy(gunRoot.quaternion);
     }
 
-    this._updateArms(cam, gunRoot, dt);
+    const old = this._putAway(cam, dt);
+    if (!old) this._updateArms(cam, gunRoot, dt);
 
     // Lighting: match the world sun; dim it in shade or indoors.
     if (ctx.sunDir) {
@@ -614,6 +758,55 @@ export class ViewModel {
       this.scene.environmentIntensity = 0.4 * (0.45 + 0.55 * ctx.ambient);
     }
     this.root.visible = this.visible;
+  }
+
+  // The gun brought in front of him while he loads it or works the bolt, so
+  // what the hands do is seen (drawn only). p, q: where it is drawn, moved.
+  _atWork(dt, act, aimed, p, q) {
+    let job = act && act.t < act.dur ? jobOf(act.name, this.gun, this.def, aimed > 0.5) : null;
+    const small = this.def.type === 'pistol';
+    if (job === 'aimedBolt') this.workAimed = true;
+    else if (job) this.workAimed = false;
+    // (On its way back as the bolt goes down, to be up again for the next shot.)
+    if (act?.name === 'boltDown' && act.t > act.dur - WORK_TIME) job = null;
+    const W = job && (AT_WORK[small && job === 'mag' ? 'pistolMag' : job]);
+    if (W) {
+      const Q = _q2.setFromEuler(_e.set(...W.turn));
+      const P = _v.fromArray(W.at).sub(workPoint(job, this.gun, this.def, _v2).applyQuaternion(Q));
+      // From one part of the work to the next smoothly.
+      const k = this.workP && this.workK > 0 ? 1 - Math.exp(-9 * dt) : 1;
+      (this.workP ||= new THREE.Vector3()).lerp(P, k);
+      this.workQ.slerp(Q, k);
+    }
+    this.workK = approach(this.workK, W ? 1 : 0, dt / WORK_TIME);
+    if (this.workK <= 0) return;
+    const k = smooth(this.workK);
+    p.lerp(this.workP, k);
+    q.slerp(this.workQ, k);
+  }
+
+  // The weapon he had, going down out of the picture in his hands, before the
+  // new one comes up. True while it does.
+  _putAway(cam, dt) {
+    const old = this.leaving;
+    if (!old) return false;
+    if (this.swap >= PUT_AWAY) {
+      this.root.remove(old.gun.root);
+      this.leaving = null;
+      // (The new one starts from below: nothing seen of the change.)
+      return false;
+    }
+    const u = this.swap / PUT_AWAY;
+    const r = old.gun.root;
+    r.position.copy(old.p);
+    r.position.y -= 0.35 * u * (0.5 + 0.5 * u);
+    r.position.applyQuaternion(cam.quaternion).add(cam.position);
+    r.quaternion.copy(cam.quaternion).multiply(old.q);
+    r.updateMatrixWorld(true);
+    r.visible = true;
+    this.gun.root.visible = false;
+    this._updateArms(cam, r, dt, old);
+    return true;
   }
 
   _actionTilt(act) {
@@ -640,32 +833,42 @@ export class ViewModel {
     const act = this.action;
     const u = act ? clamp(act.t / act.dur, 0, 1) : 0;
     const ease = (x) => x * x * (3 - 2 * x);
+    // (A part starts to move once the hand is at it: reach.)
+    const reach = act ? Math.min(0.45, (REACH[jobOf(act.name, this.gun, this.def)] || 0.12) / act.dur) : 0;
+    const then = (x0, x1) => ease(clamp((u - x0) / (x1 - x0), 0, 1));
+    const n = act?.name;
     // Bolt.
     if (parts.bolt) {
       const throwD = meta.boltThrow ?? 0.06;
       const lift = meta.boltLift ?? 0;
       let r = 0,
         back = 0;
-      const n = act?.name;
-      if (n === 'boltUp') r = ease(u);
+      if (n === 'boltUp') r = then(reach * 0.8, 1);
       else if (n === 'boltBack') {
         r = 1;
         back = ease(u);
       } else if (n === 'boltForward') {
         r = 1;
         back = 1 - ease(u);
-      } else if (n === 'boltDown') r = 1 - ease(u);
+      } else if (n === 'boltDown') r = 1 - then(0, 0.75);
       else if (n === 'boltOpen') {
-        r = Math.min(1, u * 2.5);
-        back = ease(clamp(u * 2.5 - 1, 0, 1));
+        r = then(reach, reach + (1 - reach) * 0.4);
+        back = then(reach + (1 - reach) * 0.35, 1);
       } else if (n === 'clip' || n === 'round' || n === 'ejectClip' || n === 'clipIn') {
         r = 1;
         back = 1;
       } else if (n === 'boltClose') {
-        back = 1 - ease(clamp(u * 1.6, 0, 1));
-        r = 1 - ease(clamp(u * 2.2 - 1.2, 0, 1));
-      } else if (n === 'charge') back = Math.sin(Math.PI * u);
-      else if (n === 'boltRelease') back = 1 - ease(u);
+        back = 1 - then(reach, reach + (1 - reach) * 0.55);
+        r = 1 - then(reach + (1 - reach) * 0.5, 0.95);
+      } else if (n === 'charge') back = u < reach + (1 - reach) * 0.5 ? then(reach, reach + (1 - reach) * 0.5) : 1 - then(reach + (1 - reach) * 0.58, 1);
+      else if (n === 'boltRelease') back = 1 - then(Math.max(0.35, reach), Math.max(0.35, reach) + 0.4);
+      // (Held open on the empty magazine.)
+      else if (this.boltLocked && !lift) back = 1;
+      // (It goes back and forth at the pace of a hand, never at once.)
+      this.partBack = approach(this.partBack, back, dt / 0.07);
+      this.partLift = approach(this.partLift || 0, r, dt / 0.07);
+      back = this.partBack;
+      r = this.partLift;
       // Firing: semi/auto actions slam back briefly.
       if (this.flashT > -0.03 && !lift) back = Math.max(back, clamp(1 - (0.05 - this.flashT) / 0.06, 0, 1) * 0.85);
       if (lift) parts.bolt.rotateZ(lift * r); // handle swings up (counterclockwise seen from behind)
@@ -675,20 +878,18 @@ export class ViewModel {
     }
     // Magazine out and in.
     if (parts.mag) {
-      const axis = meta.magAxis ? _v.fromArray(meta.magAxis) : _v.set(0, -1, 0);
       let out = 0;
-      if (act?.name === 'magOut') out = ease(u) * 0.35;
-      else if (act?.name === 'magIn') out = (1 - ease(u)) * 0.35;
-      else if (act?.name === 'coverOpen' || act?.name === 'coverClose') out = 0;
-      parts.mag.position.addScaledVector(axis, out);
-      parts.mag.visible = !(act?.name === 'magOut' && u > 0.85);
+      if (n === 'magOut') out = then(reach, 1);
+      else if (n === 'magIn') out = 1 - then(0, 0.86);
+      if (out > 0) parts.mag.position.add(magPath(meta, out, _v));
+      parts.mag.visible = !(n === 'magOut' && u > 0.97);
     }
     // Garand clip: pushed down into the receiver.
     if (parts.clip) {
       let up = 0;
-      if (act?.name === 'clipIn') up = (1 - ease(u)) * 0.12;
+      if (n === 'clipIn') up = (1 - then(0.25, 0.85)) * 0.12;
       parts.clip.position.y += up;
-      parts.clip.visible = this.clipVisible !== false || act?.name === 'clipIn' || act?.name === 'boltRelease' || act?.name === 'settle';
+      parts.clip.visible = n === 'clipIn' ? u > 0.1 : (this.clipVisible !== false && !this.boltLocked && n !== 'ejectClip') || n === 'boltRelease' || n === 'settle';
     }
     // A grenade's pin: drawn out with the ring as the left hand pulls it, then gone.
     if (parts.pin) {
@@ -703,23 +904,27 @@ export class ViewModel {
     // Feed cover.
     if (parts.cover) {
       let open = 0;
-      if (act?.name === 'coverOpen') open = ease(u);
-      else if (act?.name === 'magOut' || act?.name === 'magIn') open = 1;
-      else if (act?.name === 'coverClose') open = 1 - ease(u);
-      parts.cover.rotateX(-open * 1.2);
+      if (n === 'coverOpen') open = then(reach, 0.95);
+      else if (n === 'magOut' || n === 'magIn') open = 1;
+      else if (n === 'coverClose') open = 1 - then(reach, 0.95);
+      this.partCover = approach(this.partCover || 0, open, dt / 0.12);
+      parts.cover.rotateX(-this.partCover * 1.2);
     }
   }
 
-  _updateArms(cam, gunRoot, dt) {
-    const anchors = this.gun.anchors;
+  // (old: the weapon being put away, held as it was at rest.)
+  _updateArms(cam, gunRoot, dt, old = null) {
+    const gun = old?.gun || this.gun;
+    const kind = old?.kind || this.kind;
+    const anchors = gun.anchors;
     const toWorld = (p) => p.clone().applyMatrix4(gunRoot.matrixWorld);
     const camRight = _v2.set(1, 0, 0).applyQuaternion(cam.quaternion).clone();
     const camUp = new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion);
     const camFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
     const arms = this.fpArms;
-    if (this.fpArmsGun !== this.gun) {
-      arms.setWeapon(this.gun, this.kind === 'stab' || this.kind === 'swing' ? 'melee' : this.kind);
-      this.fpArmsGun = this.gun;
+    if (this.fpArmsGun !== gun) {
+      arms.setWeapon(gun, kind === 'stab' || kind === 'swing' ? 'melee' : kind, old ? old.rest : this.rest);
+      this.fpArmsGun = gun;
     }
     const set = (side) => (side < 0 && arms.info?.leftGrip === 'fore' ? ARMS.fore : ARMS[side]);
     const shoulder = (side) => {
@@ -728,90 +933,82 @@ export class ViewModel {
     };
     // By default both hands hold their grips (as the third-person soldier
     // does); during reloads they go to the magazine, clip guide or bolt.
-    let right = null,
-      left = null;
-    const act = this.action;
-    if (act) {
-      const n = act.name;
+    let left = null;
+    const act = old ? null : this.action;
+    const work = { [1]: null, [-1]: null };
+    if (act && act.t < act.dur) {
+      const job = jobOf(act.name, gun, this.def);
       const u = clamp(act.t / act.dur, 0, 1);
-      if ((n === 'magOut' || n === 'magIn' || n === 'load' || n === 'moonIn') && anchors.magWell) {
-        const axis = this.gun.meta.magAxis ? new THREE.Vector3().fromArray(this.gun.meta.magAxis) : new THREE.Vector3(0, -1, 0);
-        const outAmt = n === 'magOut' ? u * 0.35 : (1 - u) * 0.35;
-        left = anchors.magWell.clone().addScaledVector(axis, 0.05 + outAmt);
-      } else if ((n === 'clip' || n === 'round' || n === 'clipIn') && (anchors.clipGuide || anchors.magWell)) {
-        const top = (anchors.clipGuide || anchors.magWell).clone();
-        right = top.clone().add(new THREE.Vector3(0.01, 0.04 + Math.sin(u * Math.PI) * 0.03, 0.01));
-      } else if ((n.startsWith('bolt') || n === 'charge') && (anchors.boltHandle || anchors.chargingHandle)) {
-        right = (anchors.boltHandle || anchors.chargingHandle).clone();
-        const handle = this.gun.parts.opRod || this.gun.parts.bolt;
-        if (handle) {
-          // Follow the moving handle (on the bolt, or the operating rod): anchor
-          // relative to the part's rest pivot, then through its current transform.
-          right.sub(this.rest[handle.name].p).applyMatrix4(handle.matrix);
-        }
-        // A handle on the left side (MP 40, StG 44) is the left hand's to work:
-        // the right one keeps its grip.
-        if ((anchors.boltHandle || anchors.chargingHandle).x < -0.01) {
-          left = right;
-          right = null;
-        }
-      } else if ((n === 'coverOpen' || n === 'coverClose') && anchors.coverHinge) {
-        left = anchors.coverHinge.clone().add(new THREE.Vector3(0, 0.02, -0.06));
-      }
+      // (Let go of at the end of the last step, when nothing else follows.)
+      const W = job && !(job === 'mag' && arms.info?.drum) && arms.workHold(job, act.name, u, this.partLift || 0);
+      if (W) work[W.side] = W;
     }
     // A close-combat weapon, a kit or the wrench is held in the right hand
     // alone: the left is down out of view, except that at work on a kit the
     // left hand comes up to take a dressing out and works it round.
-    const melee = this.kind === 'stab' || this.kind === 'swing';
-    const oneHand = this.kind === 'kit' || this.kind === 'wrench';
+    const melee = kind === 'stab' || kind === 'swing';
+    const oneHand = kind === 'kit' || kind === 'wrench';
     let leftAt = null;
-    if (this.kind === 'kit' && anchors.work && this.workW > 0.3) {
+    if (kind === 'kit' && anchors.work && this.workW > 0.3) {
       const a = this.workT * Math.PI * 2 * 1.4;
-      leftAt = anchors.work.clone().add(new THREE.Vector3(0.016 * Math.cos(a), 0.01 * Math.sin(a), 0.004 * Math.sin(a * 0.5)));
+      leftAt = _v3.set(0.016 * Math.cos(a), 0.01 * Math.sin(a), 0.004 + 0.002 * Math.sin(a * 0.5)).clone();
+      // (The fingertips on its face, as fitted, going round.)
+      const W = arms.workHold('touch', act?.name, 0);
+      if (W) {
+        W.p.add(leftAt);
+        work[-1] = W;
+      }
+      leftAt.add(anchors.work);
     }
     // Without a support grip the left hand cups the right (a point below it).
-    if (!left && !anchors.gripL && !melee && !oneHand) left = (anchors.gripR || new THREE.Vector3(0, -0.05, 0.05)).clone().add(new THREE.Vector3(-0.03, -0.04, 0));
+    if (!anchors.gripL && !melee && !oneHand && kind !== 'grenade') left = (anchors.gripR || new THREE.Vector3(0, -0.05, 0.05)).clone().add(new THREE.Vector3(-0.03, -0.04, 0));
     // Throwing: the left hand pulls the pin, then drops away out of sight.
-    const th = this.throwState;
+    const th = old ? null : this.throwState;
     let leftWorld = null;
+    let hanging = false; // (that hand holds nothing: its fingers are at rest)
     // One hand on the kit or wrench: the other one down, out of sight, or at
     // work on the kit, the fingers to its face.
     let leftG = null;
     if (oneHand) {
       const low = cam.position.clone().addScaledVector(camRight, -0.12).addScaledVector(camUp, -0.45).addScaledVector(camFwd, 0.3);
+      hanging = !leftAt;
       leftWorld = leftAt ? low.lerp(toWorld(leftAt), smooth(clamp((this.workW - 0.3) / 0.7, 0, 1))) : low;
-      leftG = { q: gunRoot.quaternion.clone().multiply(_q3.setFromAxisAngle(_v3.set(1, 0, 0), Math.PI / 2)), p: gunRoot.position };
+      if (work[-1]) leftWorld = null;
+      else leftG = { q: gunRoot.quaternion.clone().multiply(_q3.setFromAxisAngle(_v3.set(1, 0, 0), Math.PI / 2)), p: gunRoot.position };
     }
     if (th) {
       const grip = anchors.gripR || new THREE.Vector3();
-      const cup = toWorld(left || grip);
       const pin = toWorld(anchors.pin || grip.clone().add(new THREE.Vector3(-0.025, 0.06, 0)));
       const low = cam.position.clone().addScaledVector(camRight, -0.12).addScaledVector(camUp, -0.45).addScaledVector(camFwd, 0.3);
       const u = th.phase === 'windup' ? Math.min(1, th.t / WINDUP) : 1;
-      leftWorld = u < 0.45 ? cup.lerp(pin, smooth(u / 0.45)) : pin.lerp(low, smooth(Math.min(1, (u - 0.45) / 0.4)));
-    } else if (melee) leftWorld = cam.position.clone().addScaledVector(camRight, -0.12).addScaledVector(camUp, -0.5).addScaledVector(camFwd, 0.2);
+      leftWorld = u < 0.45 ? low.lerp(pin, smooth(Math.min(1, u / 0.3))) : pin.lerp(low, smooth(Math.min(1, (u - 0.45) / 0.4)));
+      hanging = u >= 0.6;
+    } else if (melee || kind === 'grenade') {
+      // (A grenade is carried in one hand, as a knife is.)
+      leftWorld = cam.position.clone().addScaledVector(camRight, -0.12).addScaledVector(camUp, melee ? -0.5 : -0.45).addScaledVector(camFwd, melee ? 0.2 : 0.3);
+      hanging = true;
+    }
     const G = (this._gunXf ||= { q: new THREE.Quaternion(), p: new THREE.Vector3() });
     G.q.copy(gunRoot.quaternion);
     G.p.copy(gunRoot.position);
     const pinch = [0.62, 0.45, 0.65];
-    const hook = [0.95, 0.85, 0.7]; // (the fingers round a bolt's handle)
+    const rest = [0.32, 0.26, 0.2]; // (nothing in it: the fingers a little bent)
     // The shooting finger lies along the frame until he aims or fires.
     this.fired = this.flashT > 0 ? 0.6 : Math.max(0, (this.fired || 0) - dt);
     const trigger = Math.max(this.aim, this.fired > 0 ? 1 : 0);
-    const at = act ? (act.name.startsWith('bolt') || act.name === 'charge' ? 'bolt' : act.name.startsWith('mag') ? 'mag' : act.name) : 'part';
-    for (const [target, sgn] of [
-      [right, 1],
-      [left, -1],
-    ]) {
+    for (const sgn of [1, -1]) {
       const S = shoulder(sgn);
-      const [pr, pu, pf = 0] = set(sgn).pole;
+      let [pr, pu, pf = 0] = set(sgn).pole;
+      // (With the gun out in front of him that elbow hangs, below the picture.)
+      if (sgn < 0 && !old) (pr += (-0.25 - pr) * this.workK), (pu += (-1 - pu) * this.workK), (pf -= pf * this.workK);
       const pole = new THREE.Vector3().addScaledVector(camRight, pr).addScaledVector(camUp, pu).addScaledVector(camFwd, pf);
-      if (sgn < 0 && leftWorld) arms.place(sgn, S, leftG || G, { mode: 'point', point: leftWorld, pole, curl: pinch }, dt);
-      else if (target) arms.place(sgn, S, G, { mode: 'point', at, point: toWorld(target), pole, curl: at === 'bolt' ? hook : pinch }, dt);
-      else if (sgn > 0 && th?.phase === 'follow') arms.place(sgn, S, G, { mode: 'grip', pole, curl: [0.2, 0.15, 0.25] }, dt); // let go: hand open
+      if (sgn < 0 && leftWorld) arms.place(sgn, S, leftG || G, { mode: 'point', on: G, at: hanging ? 'rest' : 'part', point: leftWorld, pole, curl: hanging ? rest : pinch }, dt);
+      else if (work[sgn]) arms.place(sgn, S, G, { mode: 'work', at: work[sgn].at, hold: work[sgn], pole }, dt);
+      else if (sgn < 0 && left) arms.place(sgn, S, G, { mode: 'point', at: 'cup', point: toWorld(left), pole, curl: pinch }, dt);
+      else if (sgn > 0 && th?.phase === 'follow') arms.place(sgn, S, G, { mode: 'grip', open: true, pole, curl: [0.2, 0.15, 0.25] }, dt); // let go: hand open
       // (The right index round a handle too, where there is no trigger: a
       // close-combat weapon, a kit or the wrench in the fist.)
-      else arms.place(sgn, S, G, { mode: 'grip', pole, curl: sgn > 0 ? (melee ? [1, 1, 0.85] : oneHand ? [1, 0.95, 0.7] : [1, 0.55, 0.82]) : [0.95, 0.9, 0.45], trigger }, dt);
+      else arms.place(sgn, S, G, { mode: 'grip', pole, curl: sgn > 0 ? (melee ? [1, 1, 0.85] : oneHand ? [1, 0.95, 0.7] : [1, 0.55, 0.82]) : [0.95, 0.9, 0.45], trigger, withMag: true }, dt);
     }
   }
 }

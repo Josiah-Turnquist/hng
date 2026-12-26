@@ -714,6 +714,8 @@ export class PlayerController {
       // wrench turning (kits.js).
       kitUse: s.action === 'kit' && s.kitUse ? { self: s.kitUse.target === s, t: s.actionT, dur: s.kitUse.dur } : null,
       repairing: s.action === 'repair',
+      // (An empty gun's bolt is drawn held back.)
+      boltLocked: !!w?.boltLocked,
     });
     this.lastLook = [0, 0];
     this.viewmodel.camera.fov = 52;

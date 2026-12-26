@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import { B, BIND, HEAD_CENTER } from './soldierRig.js';
 import { torsoWeights, legWeights, armWeights, smooth01 } from './soldierGeo.js';
 import { CELL, printSize } from './soldierMaterials.js';
-import { sleeveDrape, trouserDrape } from './soldierDrape.js';
+import { sleeveDrape, fineSleeveDrape, trouserDrape } from './soldierDrape.js';
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const PI = Math.PI;
 const se = (c, e) => Math.sign(c) * Math.pow(Math.abs(c), e);
@@ -642,22 +642,24 @@ const sleeveRows = (k, wide) => [
   [0.53, 0.0375 + k, 0.036 + k],
   [0.56, 0.0375 + k, 0.036 + k],
 ];
-export function buildSleeve(b, side, { lod = 0, bulk = 0, cuff = 'band', end = 0.555, roll = 0, folds = 1, seed = 1, cuffColor = null, wide = 0 } = {}) {
+export function buildSleeve(b, side, { lod = 0, bulk = 0, cuff = 'band', end = 0.555, roll = 0, folds = 1, seed = 1, cuffColor = null, wide = 0, ownView = false } = {}) {
   const rows = sleeveRows(bulk, wide);
   const sE = BIND[B.upperArmR].distanceTo(BIND[B.forearmR]);
   const ds = [0.012, 0.05, 0.1][lod];
   // The folds (soldierDrape.js): gathered inside the elbow, slanting down the
   // upper arm and round the forearm, stacked on the cuff. At full detail they
   // are in the mesh, with closer rings where they are deep.
-  const drape = lod === 0 && folds ? sleeveDrape({ side, seed, elbow: sE, end, cuff: !!cuff, roll, k: folds }) : null;
-  const prof = drape ? foldProfile(rows, rows[0][0], end, ds, roll ? [] : [sE, end - 0.1], { reach: 0.07 }) : denseProfile(rows, rows[0][0], end, ds);
+  const drape = lod === 0 && folds ? (ownView ? fineSleeveDrape : sleeveDrape)({ side, seed, elbow: sE, end, cuff: !!cuff, roll, k: folds }) : null;
+  // (ownView: his own arm before his eyes. Small folds close together, so close
+  // rings from above the elbow to the cuff; few on the upper arm, hardly seen.)
+  const prof = drape && ownView ? foldProfile(rows, rows[0][0], end, 0.02, [(sE - 0.07 + end) / 2], { fine: 0.0062, reach: (end - sE + 0.07) / 2 }) : drape ? foldProfile(rows, rows[0][0], end, ds, roll ? [] : [sE, end - 0.1], { reach: 0.07 }) : denseProfile(rows, rows[0][0], end, ds);
   b.bones(armWeights(side));
   b.part();
   // (A rounded head at the shoulder, mostly inside the shoulder of the garment.)
   // (Set in toward the neck on either arm.)
   for (const r of prof) r[4] *= side;
   b.under.add(b.primId);
-  limbTube(b, armChain(side), prof, { seg: [20, 8, 5][lod], capStart: 0.25, capEnd: 0, disp: drape && drape.at, shade: drape && drape.shade, thin: lod === 0 && { joint: BIND[B.forearmR].y } });
+  limbTube(b, armChain(side), prof, { seg: ownView ? 24 : [20, 8, 5][lod], capStart: 0.25, capEnd: 0, disp: drape && drape.at, shade: drape && drape.shade, thin: lod === 0 && { joint: BIND[B.forearmR].y } });
   // The end: a cuff band, a knit cuff or the rolled-up sleeve.
   const P = armChain(side);
   const ringAt = (s, rx, rz) => {

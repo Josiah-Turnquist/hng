@@ -160,6 +160,54 @@ export function sleeveDrape({ side = 1, seed = 1, elbow = 0.306, end = 0.555, cu
   };
 }
 
+// The same sleeve as its wearer sees it, half a metre from his eye: there the
+// broad folds above look like lumps on the arm. Many small folds instead, 2 to
+// 4 mm deep and 1.5 to 2 cm apart, each part of the way round and slanting a
+// little: close together inside the elbow and above the cuff, fainter and
+// longer down the forearm between. Quiet where the other is.
+export function fineSleeveDrape({ side = 1, seed = 1, elbow = 0.306, end = 0.555, cuff = true, roll = 0, k = 1 } = {}) {
+  const j = jitter(seed);
+  const r = 0.045;
+  const E = elbow;
+  const F = [];
+  let n = 0;
+  // (h and w as they are to be: fold() makes a wool tunic's of them.)
+  const add = (p1, s1, p2, s2, h, w, opts) => F.push(fold(r, p1, s1, p2, s2, h / HIGH, w / WIDE, opts));
+  const cuffAt = roll ? end - 0.04 : end - 0.066;
+  // Inside the elbow: folds across, fanning toward its point.
+  for (let i = -3; i <= 3; i++) {
+    const s = E + i * 0.0165 + 0.003 * j(n++);
+    const half = 0.95 + 0.25 * j(n++);
+    const mid = 0.15 * j(n++);
+    add(mid - half, s + i * 0.004, mid + half, s + i * 0.004 + 0.006 * j(n++), 0.004 - 0.0003 * Math.abs(i), 0.005, { curve: i * 1.6 });
+  }
+  // Down the forearm to the cuff: short folds winding round it, one on this
+  // side, the next on the other, closer and a little deeper toward the cuff.
+  let s = E + 0.062;
+  for (let i = 0; s < cuffAt - 0.014; i++) {
+    const near = smooth01(cuffAt - 0.085, cuffAt - 0.02, s);
+    for (let m = 0; m < 2; m++) {
+      const p = i * 1.9 + m * PI + 0.5 * j(n++);
+      const half = 0.75 + 0.3 * j(n++);
+      const slant = (0.024 - 0.014 * near) * (1 + 0.4 * j(n++));
+      const at = s + 0.004 * j(n++);
+      add(p - half, at - slant, p + half, at + slant, (0.0031 + 0.0008 * near) * (1 + 0.12 * j(n++)), 0.0048);
+    }
+    s += 0.018 - 0.003 * near;
+  }
+  // The upper arm: a few slanting the same way.
+  for (let i = 0; i < 5; i++) add(-0.7 + 1.3 * i + 0.3 * j(n++), 0.075 + 0.03 * i, 0.5 + 1.3 * i, 0.115 + 0.03 * i, 0.0026, 0.0075);
+  const ends = (t) => k * smooth01(-0.015, 0.03, t) * smooth01(cuffAt + 0.004, cuffAt - 0.012, t);
+  const toPhi = (a) => wrap((a + PI / 2) * side);
+  const quiet = (phi, t) => 1 - smooth01(1.7, 2.15, Math.abs(phi)) * bump(t, E + 0.005, 0.1);
+  const base = limb(F, toPhi, null, ends);
+  return {
+    at: (t, a) => base.at(t, a) * quiet(toPhi(a), t),
+    // (Shallow hollows, made plain enough to be seen for what they are.)
+    shade: (t, a) => 1 - Math.min(0.3, (1 - base.shade(t, a)) * 5) * quiet(toPhi(a), t),
+  };
+}
+
 // A trouser leg. knee: s of the knee. style 'straight' | 'breeches' | 'jump'.
 // tuck: s where it goes into a boot or legging (0: it does not).
 export function trouserDrape({ side = 1, seed = 1, knee = 0.425, end = 0.84, style = 'straight', tuck = 0, k = 1 } = {}) {
