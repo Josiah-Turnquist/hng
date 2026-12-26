@@ -20,7 +20,8 @@ const _p = V(0, 0, 0),
   _p3 = V(0, 0, 0),
   _n = V(0, 0, 0),
   _q = new THREE.Quaternion(),
-  _q2 = new THREE.Quaternion();
+  _q2 = new THREE.Quaternion(),
+  _q4 = new THREE.Quaternion();
 const G = new Xf(),
   H = new Xf();
 
@@ -56,13 +57,29 @@ const CURL = [
 // OVER, on his feet at the end.
 const CURLED = 0.24,
   OVER = 0.66;
+const ARM_FAST = 16; // how fast his arms turn at most (rad/s)
+
+// A joint turned from w so much (0..1) of the way to q (which gets it), round the
+// same side as in the frame before (was): of two ways nearly as short, the shorter
+// may be the other one from one frame to the next, and his arm leapt across.
+function turnOn(w, q, part, was) {
+  const d = _q4.copy(w).invert().multiply(q);
+  if (d.dot(was) < 0 || (!was.lengthSq() && d.w < 0)) d.set(-d.x, -d.y, -d.z, -d.w);
+  was.copy(d);
+  const s = Math.hypot(d.x, d.y, d.z);
+  if (s < 1e-6) return q.copy(w);
+  const a = Math.atan2(s, d.w) * part,
+    k = Math.sin(a) / s;
+  return q.copy(w).multiply(_q4.set(d.x * k, d.y * k, d.z * k, Math.cos(a)));
+}
 
 // F: how he was at the start ({ q, hips, gun } in his own space then); off, way:
 // where that space was, seen from his root now. roll: how far he goes over (rad,
 // head first, the way `along` against his root); side: which way he leans at it;
 // aside: how far he goes out to the right of his way on it and back (m).
 // pose: how he will be at the end; it is changed to how he is at u (0..1).
-export function tumblePose(m, pose, F, off, way, u, { roll, along, side, aside = 0 }) {
+export function tumblePose(m, pose, F, off, way, u, W) {
+  const { roll, along, side, aside = 0 } = W;
   const mp = m.mp,
     arms = m.arms,
     info = arms.info;
@@ -123,7 +140,14 @@ export function tumblePose(m, pose, F, off, way, u, { roll, along, side, aside =
       const was = [ua, ua + 1, ua + 2].map((b) => pose.q[b].clone());
       solveTwoBone(pose, mp, ua, ua + 1, H.p, _p.set(s * 0.9, -0.6, 0.2).applyQuaternion(mp.q[B.chest]));
       setModelRotation(pose, mp, ua + 2, H.q);
-      was.forEach((w, i) => pose.q[ua + i].slerp(w, 1 - curl));
+      const at = ((W.arms ??= {})[ua] ??= { turns: was.map(() => new THREE.Quaternion(0, 0, 0, 0)), last: was.map((w) => w.clone()) });
+      // (All the way there it does not matter which way round he came: back again the shorter.)
+      if (curl > 0.999) for (const t of at.turns) t.set(0, 0, 0, 0);
+      was.forEach((w, i) => {
+        const q = turnOn(w, pose.q[ua + i], curl, at.turns[i]);
+        // (And no faster than an arm goes, when his elbow has to come round.)
+        q.copy(at.last[i].rotateTowards(q, ARM_FAST * (W.dt || 0)));
+      });
     }
   mp.fk(pose);
   settle(m, pose, ramp(0.14, 0.32, u) * (1 - ramp(0.85, 1, u)));

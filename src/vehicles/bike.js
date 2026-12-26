@@ -44,6 +44,13 @@ import { SURFACE_INFO } from '../world/heightfield.js';
 import { G, clamp, approach, damp, smoothstep, wrapAngle, DEG, rand } from '../core/math.js';
 
 const SUB = 4; // physics sub-steps per tick
+const LEDGE = 0.03; // higher than this at once (m) is a step under a wheel, not a slope,
+const LEDGE_GROUND = 0.12; // and so much on open ground (a bank it was pushed into)
+const LIFTS = 3; // the push that lifts a wheel up a step, against the weight on it
+const BOTTOMED = 45; // struck with so many times a wheel's usual load, as no riding does it, a spring
+const SHOVED = 0.1; // pushed further than this in a step (m) by what it is in
+const REBOUND = 0.15; // gives only so much of that back
+const ON_END = 1.2; // tipped so far nose up or nose down it goes right over (rad)
 const HOLD_SPEED = 0.05; // m/s: slower than this, standing still, its tires hold it where they can
 const HOLD_TURN = 0.05; // rad/s: turning slower than this, the same
 const HAND_LEAN = 0.08; // rad a solo machine walked by hand leans toward the man beside it
@@ -147,6 +154,8 @@ function ridersOf(v, s, seat) {
 
 const LEAN_RATE = 9; // how quickly an outfit's people lean into a turn (1/s)
 const SWAY = 1.45; // (so that his head goes as far as if all of him leaned so)
+
+const _ledges = []; // boxes left out for a moment (_probe)
 
 export class Bike extends Vehicle {
   constructor(game, def, model, x, z, yaw) {
@@ -273,6 +282,9 @@ export class Bike extends Vehicle {
       driven: 0,
       // ground under the wheel (from the probe each tick)
       hit: false,
+      ledge: false, // a step it is still climbing
+      off: true, // no ground there a moment ago
+      dead: false, // its spring was squeezed much too far, and is coming back
       nx: 0,
       ny: 1,
       nz: 0,
@@ -432,7 +444,7 @@ export class Bike extends Vehicle {
     }
     this.vy = 0;
     this.pitchRate = 0;
-    for (const w of this.wheels) w.comp = 0;
+    for (const w of this.wheels) (w.comp = 0), (w.hit = w.ledge = false);
     this._settled = true; // (no spring damping kick on the first step)
   }
 
@@ -693,7 +705,21 @@ export class Bike extends Vehicle {
         hit = coll.raycast(wx, y0, wz, 0, -1, 0, w.radius + 1.6, _hit, FLAG_WALKABLE, true);
         for (const b of boxes) b.box.enabled = true;
       }
+      // The same for a wall, a bench or a block that is suddenly under the wheel
+      // (it was pushed or turned against it): higher than it can roll up, so it
+      // is what is under that which carries the wheel.
+      let step = hit ? this._stepUp(w, wx, wz, y0 - _hit.t, yf) : 0;
+      for (let n = 0; n < 4 && hit && !_hit.ground && step > LEDGE && y0 - _hit.t > yf + (this.pedal ? 0.12 : 0.2); n++) {
+        (_ledges[n] = _hit.box).enabled = false;
+        hit = coll.raycast(wx, y0, wz, 0, -1, 0, w.radius + 1.6, _hit, FLAG_WALKABLE, true);
+        step = hit ? this._stepUp(w, wx, wz, y0 - _hit.t, yf) : 0;
+      }
+      for (const b of _ledges) b.enabled = true;
+      _ledges.length = 0;
       if (hit) {
+        // A step it can roll up: the spring lifts it on to that (_substep).
+        const up = y0 - _hit.t - yf > w.bump;
+        w.ledge = up && (w.ledge || step > (_hit.ground ? LEDGE_GROUND : LEDGE));
         w.hit = true;
         w.nx = _hit.nx;
         w.ny = Math.max(0.3, _hit.ny);
@@ -728,6 +754,13 @@ export class Bike extends Vehicle {
     // Wading.
     const wl = this.world.waterLevelAt?.(this.px, this.pz);
     this.waterDepth = wl === null || wl === undefined ? 0 : Math.max(0, wl - this.oy);
+  }
+
+  // How much higher the ground is under a wheel than what it stood on a moment
+  // ago would be there (that carried on as it sloped); just set down, how much
+  // higher a block is than the wheel.
+  _stepUp(w, x, z, y, yf) {
+    return w.hit ? y - (w.planeD - w.nx * x - w.nz * z) / w.ny : _hit.ground ? 0 : y - yf;
   }
 
   // Small disturbances (road, gusts, the rider's own wobble): they only show at
@@ -786,16 +819,30 @@ export class Bike extends Vehicle {
       if (w.hit && !this.fallen) {
         const gy = (w.planeD - w.nx * wx - w.nz * wz) / w.ny;
         comp = gy - yf;
+        // (A wheel climbs a step from its edge on: it does not find itself deep
+        // inside it. Taken so, a kerb threw a bicycle 26 m up. Nor does one that is
+        // turned down into the ground as the machine is lifted upright.)
+        if ((w.ledge || this.rightingT > 0) && comp > w.bump) comp = w.bump;
         if (comp > -w.droop) {
           N = w.k * comp + w.L;
           const t = (comp + w.droop) / 0.015;
           if (t < 1) N *= t;
-          if (comp > w.bump) N += 12 * w.k * (comp - w.bump);
-          if (!this._settled) N += (w.c * (comp - w.comp)) / h;
+          // (Past their travel the springs are very stiff. Down so hard that no
+          // ride does it, they do not throw it back up as hard as it came.)
+          if (comp > w.bump) {
+            const stop = 12 * w.k * (comp - w.bump);
+            if (stop > BOTTOMED * w.L) w.dead = true;
+            N += w.dead && comp < w.comp ? stop * REBOUND : stop;
+          } else w.dead = false;
+          // (Not from no ground at all to some in one step: that is no squeeze.)
+          if (!this._settled && !w.off) N += (w.c * (comp - w.comp)) / h;
+          // (Up a step it is lifted, by a few times the weight it has on it.)
+          if (w.ledge && comp >= w.bump) N = Math.min(N, (LIFTS * w.L * this.m) / this.nominalMass);
           if (N < 0) N = 0;
           w.contactNow.set(wx, gy, wz);
         }
       }
+      w.off = !w.hit || !!this.fallen;
       w.comp = comp;
       w.N = N;
       w.fz = N;
@@ -1540,6 +1587,9 @@ export class Bike extends Vehicle {
       return;
     }
     const d = this.def;
+    // Stood on its end, off a drop or a bank: it goes over, and does not turn
+    // end over end with its rider sitting on it.
+    if (Math.abs(this.pitch) > ON_END && this.rightingT <= 0) return this._fall(this.lean >= 0 ? 1 : -1, 'rollover');
     if (this.rig) {
       // Rolled over onto the bike side (or, rarely, over the sidecar).
       if (this.lean < -(d.lean?.tip ?? 0.5) - 0.1 || this.lean > 0.5) this._fall(Math.sign(this.lean), 'rollover');
@@ -1629,6 +1679,8 @@ export class Bike extends Vehicle {
     let impact = 0;
     let impactOther = null;
     const m = this.m;
+    const x0 = this.px,
+      z0 = this.pz;
     for (const s of this.spheres) {
       const p = _v.copy(s.p).applyQuaternion(q);
       p.x += ox;
@@ -1691,6 +1743,17 @@ export class Bike extends Vehicle {
     }
     if (this.proxies) for (const p of this.proxies) p.box.enabled = true;
     this.lastImpact = Math.max(this.lastImpact, impact);
+    // Shoved a good way up a bank at once, it goes up with it: left as high as it
+    // was, its wheels were deep in the ground there, and threw it up.
+    if (Math.hypot(this.px - x0, this.pz - z0) > SHOVED && !this.fallen) {
+      let up = 0;
+      for (const w of this.wheels) {
+        const rise = -(w.nx * (this.px - x0) + w.nz * (this.pz - z0)) / w.ny;
+        // (Only as far as they are in it: one that hangs in the air just falls.)
+        if (w.hit) up = Math.max(up, Math.min(rise, w.comp + rise));
+      }
+      if (up > LEDGE) this.oy += up;
+    }
     // A hard knock: solo machines go down, outfits just take the damage.
     const crashAt = this.pedal ? 3.2 : 4.2;
     if (impact > crashAt && !this.fallen) {
@@ -1762,6 +1825,26 @@ export class Bike extends Vehicle {
     return out.copy(p).sub(this.cg).applyQuaternion(this.body.quaternion).add(this.body.position);
   }
 
+  // Its heading, pitch and lean as its body is turned; returns the heading.
+  // (Tipped past the upright, nose up or nose down, the same turn can be read in
+  // two ways, half a turn of heading apart. The one nearest to how it was is
+  // taken, or its heading, and its speed with it, flips from one step to the
+  // next: bodyMoved.)
+  _readTurn() {
+    _e.setFromQuaternion(this.body.quaternion, 'YXZ');
+    let yaw = _e.y,
+      pitch = _e.x,
+      lean = -_e.z;
+    const off = (y, p, l) => Math.abs(wrapAngle(y - this.yaw)) + Math.abs(wrapAngle(p - this.pitch)) + Math.abs(wrapAngle(l - this.lean));
+    const y2 = wrapAngle(yaw + Math.PI),
+      p2 = wrapAngle(Math.PI - pitch),
+      l2 = wrapAngle(lean + Math.PI);
+    if (off(y2, p2, l2) < off(yaw, pitch, lean)) (yaw = y2), (pitch = p2), (lean = l2);
+    this.pitch = pitch;
+    this.lean = lean;
+    return (this.yaw = yaw);
+  }
+
   // The body was moved and turned from outside (online, the server putting
   // right the machine the player rides, net/online.js _moveDriven). The
   // machine goes by its own numbers (where it is, its heading, lean and pitch,
@@ -1772,10 +1855,7 @@ export class Bike extends Vehicle {
     const b = this.body,
       p = b.position;
     const was = this.yaw;
-    _e.setFromQuaternion(b.quaternion, 'YXZ');
-    const yaw = (this.yaw = _e.y);
-    this.pitch = _e.x;
-    this.lean = -_e.z;
+    const yaw = this._readTurn();
     const cyw = Math.cos(yaw),
       syw = Math.sin(yaw);
     _v.copy(this.cg).applyQuaternion(b.quaternion);
@@ -1806,10 +1886,7 @@ export class Bike extends Vehicle {
   _followParts(dt) {
     const b = this.body,
       p = b.position;
-    _e.setFromQuaternion(b.quaternion, 'YXZ');
-    const yaw = (this.yaw = _e.y);
-    this.pitch = _e.x;
-    this.lean = -_e.z;
+    const yaw = this._readTurn();
     const u = (this.u = this.followSpeed);
     this.vx = b.velocity.x;
     this.vy = b.velocity.y;

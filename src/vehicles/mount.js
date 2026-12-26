@@ -34,7 +34,17 @@ const ROLLS = 2.5; // thrown at more than this (m/s) he goes head over heels, el
 const LOOK = 0.35, // how far a rider's head turns into a bend, for each rad/s of turn,
   LOOK_MOST = 0.5; // and the most it does (rad)
 
+// Out of it he is where the game has him, and faces where it has him face: put
+// right from the server, or turned about at once, he gets there in his own time.
+const PUT = 0.08, // further than this in a frame, over what his speed makes, he was put there (m),
+  PUT_RATE = 7, // and goes the rest of the way at this rate (1/s),
+  PUT_FAST = 4, // or so fast at most (m/s)
+  TURN_FAST = 6, // he turns no faster than this (rad/s)
+  UP_FAST = 2.5, // nor do his hips go up or down faster in his pose (m/s),
+  LEG_FAST = 9; // or his legs bend (rad/s)
+
 const smooth = (t) => t * t * (3 - 2 * t);
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const clamp01 = (t) => Math.min(1, Math.max(0, t));
 const AX = new THREE.Vector3(1, 0, 0),
   AZ = new THREE.Vector3(0, 0, 1),
@@ -46,6 +56,7 @@ const _p = new THREE.Vector3(),
   _e = new THREE.Euler(0, 0, 0, 'YXZ'),
   _m = new THREE.Matrix4();
 const NONE = new THREE.Quaternion();
+const LEGS = [B.thighL, B.thighL + 1, B.thighL + 2, B.thighR, B.thighR + 1, B.thighR + 2];
 const FINGERS = [1, -1].flatMap((side) => Object.values(FINGER_BONES[side]).flat());
 
 // How fast a vehicle turns (rad/s, + to the left).
@@ -69,6 +80,9 @@ export class Mount {
     this.rise = LIFT; // how far he comes up on the way
     this.tumble = null; // over the ground as he goes: { roll, along, side }
     this.clear = null; // out of a car that rolled over, though the game has him in it still
+    // Where he was put last frame (at, yaw), how far he is drawn from there (off,
+    // turn), how fast he goes and since when that is.
+    this.put = { on: false, first: true, at: new THREE.Vector3(), yaw: 0, off: new THREE.Vector3(), turn: 0, speed: 0, dt: 0, step: 0 };
   }
 
   // He is not drawn: when he is again, he is simply where he is.
@@ -77,6 +91,7 @@ export class Mount {
     this.clear = null;
     this.t = this.T = 0;
     this.look = 0;
+    this.put.on = false;
   }
 
   // Each frame, before he is posed (the model still as last drawn).
@@ -101,6 +116,8 @@ export class Mount {
     this.seat = s.seat;
     if (this.clear && v !== left) this.clear = null;
     if (moved && !this.clear) this._start(v, left);
+    const P = this.put;
+    if (P.on) (P.dt += dt), (P.speed = this.clear ? RUN : Math.hypot(s.body.vx, s.body.vz));
     this._rolled(v, dt, been);
     if (this.t < this.T && (this.t += dt) >= this.T) this.t = this.T = 0;
     // Where the road goes: he who drives looks into the turn, and so, less, do
@@ -175,7 +192,9 @@ export class Mount {
     F.fresh = true;
     if (base) {
       const r = base.model.root;
-      _q.copy(r.quaternion).invert();
+      // (It turns with the machine, but does not lean with it: one that lay on its
+      // side swung him up into the air as it was lifted.)
+      _q.copy(_e2q(-_e.setFromQuaternion(r.quaternion).y));
       F.at.sub(r.position).applyQuaternion(_q);
       F.way.premultiply(_q);
     }
@@ -187,6 +206,7 @@ export class Mount {
       F.carry.way = null;
     }
     this.base = base;
+    Object.assign(this.put, { on: !base, first: true, turn: 0, dt: 0 }).off.set(0, 0, 0);
     this.t = 0;
     this.T = EASE;
     this.rise = null; // (worked out as he is first drawn: _way)
@@ -203,6 +223,7 @@ export class Mount {
   _killed(s) {
     const v = this.v;
     const out = this.clear;
+    this.put.on = false;
     this.clear = null;
     if (!v && !this.T) return; // (on his feet: he falls where he stands)
     this.push.set(s.body.vx, 0, s.body.vz);
@@ -283,17 +304,36 @@ export class Mount {
   // At the end of his pose.
   apply(anim, pose) {
     if (this.dying) return this._sink(pose);
-    if (!(this.t < this.T)) return;
     const m = this.m,
-      root = m.root,
-      F = this.from,
+      root = m.root;
+    if (this.put.on) this._steady(root);
+    if (!(this.t < this.T)) return;
+    const F = this.from,
       k = smooth(this.t / this.T);
     const r = this.base?.model.root;
     if (r) {
-      _p.copy(F.at).applyQuaternion(r.quaternion).add(r.position).sub(root.position);
-      _q.copy(r.quaternion).multiply(F.way);
+      const way = _e2q(_e.setFromQuaternion(r.quaternion).y);
+      _p.copy(F.at).applyQuaternion(way).add(r.position).sub(root.position);
+      _q.copy(way).multiply(F.way);
     } else {
-      if (F.fresh) F.at.sub(root.position);
+      const yaw = _e.setFromQuaternion(root.quaternion).y;
+      if (F.fresh) {
+        F.at.sub(root.position);
+        F.yaw = _e.setFromQuaternion(F.way).y;
+        F.turn = wrap(yaw - F.yaw);
+      } else F.turn += wrap(yaw - F.now);
+      F.now = yaw;
+      // (Bent low to reach a foot still where he sat, he sprang up as it came along.)
+      const by = pose.hips.y - F.high,
+        most = UP_FAST * this.put.step;
+      if (!F.fresh && Math.abs(by) > most) pose.hips.y = F.high + Math.sign(by) * most;
+      F.high = pose.hips.y;
+      // (And his legs straighten with them, or his feet went through the ground.)
+      LEGS.forEach((b, i) => {
+        const was = (F.legs ??= LEGS.map(() => new THREE.Quaternion()))[i];
+        if (F.fresh) was.copy(pose.q[b]);
+        else pose.q[b].copy(was.rotateTowards(pose.q[b], LEG_FAST * this.put.step));
+      });
       _p.copy(F.at);
       _q.copy(F.way);
     }
@@ -302,6 +342,7 @@ export class Mount {
     if (this.tumble) {
       // Over the ground: his pose alone goes, his root is where he comes up.
       const W = this.tumble;
+      W.dt = this.put.step;
       const inv = _q2.copy(root.quaternion).invert();
       if (W.way !== undefined) W.along = W.way - _e.setFromQuaternion(root.quaternion).y;
       // (Only over on his side: away from the machine.)
@@ -315,7 +356,14 @@ export class Mount {
     const off = 1 - k;
     root.position.addScaledVector(_p, off);
     root.position.y += this.rise * Math.sin(Math.PI * k);
-    root.quaternion.slerp(_q, off);
+    if (r) root.quaternion.slerp(_q, off);
+    else {
+      // (Round to where he faces the way he began to turn, though that should
+      // come to more than half a turn: the shorter way would then be the other,
+      // and he was turned right round from one frame to the next.)
+      _q.premultiply(_e2q(-F.yaw));
+      root.quaternion.copy(_e2q(F.yaw + F.turn * k)).multiply(_q.slerp(NONE, k));
+    }
     const carried = F.armed && m.arms.info;
     if (carried) F.carry.aim(m.arms, m.gun, F, pose, m.mp, k);
     for (let i = 0; i < F.q.length; i++) pose.q[i].slerp(F.q[i], off);
@@ -328,6 +376,39 @@ export class Mount {
       F.carry.take(m.arms, m.mp, k);
       m.arms.holderOut = 'seat';
     }
+    root.updateMatrixWorld(true);
+  }
+
+  // On his feet beside it: where the game puts him at once (online his place is
+  // guessed ahead from the way he came off, and then put right by up to a meter) he
+  // is brought in a moment, and he turns no faster than a man can.
+  _steady(root) {
+    const P = this.put,
+      dt = P.dt,
+      yaw = _e.setFromQuaternion(root.quaternion).y;
+    P.dt = 0;
+    P.step = dt;
+    if (!P.first) {
+      _p.copy(root.position).sub(P.at);
+      if (Math.hypot(_p.x, _p.z) > PUT + 1.3 * P.speed * dt) (P.off.x -= _p.x), (P.off.z -= _p.z);
+      if (Math.abs(_p.y) > PUT + 0.1) P.off.y -= _p.y;
+      if (P.off.length() > FAR) P.off.set(0, 0, 0);
+      const by = wrap(yaw - P.yaw),
+        most = TURN_FAST * dt;
+      if (Math.abs(by) > most) P.turn = wrap(P.turn - by + Math.sign(by) * most);
+      const far = P.off.length();
+      if (far) P.off.multiplyScalar(Math.max(Math.exp(-PUT_RATE * dt), 1 - (PUT_FAST * dt) / far));
+      P.turn -= Math.sign(P.turn) * Math.min(Math.abs(P.turn), most, Math.abs(P.turn) * (1 - Math.exp(-12 * dt)) + 0.002);
+      if (far < 0.005) P.off.set(0, 0, 0);
+      if (!(this.t < this.T) && !P.turn && far < 0.005) P.on = false;
+    }
+    P.first = false;
+    P.at.copy(root.position);
+    P.yaw = yaw;
+    if (!P.turn && !P.off.lengthSq()) return;
+    root.position.add(P.off);
+    // (Written upright: the soldier's own pose changes only the turn in it.)
+    if (P.turn) root.rotation.set(0, yaw + P.turn, 0);
     root.updateMatrixWorld(true);
   }
 

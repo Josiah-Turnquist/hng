@@ -5,6 +5,7 @@
 //   node tools/fit_seats.mjs                    everything (about half an hour)
 //   node tools/fit_seats.mjs gaz67 'back r75'   only these (names as in KEYS), the others kept
 //   ... --guns panzerschreck,bazooka_m1a1       only these guns
+//   ... --wide                                  try many more ways on a back (slower)
 //
 // In the game each length of gun rests in a seat in one way (carSeats.js, and
 // `sling` in bikeDefs.js). Most guns do; one with a long magazine, a shield, a
@@ -47,21 +48,28 @@ Object.assign(KEYS, {
   'back m72_sidecar': both('m72_sidecar', 1, [0, 1, 2]),
 });
 
+const WIDE = process.argv.includes('--wide'); // (and mind the worst of the rides)
 const SMALL = 0.6; // (cm: not worth moving a gun for)
 const _d = new THREE.Vector3(),
   _y = new THREE.Vector3();
 // How badly it goes, for the man looked at.
 function cost(R, start, now, tell = null) {
-  let c = 0;
+  let c = 0,
+    worst = 0;
   for (const r of R) {
     const s = r.ride.men[r.seat];
-    for (const m of r.ride.men) if (m?.view.sit) m.view.sit._gunOf = null;
+    // (The place it was given is remembered, in the seat and on the back: look again.)
+    for (const m of r.ride.men) {
+      if (m?.view.sit) m.view.sit._gunOf = null;
+      if (m) m.view.slungOf = undefined;
+    }
     r.ride.draw(1 / 30);
     const L = new Look(r.ride);
     for (const f of faults(L, r.seat)) {
       if (!/gun|hands|in man/.test(f.kind)) continue;
       const x = f.cm - SMALL;
       if (x > 0) c += x * (1 + 0.08 * x);
+      if (f.kind.startsWith('gun')) worst = Math.max(worst, x);
       if (tell && f.cm > 1 && f.kind.startsWith('gun')) tell.cm = Math.max(tell.cm || 0, f.cm), (tell.what = f.kind);
     }
     const mp = s.model.anim.mp;
@@ -101,6 +109,8 @@ function cost(R, start, now, tell = null) {
     }
   }
   c /= R.length;
+  // (One bad case is not made good by five clean ones: WIDE.)
+  if (WIDE) c += worst;
   if (start) {
     // (No further from the usual way than it must.)
     const o = start.length - 6;
@@ -127,14 +137,16 @@ function fit(key, gun) {
   const T = ((back ? SLUNG_GUNS : SEAT_GUNS)[name] ??= {});
   const was = T[gun];
   delete T[gun];
-  const R = KEYS[key].map(([id, seat, seats, state]) => {
+  // (--wide: and with each kind of soldier in the saddle, his pack with him.)
+  const rides = WIDE ? KEYS[key].flatMap((k) => CLASSES.map((_, c) => [...k, c])) : KEYS[key];
+  const R = rides.map(([id, seat, seats, state, kind = 0]) => {
     const n = new Ride(id, []).v.seats.length;
     const army = Object.keys(ARMIES).find((a) => ARMIES[a].test(gun)) || 'US';
-    const men = Array.from({ length: n }, (_, i) => (seats.includes(i) ? { army, cls: CLASSES[i % 4], gun } : null));
+    const men = Array.from({ length: n }, (_, i) => (seats.includes(i) ? { army, cls: CLASSES[(i + kind) % 4], gun } : null));
     const ride = new Ride(id, men);
     if (back) {
       if (state === 'still') ride.run(0.8);
-      else ride.run(1, (v) => (Math.abs(v.speed) < 6 ? 1 : 0), state === 'left' ? -1 : 1).run(0.5, (v) => (Math.abs(v.speed) < 6 ? 1 : 0), state === 'left' ? -1 : 1, { draw: true });
+      else ride.run(WIDE ? 3 : 0, 1).run(WIDE ? 0.6 : 1, (v) => (Math.abs(v.speed) < 6 ? 1 : 0), state === 'left' ? -1 : 1).run(WIDE ? 0.8 : 0.5, (v) => (Math.abs(v.speed) < 6 ? 1 : 0), state === 'left' ? -1 : 1, { draw: true });
     } else {
       ride.run(1);
       ride.v.steer = state;
@@ -165,9 +177,16 @@ function fit(key, gun) {
     T[gun] = P;
     return cost(R, start, P);
   };
+  if (WIDE && back) {
+    // Every way it can hang, at a few heights and distances from his back.
+    others = [...others];
+    for (const y of [-0.15, 0, 0.17])
+      for (const z of [0.2, 0.26])
+        for (let a = -1.5; a <= 1.6; a += 0.3) for (const n of [-0.3, 0.1, 0.4]) others.push([0, y, z, a, n, 0]);
+  }
   const list = [start, ...(was ? [was] : []), ...others].map((P) => ({ P: [...P], c: at([...P]) })).sort((x, y) => x.c - y.c);
   let best = null;
-  for (const { P, c: c0 } of list.slice(0, 3)) {
+  for (const { P, c: c0 } of list.slice(0, WIDE ? 8 : 3)) {
     let c = c0;
     const o = P.length - 6;
     for (let step = 1; step > 0.1; step *= 0.5)
@@ -188,13 +207,21 @@ function fit(key, gun) {
   }
   const end = {};
   T[gun] = best.P;
-  const got = cost(R, null, best.P, end);
+  let got = cost(R, null, best.P, end);
+  // (What it has now stays, if nothing better was found.)
+  if (was) {
+    T[gun] = was;
+    const e = {};
+    const c = cost(R, null, was, e);
+    if (c <= got) (got = c), Object.assign(end, { cm: 0, what: '' }, e);
+    else T[gun] = best.P;
+  }
   if (got > usual * 0.8) delete T[gun];
   return { usual, best: Math.min(got, usual), was: `${tell.what} ${tell.cm.toFixed(1)}`, now: end.cm ? `${end.what} ${end.cm.toFixed(1)}` : 'clear', kept: !!T[gun] };
 }
 const ARMIES = { GE: /kar98|mp40|mp34|stg44|mg42|mg34|gewehr|fg42|panzer/, SU: /mosin|ppsh|ppd|pps43|svt|avs|dp28|ptrd/ };
 
-const args = process.argv.slice(2);
+const args = process.argv.slice(2).filter((a) => a !== '--wide');
 const gi = args.indexOf('--guns');
 const guns = gi >= 0 ? args.splice(gi, 2)[1].split(',') : ALL_GUNS;
 const keys = Object.keys(KEYS).filter((k) => !args.length || args.some((a) => k === a || k.startsWith(`${a} `)));

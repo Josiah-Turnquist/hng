@@ -22,6 +22,7 @@
 //   foot=1|-1  stood still with that foot put down, as another player's machine is at a stop
 //   knock=9    shoved to and fro sideways for so many frames, and drawn at the last
 //   wall=-1.2,1.2  a wall along each of these lines, so far to his right (m)
+//   kerb=0.1,2.5  a kerb so high, so far ahead of him (m)
 //   mg=30,10   a sidecar gun laid so far left and up (deg)
 //   cam=three|left|right|front|back|top|rear3|low  dist=m  at=x,y,z (vehicle space) or
 //   man=n      look at the man in seat n: part=hands|handL|handR|face|feet|chest|gun
@@ -96,6 +97,18 @@ for (const x of get('wall') ? get('wall').split(',').map(Number) : []) {
   wall.rotation.y = v.yaw || 0;
   scene.add(wall);
   game.world.collision.add(new Box(at.x, at.y + 1, at.z, 0.2, 1.5, 4.5, v.yaw || 0));
+}
+
+if (get('kerb')) {
+  const [high, ahead = 2.5] = get('kerb').split(',').map(Number);
+  const at = v.forward.clone().multiplyScalar(ahead + 4).add(v.body.position);
+  at.y = theGround().getHeight(at.x, at.z) + high / 2;
+  const kerb = new THREE.Mesh(new THREE.BoxGeometry(6, high, 8), new THREE.MeshStandardMaterial({ color: 0xa08a78, roughness: 1 }));
+  kerb.position.copy(at);
+  kerb.rotation.y = v.yaw || 0;
+  kerb.receiveShadow = true;
+  scene.add(kerb);
+  game.world.collision.add(new Box(at.x, at.y, at.z, 3, high / 2, 4, v.yaw || 0));
 }
 
 // The ground round him.
