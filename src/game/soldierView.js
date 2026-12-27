@@ -120,7 +120,7 @@ export function attachSoldierModel(game, s) {
   s.model = model;
   watchHits(game);
   footShade(game.world); // (made before the battle starts, with everything else)
-  s.view = { under, gunId: null, gunLod: 1, guns: new Map(), recoil: 0, lod: model.lod, deathSeen: false, ride: {}, carryT: 0, carryKey: carryKey(model.carry), whole: !running, d: Infinity };
+  s.view = { under, gunId: null, gunLod: 1, guns: new Map(), recoil: 0, lod: model.lod, deathSeen: false, ride: {}, stanceAt: null, stanceFrom: 0, stanceV: 0, turn: 0, turnV: 0, stepY: null, stepX: 0, stepZ: 0, lag: 0, lagV: 0, carryT: 0, carryKey: carryKey(model.carry), whole: !running, d: Infinity };
   setSoldierWeapon(game, s);
   if (s.isPlayer) game.player?.viewmodel?.setOutfit?.(armsLook(game, s));
   return model;
@@ -235,6 +235,57 @@ function footShade(world) {
   return f;
 }
 
+// A man who thinks better of lying down or getting up half way stops at once and
+// starts back (actors/body.js turnStance): his knees leapt. He is drawn going on
+// a little the way he was going first: by how much of a stance just now.
+const TURN_PACE = 15; // 1/s
+export function turnLag(v, b, dt) {
+  const now = stanceNow(b),
+    was = v.stanceAt,
+    off = b.turnedBack && b.stanceFrom !== v.stanceFrom;
+  v.stanceAt = now;
+  v.stanceFrom = b.stanceFrom;
+  if (was == null || !(dt > 0) || Math.abs(now - was) > 0.3) return (v.stanceV = v.turn = v.turnV = 0);
+  const pace = (now - was) / dt;
+  if (off) v.turnV += v.stanceV - pace;
+  v.stanceV = pace;
+  if (v.turn === 0 && v.turnV === 0) return 0;
+  const e = Math.exp(-TURN_PACE * dt),
+    k = v.turnV + TURN_PACE * v.turn;
+  v.turn = (v.turn + k * dt) * e;
+  v.turnV = (v.turnV - TURN_PACE * k * dt) * e;
+  if (Math.abs(v.turn) < 1e-3 && Math.abs(v.turnV) < 0.02) v.turn = v.turnV = 0;
+  return Math.max(-now, Math.min(2 - now, v.turn));
+}
+
+// Up or down a step the game lifts a man all at once (actors/body.js), 18 cm on a
+// stair. He is drawn going up it in a good tenth of a second: how far over
+// (or, under 0, under) his real place he is drawn just now (m). The player's own
+// view and where anyone really is have nothing to do with it.
+const STEP_MOST = 0.5, // more at once is no step: he was put somewhere else
+  STEP_PACE = 24; // 1/s
+export function stepLag(v, b, dt, on) {
+  const was = v.stepY,
+    x = v.stepX,
+    z = v.stepZ;
+  (v.stepY = b.y), (v.stepX = b.x), (v.stepZ = b.z);
+  if (was == null || !on || !(dt > 0)) return (v.lag = v.lagV = 0);
+  // (What a slope as steep as stairs, or a jump, does in a frame is no step.)
+  const up = b.y - was,
+    far = Math.hypot(b.x - x, b.z - z);
+  if (Math.abs(up) > STEP_MOST || far > 1) return (v.lag = v.lagV = 0);
+  if (Math.abs(up) > 0.03 + far + Math.abs(b.vy) * dt) v.lag -= up;
+  if (v.lag === 0) return 0;
+  // (It gathers speed and loses it, as his own legs would lift him.)
+  const w = STEP_PACE,
+    e = Math.exp(-w * dt),
+    k = v.lagV + w * v.lag;
+  v.lag = (v.lag + k * dt) * e;
+  v.lagV = (v.lagV - w * k * dt) * e;
+  if (Math.abs(v.lag) < 5e-4 && Math.abs(v.lagV) < 5e-3) v.lag = v.lagV = 0;
+  return (v.lag = Math.max(-STEP_MOST, Math.min(STEP_MOST, v.lag)));
+}
+
 // Per rendered frame.
 export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   const m = s.model;
@@ -282,7 +333,7 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   const st = _state;
   const smooth = (t) => t * t * (3 - 2 * t);
   st.stance = b.targetStance;
-  st.stanceBlend = stanceNow(b);
+  st.stanceBlend = stanceNow(b) + (s.isPlayer ? 0 : turnLag(s.view, b, dt));
   const fx = -Math.sin(b.yaw),
     fz = -Math.cos(b.yaw);
   const rx = Math.cos(b.yaw),
@@ -350,6 +401,7 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   if (v && doing?.kind >= RELOAD) doing = null;
   if (v && seat === 0 && !st.ride && !(doing?.kind <= REPAIR)) st.action = 'use'; // (at the wheel, unless he sees to a wound)
   else if (doing) poseOf(doing, st);
+  let onFoot = false;
   // Placement: at the feet, on the saddle (the root is then the hip point), or
   // on the seat.
   if (st.ride) {
@@ -370,7 +422,11 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
     st.yaw = Math.atan2(-f.x, -f.z);
   } else if (mount.fell) mount.falls(st);
   else if (clear) m.root.position.copy(clear.at);
-  else m.root.position.set(b.x, b.y, b.z);
+  else {
+    onFoot = true;
+    m.root.position.set(b.x, b.y + stepLag(s.view, b, dt, !s.isPlayer), b.z);
+  }
+  if (!onFoot) s.view.stepY = null;
   if (!st.sit && s.view.tilted && !mount.fell) {
     m.root.rotation.set(0, st.yaw, 0); // (out of the car: upright again)
     m.anim.prevYaw = null;
@@ -402,7 +458,8 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   // What he stands, kneels or lies on, or falls on (on a saddle his root is at
   // his hips; a car or a tank counts only for a man on his feet, who may be on it).
   const at = m.root.position;
-  if (!st.sit) s.view.under?.near(at.x, at.y - (st.ride ? 0.9 : 0), at.z, !alive, alive && !v && !clear && !(mount.t < mount.T));
+  if (!st.sit) s.view.under?.near(at.x, onFoot ? b.y : at.y - (st.ride ? 0.9 : 0), at.z, !alive, alive && !v && !clear && !(mount.t < mount.T));
+  m.anim.steps = onFoot && !s.isPlayer && !!s.view.under?.boxes.length;
   if (m.arms) m.arms.near = lod === 0; // (the clip or round in his hand is only shown that near)
   m.update(dt, st);
   if (!hidden) footShade(game.world).add(v ? null : s, d);

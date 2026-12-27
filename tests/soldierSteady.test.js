@@ -58,6 +58,7 @@ test('lying and aiming on a slope, his left hand is not in the ground under the 
       // (With a drum out to the left it stays under the butt, and may touch the
       // ground there: held by the jacket, that arm would go through the drum.)
       if (gun.startsWith('mg')) {
+        assert.ok(over > 0.2, `${gun}, ${deg} degrees: wrist ${over.toFixed(1)} cm over the ground`); // (4 cm in it)
         const e = m.mp.p[B.forearmL];
         const { outline } = m.arms.info;
         let near = 1;

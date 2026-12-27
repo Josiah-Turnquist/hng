@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { SoldierModel } from '../src/actors/soldierModel.js';
 import { buildGun } from '../src/weapons/models/index.js';
 import { B, BIND } from '../src/actors/soldierRig.js';
+import { Ride } from '../tools/seatScene.mjs';
 
 const mats = new Proxy({}, { get: (t, k) => (t[k] ??= new THREE.MeshStandardMaterial()) });
 const base = { stance: 0, stanceBlend: 0, speed: 0, localVelX: 0, localVelZ: 0, yaw: 0, aimPitch: 0, aimYawOffset: 0, aiming: false, lean: 0, alive: true, onGround: true };
@@ -86,4 +87,18 @@ test('men who lie or kneel to shoot rest their elbows', () => {
     const gap = m.mp.p[B.forearmL].distanceTo(m.mp.p[B.shinL]);
     assert.ok(gap < 0.11, `${army} ${gun} kneeling: left elbow ${(gap * 100).toFixed(1)} cm from the knee`);
   }
+});
+
+test("a sidecar gunner's right wrist bends less than 75 degrees, wherever the gun points", () => {
+  // (Up to 93 degrees with the gun turned to his right.)
+  for (const id of ['r75_sidecar', 'm72_sidecar', 'wla_sidecar'])
+    for (const [yaw, pitch] of [[0, 0], [25, 0], [-25, 0], [0, 12], [0, -8]]) {
+      const n = new Ride(id, []).v.seats.findIndex((s) => s.style === 'sidecar');
+      const r = new Ride(id, Array.from({ length: n + 1 }, (_, i) => (i === n ? { army: 'GE', cls: 'infantry', gun: 'kar98k' } : null)));
+      r.v.mgAim.yaw = (yaw * Math.PI) / 180;
+      r.v.mgAim.pitch = (pitch * Math.PI) / 180;
+      r.run(1, 0, 0, { draw: true });
+      const bent = wristBend(r.men[n].model.mp, B.forearmR, B.handR);
+      assert.ok(bent < 75, `${id}, gun ${yaw} across and ${pitch} up: right wrist bent ${bent.toFixed(0)} degrees`);
+    }
 });

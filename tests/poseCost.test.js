@@ -8,8 +8,8 @@ import { run } from '../tools/pose_cost.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 // The most calls a frame for 60 men.
-const NEAR = { all: 20500, ground: 240, _armIn: 82, twistOf: 19, apart: 245, solveTwoBone: 255, _solveArm: 135, liftJoint: 75, fk: 890, _place: 60 };
-const FAR = { all: 18800, ground: 215, _armIn: 0, twistOf: 0, apart: 245, solveTwoBone: 250, _solveArm: 125, liftJoint: 75, fk: 890, _place: 60 };
+const NEAR = { all: 19800, ground: 240, _armIn: 82, twistOf: 19, apart: 245, solveTwoBone: 255, _solveArm: 135, liftJoint: 75, fk: 890, _place: 60 };
+const FAR = { all: 18300, ground: 215, _armIn: 0, twistOf: 0, apart: 245, solveTwoBone: 250, _solveArm: 125, liftJoint: 75, fk: 890, _place: 60 };
 
 // (SETS of the tool: near on the level, near on a slope, far on either.)
 for (const [i, name] of ['near men on level ground', 'near men on a slope', 'far men on level ground', 'far men on a slope'].entries())
@@ -26,6 +26,6 @@ test('looking for walls costs a man in the open next to nothing, and only near m
   const total = (i) => Math.round(run(ROOT, 'count', i).all);
   const open = total(0);
   assert.ok(total(4) <= open + 70, 'with nothing near him: one short look a frame');
-  assert.ok(total(5) <= open + 3300, 'by a wall');
+  assert.ok(total(5) <= open + 1700, 'by a wall');
   assert.equal(total(6), total(2), 'far off');
 });

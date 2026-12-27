@@ -28,11 +28,21 @@ test('idle at a wall no part of his gun is in it, his hands are on it and it is 
       const { m, S } = stood(gun, [wall], { stance, stanceBlend: stance }, true);
       const name = `${gun} ${stance ? 'crouched' : 'standing'}`;
       const deep = -muzzle(m).z - Z;
-      assert.ok(deep < (gun === 'mp34' ? 0.075 : 0.015), `${name}: muzzle ${(deep * 100).toFixed(1)} cm in the wall`);
+      assert.ok(deep < (0.015), `${name}: muzzle ${(deep * 100).toFixed(1)} cm in the wall`);
       assert.ok(handOff({ m }) < 0.02, `${name}: a hand ${(handOff({ m }) * 100).toFixed(1)} cm off it`);
       const o = {};
       deepest({ m, S }, o, () => -99);
       assert.ok(o.body < 0.05, `${name}: ${o.where} ${(o.body * 100).toFixed(1)} cm`);
+    }
+});
+
+test('the legs of a bipod are folded back out of the wall', () => {
+  for (const gun of ['mg42', 'mg34', 'bar_m1918a2', 'dp28'])
+    for (const stance of [0, 1]) {
+      const { m } = stood(gun, [wall], { stance, stanceBlend: stance });
+      const { foot } = m.arms.info.outline;
+      const deep = Math.max(...foot.ends.map((e) => -Z - e.clone().applyQuaternion(foot.part.quaternion).add(new THREE.Vector3(0, foot.y, foot.z)).applyQuaternion(m.arms.G.q).add(m.arms.G.p).z));
+      assert.ok(deep < 0.02, `${gun} ${stance ? 'crouched' : 'standing'}: a foot ${(deep * 100).toFixed(1)} cm in the wall`); // (18 cm)
     }
 });
 
@@ -44,6 +54,8 @@ test('aiming at a wall he draws his gun back, points it the same way and keeps h
         b = stood(gun, [wall], s).m;
       const back = muzzle(b).z - muzzle(a).z;
       assert.ok(back > (gun === 'm1911a1' ? 0.12 : 0.15), `${gun}: back only ${(back * 100).toFixed(1)} cm`);
+      // (A stock goes back under his arm: 28 cm left half a rifle in the wall.)
+      if (gun === 'm1_garand' || gun === 'mg42') assert.ok(back > 0.3, `${gun}: back only ${(back * 100).toFixed(1)} cm`);
       assert.ok(along(a).angleTo(along(b)) < 0.002, `${gun}: turned`);
       const head = a.mp.p[4].distanceTo(b.mp.p[4]);
       assert.ok(head < 0.01, `${gun}: head moved ${(head * 1000).toFixed(1)} mm`);

@@ -203,6 +203,7 @@ export class SoldierModel {
     this._gunXf = new Xf();
     this._hitboxes = [];
     this._stoodAt = [0, 0, 0, 0, 0]; // (his root last frame: see update)
+    this._posed = -1; // (his fingers as last put on his bones: applyPose)
     this._groundModel = (x, z) => {
       if (!this._groundFn) return 0;
       const e = this.root.matrixWorld.elements;
@@ -494,11 +495,15 @@ export class SoldierModel {
 
   // Write the current pose to the bones.
   applyPose() {
-    const pose = this.pose;
-    // (At the lowest detail his hands have no fingers.)
-    const n = this.lod === LODS - 1 ? BODY_BONES : this.bones.length;
+    const pose = this.pose,
+      turns = this._turns || (this._turns = this.bones.map((b) => b.quaternion));
+    // (At the lowest detail his hands have no fingers, and nearer his fingers
+    // are mostly as they were.)
+    const near = this.lod < LODS - 1 && this._posed !== this.arms.posed;
+    if (near) this._posed = this.arms.posed;
+    const n = near ? this.bones.length : BODY_BONES;
     for (let i = 0; i < n; i++) {
-      const to = this.bones[i].quaternion,
+      const to = turns[i],
         q = pose.q[i];
       to._x = q._x;
       to._y = q._y;
