@@ -60,6 +60,9 @@ const CURL = [
 // OVER, on his feet at the end.
 const CURLED = 0.24,
   OVER = 0.66;
+// Flung out of a car: how his legs and his back fly in the air (one leg after the
+// other, either way about).
+const FLIES = [[B.thighL, B.shinL, B.thighR, B.shinR], [B.thighR, B.shinR, B.thighL, B.shinL]].map(([a, b, c, d]) => [[a, 0.95], [b, -1.15], [c, 0.15], [d, -0.75], [B.spine, -0.15], [B.chest, -0.15], [B.neck, -0.1], [B.head, -0.15]]);
 const UPRIGHT = new THREE.Quaternion().setFromAxisAngle(AX, Math.PI / 2),
   BESIDE = V(0.467, 0.979, -0.359), // (his gun on its way from his back to his front)
   CROSSED = 0.185, // (and by when it is there)
@@ -156,13 +159,23 @@ export function tumblePose(m, pose, F, off, way, u, W) {
     // (Tight, though, until he is out of the car.)
     knees = held ? 1 - (1 - how.knees) * (out ? ramp(out.free, out.free + 0.15, u) : 1) : 1;
   for (const [b, a] of CURL) pose.q[b].slerp(_q.setFromAxisAngle(AX, b === B.thighL || b === B.thighR ? a * knees : a), curl);
+  // (Flung through the air his legs trail and fly apart, and he is curled up again
+  // when he meets the ground.)
+  if (out) {
+    const flies = ramp(out.over + 0.05, out.over + 0.21, u) * (1 - ramp(out.down - 0.2, out.down - 0.03, u));
+    if (flies > 0) for (const [b, a] of FLIES[side > 0 ? 0 : 1]) pose.q[b].slerp(_q.setFromAxisAngle(AX, a), flies);
+  }
   // His hips, and how he is turned.
   const back = 1 - ramp(0, 0.8, u);
   _q.copy(way).multiply(F.q[B.hips]);
   if (out) pose.q[B.hips].slerp(out.turn, 1 - ramp(out.free, out.free + 0.45, u));
   else pose.q[B.hips].slerp(_q, 1 - ramp(0, 0.45, u));
-  const over = roll ? -roll * (0.35 * clamp01((u - 0.06) / (OVER - 0.06)) + 0.65 * ramp(0.06, OVER + 0.06, u)) : 0;
-  const lean = side * (roll ? 0.35 : 1.35) * ramp(0.02, 0.3, u) * (1 - ramp(0.42, 0.85, u));
+  // (Out of a car he turns over from the moment he is over its side, fastest at
+  // first: upright and curled up, he seemed to sit in the air.)
+  const from = out ? out.over + out.later : 0.06;
+  const part = out ? 0.3 * ramp(from, from + 0.15, u) + 0.7 * clamp01((u - from) / (OVER + 0.02 - from)) : 0.35 * clamp01((u - 0.06) / (OVER - 0.06)) + 0.65 * ramp(0.06, OVER + 0.06, u),
+    over = -roll * part;
+  const lean = side * (out ? out.lean : roll ? 0.35 : 1.35) * ramp(0.02, 0.3, u) * (1 - ramp(0.42, 0.85, u));
   _p.set(-Math.sin(along), 0, -Math.cos(along)); // (the way he goes)
   _p2.set(Math.cos(along), 0, -Math.sin(along)); // (across it)
   const q = pose.q[B.hips];
@@ -340,8 +353,9 @@ const WAYS = {
 const GOES = 8, // how fast he goes out of it (m/s, against the car)
   WAITS = 0.02, // and how much later one who comes from its other side (s)
   DOWN = 9.8,
-  UP = [3, 4.5], // he is flung up at so much (m/s), at least and at most,
+  UP = [2.4, 3.7], // he is flung up at so much (m/s), at least and at most,
   FLUNG = 5, // and to the side so much at most,
+  PUSHED = 16, // he goes no faster than this, whatever pushes him (m/s),
   SLIM = 0.55, // (curled up, he is so big to every side: m)
   WIDE = 0.4; // and stays so far outside of it as it comes round after him (his hips, m)
 // (He is down by this share of his time, and has the rest to come up again.)
@@ -381,12 +395,17 @@ export class WayOut {
     const ways = hole ? [[up, z], [-up, z]] : [0, 0.8, -0.8, 1.6, -1.6].map((d) => [up, z + d]);
     if (!ways.some((w) => by(...w))) by(...ways[0]);
     this.lands = 0; // and when he is down
+    // (No two alike: how far he leans to a side, and how hard he is flung.)
+    this.lean = 0.5 + 0.55 * Math.sin(seat * 2.6 + 0.5);
+    this.later = 0.02 * ((seat * 0.41) % 1); // (he starts to turn over)
+    this.hard = 1 + (seat % 2 ? 1 : -1) * 0.12 + 0.06 * Math.sin(seat * 2.9 + 1);
+    this.trails = hole ? 0.95 : 0.55; // (through a door: not before he is through it)
     this.free = this.curled = this.down = 0; // as shares of all of it: out of it, curled up, down
     this.off = V(0, 0, 0); // where his root would be, had he stayed in it, and how turned, from his root now
     this.way = new THREE.Quaternion();
     this.at = V(0, 0, 0); // his hips, from his root now,
     this.turn = new THREE.Quaternion(); // and how they are turned
-    this.last = { at: V(0, 0, 0), turn: new THREE.Quaternion(), root: V(0, 0, 0), way: way.clone(), on: false }; // the same in the world
+    this.last = { at: V(0, 0, 0), turn: new THREE.Quaternion(), root: V(0, 0, 0), way: way.clone(), now: V(0, 0, 0), on: false }; // the same in the world
     this.vel = V(0, 0, 0); // how fast he goes (m/s),
     this.push = V(0, 0, 0); // and how far the car has pushed him off that since
   }
@@ -418,6 +437,7 @@ export class WayOut {
       L = this.last,
       inv = _q2.copy(root.quaternion).invert();
     this.free = this.time / T;
+    this.over = (this.wait + this.trails * this.takes) / T; // (from when he turns over)
     this.curled = (this.wait + 0.4 * this.takes) / T;
     if (t < this.time) {
       const a = clamp01((t - this.wait) / this.takes),
@@ -440,6 +460,7 @@ export class WayOut {
       L.turn.premultiply(car.quaternion);
       if (dt > 0 && L.on) this.vel.copy(this.at).sub(L.at).divideScalar(dt);
       L.at.copy(this.at);
+      L.now.copy(this.at);
       L.on = true;
     } else {
       const free = this.time;
@@ -450,7 +471,9 @@ export class WayOut {
         this.vel.z -= 0.7 * c.z;
         const fast = Math.hypot(this.vel.x, this.vel.z);
         if (fast > FLUNG) (this.vel.x *= FLUNG / fast), (this.vel.z *= FLUNG / fast);
-        this.vel.y = Math.min(UP[1], Math.max(this.vel.y, UP[0]));
+        this.vel.x *= this.hard;
+        this.vel.z *= this.hard;
+        this.vel.y = (0.55 + 0.45 * this.hard) * Math.min(UP[1], Math.max(this.vel.y, UP[0]));
         this.push.set(0, 0, 0);
         const up = this.vel.y,
           high = Math.max(0, L.at.y - root.position.y - 0.42);
@@ -475,6 +498,11 @@ export class WayOut {
       // (And in the end he is where he comes up.)
       this.at.addScaledVector(this.push, -ramp(0.7, 1, t / T));
       if (t < T) this._round();
+      // (Pushed aside, not all at once when another side of it meets him.)
+      const by = _n.copy(this.at).sub(L.now),
+        far = by.length() - PUSHED * dt;
+      if (dt > 0 && far > 0) (by.setLength(far), this.at.sub(by), this.push.sub(by));
+      L.now.copy(this.at);
     }
     root.worldToLocal(this.at);
     this.off.copy(L.root).sub(root.position).applyQuaternion(inv);
@@ -542,7 +570,7 @@ export function landing(v, seat, hip, out, side = 0, from = hip) {
     deep = (hip.x - c.x) * ox + (hip.z - c.z) * oz > 0 ? 0 : 0.95;
   const s = Math.sign(seatAt) || 1;
   // (Not in ranks: each a little nearer or further than the next.)
-  const own = 0.28 * Math.sin(seat * 2.1 + 0.6);
+  const own = 0.5 * Math.sin(seat * 2.1 + 0.6);
   const half = Math.max(W, L) / 2;
   const at = (o, a) => {
     out.set(c.x + ox * o + ax * a, 0, c.z + oz * o + az * a);
@@ -552,7 +580,7 @@ export function landing(v, seat, hip, out, side = 0, from = hip) {
   const over = !upperSide(root); // (end over end: they go out to the sides)
   for (const [o, a] of [
     ...(over ? [[0.4 + deep * 0.6 + own, s * (half + 0.6)]] : []),
-    [2 + deep + own, seatAt * 1.45],
+    [2 + deep + own, seatAt * 1.8],
     [2 + deep, seatAt * 1.45 + s * 1.2],
     [0.4 + deep * 0.6, s * (half + 1)],
     [0.4 + deep * 0.6, -s * (half + 1)],

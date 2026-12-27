@@ -270,13 +270,14 @@ export class WheeledVehicle extends Vehicle {
   }
 
   // The cab of a lorry that goes over: its men are thrown out by the door that is
-  // up (tumble.js), which flies open and falls shut when it stands again.
+  // up (tumble.js), which flies open and falls shut when it stands again. And
+  // whoever climbs in or out of it opens his own (mount.js: swings, how long yet, s).
   _doors(dt) {
     const root = this.model.root,
       q = root.quaternion,
       up = 1 - 2 * (q.x * q.x + q.z * q.z);
     if (!this.ajar) {
-      if (up > 0.5) return;
+      if (up > 0.5 && !this.swings) return;
       this.ajar = [0, 0];
       root.updateMatrixWorld(true);
       this.flung = upperSide(root);
@@ -284,12 +285,14 @@ export class WheeledVehicle extends Vehicle {
     let open = 0;
     for (const s of [-1, 1]) {
       const i = s < 0 ? 0 : 1,
-        want = up < 0.8 && this.flung !== -s ? DOOR : 0;
+        opens = this.swings?.[i] > 0,
+        want = opens || (up < 0.8 && this.flung !== -s) ? DOOR : 0;
+      if (opens) this.swings[i] -= dt;
       this.ajar[i] += clamp(want - this.ajar[i], -DOOR_FAST * dt, DOOR_FAST * dt);
       this.model.parts[s < 0 ? 'doorFL' : 'doorFR'].rotation.y = s * this.ajar[i];
       open += this.ajar[i];
     }
-    if (up > 0.8 && !open) this.ajar = null;
+    if (up > 0.8 && !open) this.ajar = this.swings = null;
   }
 }
 const DOOR = 1.4, // how far a door stands open (rad),

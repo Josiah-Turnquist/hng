@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { B, FINGER_BONES, LEN, solveTwoBone, setModelRotation } from '../actors/soldierRig.js';
 import { Xf } from '../actors/soldierArms.js';
 import { GunWay, seenFrom, nearGun, nearSkin, getReady, holds, outOfHim } from './gunWay.js';
-import { wayOver, watchSide } from './carSeats.js';
+import { wayOver, watchSide, fingers } from './carSeats.js';
 import { toBack } from './onBack.js';
 import { tumblePose, follow, settle, riseFor, clearWay, roomAt, landing, keepOff, WayOut } from './tumble.js';
 
@@ -114,6 +114,9 @@ const FINGERS = [1, -1].flatMap((side) => Object.values(FINGER_BONES[side]).flat
 // How fast a vehicle turns (rad/s, + to the left).
 const turning = (v) => (v.isBike || v._puppet ? v.yawRate : v.body.angular.y) || 0;
 
+const CANVAS = 1.7; // (m: under the roof of the GAZ-67)
+let LOOSE; // (his fingers with nothing in them)
+const OWN_TIME = [0, 0.08, 0.16, 0.24]; // (each seat's men take so much longer about it)
 const SITS = 0.13, // (his hips over an edge he sits on, m)
   OFF_FAST = 1.8, // (m/s: his gun off his back as he bends)
   OVER_IT = 0.54, // (s: over the side of a car takes that little longer)
@@ -197,7 +200,8 @@ export class Mount {
     this._rolled(v, dt, been);
     // (One who runs on at once is off it as soon as ever.)
     const b = s.body,
-      hurry = !v && !this.tumble && this.t < this.T && this.T > EASE ? 1 + 0.45 * smooth(clamp01((Math.hypot(b?.vx || 0, b?.vz || 0) - 2.5) / 2.5)) : 1;
+      hurry = !v && !this.tumble && this.t < this.T && this.T > EASE ? 1 + (0.2 + 0.5 * OWN_TIME[Math.max(0, this.from?.seat ?? 0) % 4]) * smooth(clamp01((Math.hypot(b?.vx || 0, b?.vz || 0) - 2.5) / 2.5)) : 1;
+    W.pace = hurry;
     if (this.t < this.T && (this.t += dt * hurry) >= this.T) this.t = this.T = 0;
     // Where the road goes: he who drives looks into the turn, and so, less, do
     // those behind him, who else look about.
@@ -231,7 +235,8 @@ export class Mount {
         out = new WayOut(v, this.seat, F.at, F.way, F.hips);
       this._lands(v, out);
       this.T = Math.max(OUT, out.needs()) + 0.07 * (this.seat % 4); // (not all as one man)
-      this.tumble = { roll: 2 * Math.PI, along: -0.5 * Math.sin(this.seat * 2.4), side: this.seat % 2 ? 1 : -1, out };
+      // (One in three goes over backwards.)
+      this.tumble = { roll: (this.seat % 3 === 1 ? -2 : 2) * Math.PI, along: -0.7 * Math.sin(this.seat * 2.4), side: this.seat % 2 ? 1 : -1, out };
       return;
     }
     C.right = up > RIGHT ? C.right + dt : 0;
@@ -319,12 +324,17 @@ export class Mount {
     this.other = base || left;
     F.seat = base ? this.seat : this.sat;
     F.over = wayOver(this.other, F.seat);
+    F.cab = cab(this.other, F.seat);
+    if (F.cab) (this.other.swings ??= [0, 0])[F.seat] = OPEN;
     F.up = 0;
     F.goesOver = undefined;
     if (F.over) this.T = F.over.long && (F.over.swing || F.seat > 1) ? F.over.long : OVER_IT;
+    // (No two go as one man.)
+    const own = 1 + OWN_TIME[F.seat % 4];
+    this.T *= own;
     this.tumble = null;
     if (!base && left?.fallen) {
-      this.T = THROWN;
+      this.T = THROWN * own;
       const u = left.body.velocity,
         fast = Math.hypot(u.x, u.z);
       this.tumble = { roll: fast > ROLLS ? 2 * Math.PI : 0, way: fast > ROLLS ? Math.atan2(-u.x, -u.z) : left.yaw, along: 0, side: -1, aside: left.seats[this.seat]?.style === 'pillion' ? -0.55 : 0 };
@@ -385,6 +395,7 @@ export class Mount {
       return clearWay(v.world, a, b, 0.2, v);
     };
     const side = free(own) || !free(-own) ? own : -own;
+    if (cab(v, this.seat)) (v.swings ??= [0, 0])[side < 0 ? 0 : 1] = SLUMP + TUMBLE;
     this.dying = { v, seat: this.seat, t: 0, side, to: to(side), tight: !free(side) };
   }
 
@@ -470,7 +481,7 @@ export class Mount {
         const dt = this.put.step;
         if (!(dt > 0)) return void pose.q[b].copy(was);
         follow(was, goes, pose.q[b], LEG_FAST, LEG_GOES, dt);
-        const rest = this.T - this.t;
+        const rest = (this.T - this.t) / (this.was.pace || 1);
         if (rest < LEG_ENDS) was.slerp(pose.q[b], Math.min(1, dt / Math.max(rest, dt)));
         pose.q[b].copy(was);
       });
@@ -508,6 +519,8 @@ export class Mount {
     if (on && r) root.position.addScaledVector(F.vel, on);
     const over = F.over ? this._over(F, _p, off, pose) : 0;
     if (!over) root.position.y += this.rise * Math.sin(Math.PI * k);
+    // (Through the middle of the cab's door, not through the post behind it.)
+    if (F.cab) root.position.add(_p2.set(0, -0.08, CAB_AHEAD).multiplyScalar(Math.sin(Math.PI * k)).applyQuaternion(this.other.model.root.quaternion));
     // (Round to where he faces the way he began to turn, though that should come
     // to more than half a turn: the shorter way would then be the other, and he
     // was turned right round from one frame to the next.)
@@ -551,6 +564,10 @@ export class Mount {
     F.round = true;
     this._fingers(pose, F, k);
     pose.hips.lerp(F.hips, off);
+    if (F.cab) {
+      const duck = _q.setFromAxisAngle(AX, -(0.2) * Math.sin(Math.PI * k));
+      for (const b of [B.spine, B.chest, B.neck]) pose.q[b].multiply(duck);
+    }
     m.mp.fk(pose);
     if (over > 0) this._bend(F, pose, over);
     // (His gun goes from the one place to the other by itself: in his hands at
@@ -570,11 +587,27 @@ export class Mount {
         off.add(turn.sub(off).clampLength(0, OFF_FAST * this.was.dt));
         m.arms.G.p.addScaledVector(_q3.copy(off).applyQuaternion(m.mp.q[B.chest]), Math.min(1, 5 * k, free));
       }
+      if (F.over?.roof && !lies) this._underRoof(m.arms, root, free);
       this._hands(pose, F, k, down);
       if (free) this._offArms(F.aside);
       if (down) _m.compose(root.position, root.quaternion, ONE).invert().multiply(lies).decompose(m.arms.G.p, m.arms.G.q, _p);
     }
     root.updateMatrixWorld(true);
+  }
+
+  // Under the canvas of a car he keeps his gun below it: its upper end came out
+  // through it as he stood it up by his seat.
+  _underRoof(arms, root, free) {
+    const r = this.other.model.root,
+      a = arms.info.anchors;
+    root.updateMatrixWorld(true);
+    _m2.copy(r.matrixWorld).invert().multiply(root.matrixWorld);
+    let up = 0;
+    for (const end of [a.muzzle, a.shoulder || a.gripR]) {
+      arms.G.point(end, _p2).applyMatrix4(_m2);
+      up = Math.max(up, (_p2.y - CANVAS) * smooth(clamp01((0.8 - Math.abs(_p2.x)) / 0.15)) * smooth(clamp01((_p2.z + 0.6) / 0.25)));
+    }
+    if (up > 0) arms.G.p.addScaledVector(_p2.set(0, -up * free, 0).applyQuaternion(_q.copy(root.quaternion).invert().multiply(r.quaternion)), 1);
   }
 
   // A machine gun's bipod, in a seat, on his back and on the way there: its legs
@@ -690,16 +723,19 @@ export class Mount {
     const { arms, mp } = this.m,
       G = arms.G,
       dt = this.was.dt,
-      rest = Math.max(this.T - this.t, 1e-4),
+      rest = Math.max((this.T - this.t) / (this.was.pace || 1), 1e-4),
       ends = (late, fast) => (late > Math.max(0, rest - dt) * fast ? Math.min(1, dt / rest) : 0); // (not to be made up at that pace)
     for (const [a, i] of HANDS) {
       const H = F.held[i],
         on = H.on,
         takes = H.takes;
-      if (on + takes < 0.01) continue;
+      // (One he takes off it halfway, to run with it in one hand, comes off it like any other.)
+      if (on + takes < 0.01 && !(H.seen === F.held.n - 1 && H.w > 0.01)) continue;
       const by = clamp01((takes * k) / (on * (1 - k) + takes * k || 1));
-      H.at.p.lerpVectors(H.was.p, H.to.p, by);
-      H.at.q.slerpQuaternions(H.was.q, H.to.q, by);
+      if (on + takes >= 0.01) {
+        H.at.p.lerpVectors(H.was.p, H.to.p, by);
+        H.at.q.slerpQuaternions(H.was.q, H.to.q, by);
+      }
       // (It lets go before he is there: it takes a moment.)
       let w = down ? 0 : holds(on, takes, takes > on ? k : Math.min(1, k + EARLY));
       const to = _q3.copy(H.at.p).applyQuaternion(G.q).add(G.p);
@@ -804,7 +840,7 @@ export class Mount {
         was.normalize();
         const far = Math.atan2(_side.crossVectors(was, pole).dot(along), was.dot(pole)),
           left = Math.abs(far),
-          fast = Math.max(Math.min(left / dt || 0, Math.sqrt(2 * ELBOW_GOES * left), ELBOW_FAST), left / Math.max(dt, this.T - this.t, 1e-4)),
+          fast = Math.max(Math.min(left / dt || 0, Math.sqrt(2 * ELBOW_GOES * left), ELBOW_FAST), left / Math.max(dt, rest, 1e-4)),
           more = Math.sign(far) * fast - H.spin,
           most = ELBOW_GOES * dt;
         H.spin += Math.max(-most, Math.min(most, more));
@@ -903,10 +939,12 @@ export class Mount {
   // take them to be as they left them, and they jumped when they next moved.)
   _fingers(pose, F, k) {
     const open = 0.75 * Math.sin(Math.PI * k);
-    for (const b of FINGERS) {
+    // (Loosely bent, as a hand hangs that holds nothing, not stretched out flat.)
+    const loose = (LOOSE ??= [1, -1].flatMap((side) => fingers(side, 0.25, 0.2, 0.1, 0)));
+    FINGERS.forEach((b, i) => {
       const turn = pose.q[b].angleTo(F.q[b]) / Math.max(0.05, k); // (what is left of the way back, for all of it)
-      pose.q[b].slerp(NONE, open * Math.min(1, turn));
-    }
+      pose.q[b].slerp(loose[i], open * Math.min(1, turn));
+    });
     const at = this.m.arms.fingersAt;
     at[0][4] = at[1][4] = 9;
   }
@@ -1004,6 +1042,7 @@ export class Mount {
       root = m.root;
     const k = smooth(clamp01(D.t / SLUMP)),
       u = clamp01((D.t - SLUMP) / TUMBLE);
+    if (u > 0 && !D.seen) root.updateMatrixWorld(true), (D.seen = root.matrixWorld.clone()); // (as he sat)
     // (His gun on his back goes with it, and so does a short one he held: it
     // stood in the air where his hands had been. A long one would go through the car.)
     const { arms, mp } = m,
@@ -1017,13 +1056,14 @@ export class Mount {
       _q.copy(r.quaternion).invert();
       const at = _p.copy(root.position).sub(r.position).applyQuaternion(_q);
       const go = u * u * (2 - u);
-      at.x += (D.to - at.x) * go;
+      const O = v.isBike ? null : cab(v, D.seat) ? CABIN : wayOver(v, D.seat),
+        behind = O?.roof && O !== CABIN && D.seat > 1; // (behind the opening: first along to it)
+      at.x += (D.to - at.x) * (behind ? go ** 2.5 : go);
       // (Out of a sidecar over the edge of the boat, and past its wheel.)
       const boat = v.seats[D.seat]?.style === 'sidecar';
       // (And over the side of a car, or under its canvas by the opening in front.)
-      const O = v.isBike ? null : wayOver(v, D.seat);
-      if (O?.roof && D.seat > 1) at.z += 1.15 * (O.door - at.z) * smooth(Math.min(1, 1.1 * u));
-      at.y += (O?.roof ? 0.12 : O ? 0.4 : boat ? 0.36 : 0.3) * Math.sin(Math.PI * Math.min(1, u * 1.1)) * (v.isBike && !boat ? 0.2 : 1);
+      if (O?.roof && (O === CABIN || D.seat > 1)) at.z += 1.15 * (O.door - at.z) * smooth(Math.min(1, 1.6 * u));
+      at.y += (O === CABIN ? -0.15 : O?.roof ? 0.12 : O ? 0.4 : boat ? 0.36 : 0.3) * Math.sin(Math.PI * Math.min(1, u * 1.1)) * (v.isBike && !boat ? 0.2 : 1);
       if (v.isBike) at.y -= boat ? 0.15 * go ** 3 : 0.4 * go;
       root.position.copy(at.applyQuaternion(r.quaternion)).add(r.position);
       // (Rolling over his shoulder on that side.)
@@ -1035,15 +1075,87 @@ export class Mount {
     if (slung) {
       arms.G.p.copy(slung.p).applyQuaternion(mp.q[B.chest]).add(mp.p[B.chest]);
       arms.G.q.copy(mp.q[B.chest]).multiply(slung.q);
-      if (arms.holderOut === 'seat') arms.G.p.y -= 0.06 * k;
-    }
+      if (arms.holderOut === 'seat') {
+        arms.G.p.y -= 0.06 * k;
+        // (Let go of on its end it would stand on the road for a while.)
+        if (u > 0) {
+          const up = _g.set(0, 1, 0).applyQuaternion(_gq.copy(root.quaternion).invert()),
+            d = _p2.set(0, 0, -1).applyQuaternion(arms.G.q),
+            steep = d.dot(up);
+          if (Math.abs(steep) > LEVEL) {
+            const mid = _mid.copy(arms.info.anchors.gripR),
+              at = _p.copy(mid).applyQuaternion(arms.G.q).add(arms.G.p);
+            const to = _side.copy(d).addScaledVector(up, -steep).normalize().multiplyScalar(Math.sqrt(1 - LEVEL * LEVEL)).addScaledVector(up, Math.sign(steep) * LEVEL);
+            arms.G.q.premultiply(_gq.setFromUnitVectors(d, to).slerp(NONE, 1 - smooth(u)));
+            arms.G.p.copy(at).sub(mid.applyQuaternion(arms.G.q));
+          }
+        }
+      }
+    } else if (u > 0 && !D.v.isBike && arms.info && (arms.gunVisible ?? true)) this._gunOver(u);
     root.updateMatrixWorld(true);
     if (!(u > 0)) return;
     // (No part of him goes into the ground.)
     settle(m, pose);
   }
+  // A long gun of one killed in a car goes over the side with him, and tips over
+  // as it does: it stood on its end in the air, and then on the road beside him,
+  // for a second or more. u: how far over the side he is.
+  _gunOver(u) {
+    const D = this.dying,
+      { arms, root } = this.m,
+      a = arms.info.anchors,
+      G = arms.G,
+      car = D.v.model.root;
+    root.updateMatrixWorld(true);
+    const mid = _mid.copy(a.muzzle).add(a.shoulder || a.gripR).multiplyScalar(0.5);
+    let L = D.lays;
+    if (!L) {
+      // (Its middle and how it lay, in the car, as he began to go.)
+      L = D.lays = { at: new THREE.Vector3(), way: new THREE.Quaternion(), to: new THREE.Quaternion() };
+      _gm.copy(car.matrixWorld).invert().multiply(D.seen);
+      L.at.copy(mid).applyQuaternion(G.q).add(G.p).applyMatrix4(_gm);
+      L.way.setFromRotationMatrix(_gm).multiply(G.q);
+      const d = _g.set(0, 0, -1).applyQuaternion(L.way);
+      const steep = Math.abs(d.y);
+      L.to.copy(L.way);
+      if (steep > LEVEL) {
+        _p.set(D.side * Math.sqrt(1 - LEVEL * LEVEL), Math.sign(d.y) * LEVEL, 0);
+        L.to.premultiply(_gq.setFromUnitVectors(d, _p));
+      }
+    }
+    const O = cab(D.v, D.seat) ? CABIN : wayOver(D.v, D.seat),
+      go = smooth(Math.min(1, 1.5 * u)),
+      out = u * u * (2 - u);
+    _p.copy(L.at);
+    _p.x += (D.to - _p.x) * (O?.roof && O !== CABIN && D.seat > 1 ? out ** 2.5 : out);
+    // (By the opening, if there is a roof over him.)
+    _p.z += ((O?.roof ? O.door : L.at.z) - _p.z) * smooth(Math.min(1, 1.1 * u));
+    const top = O ? O.tops?.[D.seat] : 1.62; // (or the side of the lorry's bed)
+    if (!O?.roof) _p.y += Math.max(0, top + OVER_SILL - _p.y) * Math.sin(Math.PI * u) ** 0.7;
+    _gq.copy(L.way).slerp(L.to, go);
+    // (Back in his own space.)
+    _gm.copy(root.matrixWorld).invert().multiply(car.matrixWorld);
+    G.q.setFromRotationMatrix(_gm).multiply(_gq);
+    G.p.copy(_p.applyMatrix4(_gm)).sub(mid.applyQuaternion(G.q));
+    // (Beside him, not through him: moved off him no faster than so much.)
+    const by = (D.by ??= new THREE.Vector3());
+    outOfHim(arms.info, this.m.gun, G, this.m.mp, _g.copy(by).multiplyScalar(0.9)).clampLength(0, 0.4);
+    by.add(_g.sub(by).clampLength(0, 0.05));
+    G.p.add(by);
+  }
 }
+const LEVEL = 0.35, // (how steep it lies at the most as it is let go: the sine)
+  OVER_SILL = 0.22; // (m: how high over the side its middle goes)
 
+const _g = new THREE.Vector3(),
+  _mid = new THREE.Vector3(),
+  _gq = new THREE.Quaternion(),
+  _gm = new THREE.Matrix4();
+// The driver and his mate in the lorry's cab: in and out by its doors.
+const cab = (v, seat) => v?.def.id === 'opel_blitz' && seat < 2;
+const OPEN = 0.3, // (s: how long he keeps the door open)
+  CAB_AHEAD = -0.25; // (m)
+const CABIN = { roof: true, door: -0.5 }; // (killed there: where along it he falls out)
 const short = (a) => a && (a.shoulder || a.gripR).z - a.muzzle.z < 0.85;
 const _q3 = new THREE.Vector3();
 const _qy = new THREE.Quaternion(),

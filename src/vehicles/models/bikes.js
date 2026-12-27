@@ -646,8 +646,10 @@ function motorcycle(b, id) {
     const pl = D.seats.find((x) => x.style === 'pillion');
     saddle(b, { at: [0, pl.hip[1] - 0.08, pl.hip[2] + 0.02], len: 0.24, w: 0.24, mat: 'leatherBlack', springH: 0.06, frame: 'black', nose: 0.1 });
     b.rod({ from: [0, pl.hip[1] - 0.16, pl.hip[2] + 0.1], to: [0, R + 0.2, zR - 0.05], r: 0.012, mat: 'black' });
-    // Grab handle on the back of the rider's saddle.
-    tube(b, [[-0.1, pl.grips[0][1] - 0.04, pl.grips[0][2] + 0.03], [-0.1, pl.grips[0][1], pl.grips[0][2]], [0.1, pl.grips[0][1], pl.grips[0][2]], [0.1, pl.grips[0][1] - 0.04, pl.grips[0][2] + 0.03]], 0.008, 'black', { tension: 0.2 });
+    // The passenger's grab handle: a steel loop before his saddle, wider than his two
+    // fists on it, so that it is seen that they hold something.
+    const [, gy, gz] = pl.grips[0];
+    tube(b, [[-0.1, gy - 0.14, gz - 0.05], [-0.185, gy - 0.05, gz - 0.035], [-0.19, gy, gz], [0, gy, gz], [0.19, gy, gz], [0.185, gy - 0.05, gz - 0.035], [0.1, gy - 0.14, gz - 0.05]], 0.008, 'steel', { tension: 0.2 });
     b.anchor('pillionHip', ...pl.hip);
     b.anchor('pillionGripL', ...pl.grips[0]);
     b.anchor('pillionGripR', ...pl.grips[1]);

@@ -157,6 +157,8 @@ const SWAY = 1.45; // (so that his head goes as far as if all of him leaned so)
 
 const _ledges = []; // boxes left out for a moment (_probe)
 
+const PILLION_BACK = 0.35; // (m)
+
 export class Bike extends Vehicle {
   constructor(game, def, model, x, z, yaw) {
     super(game, def, model, x, z, yaw);
@@ -2169,6 +2171,8 @@ export class Bike extends Vehicle {
     const off = Math.max(this.seats[i].style === 'sidecar' ? 0.75 : 0.7, this.def.dims[0] / 2 + 0.38 - side * lx);
     let x = p.x + rx * side * off,
       z = p.z + rz * side * off;
+    // (A little behind the rider's place, or the two stood in one another.)
+    if (this.seats[i].style === 'pillion') (x += syw * PILLION_BACK), (z += cyw * PILLION_BACK);
     const coll = this.world.collision;
     // (On a bridge deck he stands on the deck, not on the river bed under it.)
     let y0 = this.standingHeight(x, z, p.y);

@@ -21,6 +21,7 @@ const ANKLE = BIND[B.footR].y;
 // in the vehicle's space: x right, y up, -z ahead):
 //   hip    the middle between his hip joints
 //   turn   the way he faces (0 ahead, + to the left)
+//   leans  a gun that stands leans back to him so far at the most (rad)
 //   lean   the pelvis tipped back; bend: the back curled forward again, twice this
 //   foot   [each foot out from the middle, the floor under them (y), how far ahead
 //          of the hips the ankles are, the toes up]
@@ -42,11 +43,11 @@ export const CAR_SEATS = {
     seats: [
       { hip: [-0.318, 0.764, 0.31], lean: 0.161, bend: 0.06, foot: [0.13, 0.488, 0.602, 0.364], knee: 0.5, hands: ['wheel', 'wheel'],
         guns: { short: [0.739, 0.225, -0.75, -1.526, 0, 0.026], long: [-0.302, 0.222, -0.83, 1.474, 0, 0.046], huge: [0.3, -0.25, 0.1, 0, 0.172, 0] } },
-      { hip: [0.342, 0.77, 0.294], lean: 0.2, bend: 0.06, foot: [0.11, 0.488, 0.6, 0], knee: 0.3, hands: ['knee', 'gun'],
+      { hip: [0.342, 0.77, 0.294], lean: 0.2, bend: 0.11, leans: 0.14, foot: [0.11, 0.488, 0.6, 0], knee: 0.3, hands: ['knee', 'gun'],
         guns: { short: [0.051, 0.241, -0.233, 0.511, 0.38, -0.12], long: [-0.019, -0.238, -0.522, 0.12, -0.2, 0.336], huge: [-0.029, -0.262, -0.454, 0, 0.072, 0] } },
-      { hip: [-0.32, 0.845, 1.06], lean: 0.2, bend: 0.06, foot: [0.12, 0.488, 0.443, 0], knee: 0.14, elbow: 0.3, hands: ['gun', 'knee'],
+      { hip: [-0.32, 0.845, 1.06], lean: 0.2, bend: 0.11, leans: 0.14, foot: [0.12, 0.488, 0.443, 0], knee: 0.14, elbow: 0.3, hands: ['gun', 'knee'],
         guns: { short: [0.059, 0.322, -0.318, 0.759, 0.663, -0.066], long: [-0.005, -0.184, -0.3, 0.112, -0.4, -0.101], huge: [0.018, -0.22, -0.282, -0.12, -0.4, 0.043] } },
-      { hip: [0.31, 0.833, 1.092], lean: 0.2, bend: 0.06, foot: [0.12, 0.488, 0.4, 0], knee: 0.193, elbow: 0.3, hands: ['knee', 'gun'],
+      { hip: [0.31, 0.833, 1.092], lean: 0.2, bend: 0.11, leans: 0.14, foot: [0.12, 0.488, 0.4, 0], knee: 0.193, elbow: 0.3, hands: ['knee', 'gun'],
         guns: { short: [0.041, 0.271, -0.341, 0.83, 0.431, -0.379], long: [0.024, -0.023, -0.55, 0.163, -0.008, 0.132], huge: [0.012, -0.297, -0.425, -0.048, -0.2, -0.072] } },
     ],
   },
@@ -55,11 +56,11 @@ export const CAR_SEATS = {
     seats: [
       { hip: [-0.33, 0.76, 0.15], lean: 0.2, bend: 0.06, foot: [0.14, 0.47, 0.52, 0.54], knee: 0.52, hands: ['wheel', 'wheel'],
         guns: { short: [0.74, 0.228, -0.75, -1.5, 0.043, -0.12], long: [-0.218, 0.209, -0.752, 1.5, 0, 0], huge: [0.8, 0.268, -0.75, -1.5, 0, 0] } },
-      { hip: [0.33, 0.76, 0.13], lean: 0.2, bend: 0.06, foot: [0.13, 0.47, 0.5, 0], knee: 0.3, hands: ['knee', 'gun'],
+      { hip: [0.33, 0.76, 0.13], lean: 0.2, bend: 0.11, leans: 0.14, foot: [0.13, 0.47, 0.5, 0], knee: 0.3, hands: ['knee', 'gun'],
         guns: { short: [0.119, 0.25, -0.181, 0.348, 0.615, 0.075], long: [0.011, -0.28, -0.54, -0.043, -0.2, 0.24], huge: [0, -0.28, -0.4, 0, 0, -0.12] } },
-      { hip: [-0.35, 0.895, 0.84], lean: 0.2, bend: 0.06, foot: [0.12, 0.47, 0.36, 0], knee: 0.2, elbow: 0.3, hands: ['gun', 'knee'],
+      { hip: [-0.35, 0.895, 0.84], lean: 0.2, bend: 0.11, leans: 0.14, foot: [0.12, 0.47, 0.36, 0], knee: 0.2, elbow: 0.3, hands: ['gun', 'knee'],
         guns: { short: [0.072, 0.24, -0.18, 0.684, 0.658, 0.2], long: [-0.351, -0.34, -0.319, 0.043, 0.072, -0.072], huge: [-0.298, -0.298, -0.3, -0.12, 0, 0] } },
-      { hip: [0.28, 0.895, 0.84], lean: 0.2, bend: 0.06, foot: [0.127, 0.47, 0.36, 0], knee: 0.2, elbow: 0.3, hands: ['knee', 'gun'],
+      { hip: [0.28, 0.895, 0.84], lean: 0.2, bend: 0.11, leans: 0.14, foot: [0.127, 0.47, 0.36, 0], knee: 0.2, elbow: 0.3, hands: ['knee', 'gun'],
         guns: { short: [0.101, 0.209, -0.162, 0.42, 0.572, 0.032], long: [0, -0.25, -0.364, 0.24, -0.077, 0.475], huge: [0, -0.298, -0.394, 0, 0.12, 0] } },
     ],
   },
@@ -163,7 +164,7 @@ export function watchSide(v, seat) {
 const closed = new Map();
 const bonesOf = [-1, 1].map((s) => Object.values(FINGER_BONES[s]).flat());
 let _hand = null;
-function fingers(side, curl, index, thumb, wrap) {
+export function fingers(side, curl, index, thumb, wrap) {
   const key = `${side},${curl},${index},${thumb},${wrap.toFixed(3)}`;
   let F = closed.get(key);
   if (!F) {
@@ -297,6 +298,16 @@ export class Sitting {
       if (onLap) G.q.setFromAxisAngle(AY, P[o + 3]).multiply(_q.setFromAxisAngle(AX, P[o + 4]));
       else G.q.setFromAxisAngle(AZ, -P[o + 3]).multiply(_q.setFromAxisAngle(AX, Math.PI / 2 + P[o + 4]));
       G.q.multiply(_q.setFromAxisAngle(AZ, P[o + 5]));
+      // (One that stands leans back to him as far as it takes to hold it with a bent
+      // arm, but no more than a little: it stood at arm's length.)
+      const holds = onLap ? -1 : S.hands.indexOf('gun');
+      if (holds >= 0 && S.leans) {
+        const a = holds ? B.upperArmR : B.upperArmL;
+        G.placeAnchor(rest.butt, _v.set(P[o], P[o + 1], P[o + 2]));
+        const far = anim.mp.p[a].z - G.point(rest.at, _c).z - NEAR_ARM,
+          high = _c.y - _v.y;
+        if (far > 0 && high > 0.2) G.q.premultiply(_q.setFromAxisAngle(AX, Math.min(S.leans, far / high)));
+      }
       G.placeAnchor(onLap ? info.anchors.gripR : rest.butt, _v.set(P[o], P[o + 1], P[o + 2]));
     }
     if (k < 0.01) {
@@ -337,6 +348,12 @@ export class Sitting {
         } else if (what === 'gun') {
           G.point(rest.at, _c);
           _a.set(0, 0, -1).applyQuaternion(G.q);
+          // (Not at arm's length if he can hold it a little lower.)
+          const s = _v.copy(_c).sub(mp.p[i ? B.upperArmR : B.upperArmL]),
+            up = s.dot(_a),
+            off = s.lengthSq() - up * up,
+            most = Math.sqrt(Math.max(0, NEAR_ARM * NEAR_ARM - off));
+          if (S.leans && up > most) _c.addScaledVector(_a, -Math.min(up - most, LOWER));
           r = rest.r;
         } else {
           _c.set(what[0], what[1], what[2]).sub(_v.set(S.hip[0], S.hip[1], S.hip[2]));
@@ -419,6 +436,8 @@ export class Sitting {
   }
 }
 
+const NEAR_ARM = 0.42, // (m: shoulder to the place he holds)
+  LOWER = 0.08; // (and so much lower down it than he would);
 // How far out his elbows are then: on a lorry's bench there is hardly room for them.
 const tuck = (S) => (S.turn ? -0.15 : 0.1);
 // His elbows hang down beside him, a little back.

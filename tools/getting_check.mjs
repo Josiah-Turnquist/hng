@@ -18,6 +18,13 @@ import { resolve } from 'node:path';
 const OWN = { willys_mb: 'US', kubelwagen: 'GE', gaz67: 'SU', opel_blitz: 'GE', bicycle: 'US', wla: 'US', wla_sidecar: 'US', r75: 'GE', r75_sidecar: 'GE', m72: 'SU', m72_sidecar: 'SU' };
 const PARTS = { legs: /^(thigh|shin|foot)/, trunk: /^(pelvis|abdomen|chest|head|neck)/ };
 
+// The cab of the lorry is one closed shell with a dark doorway painted on it behind
+// each door (models/german.js): whoever is in that, the door open, is in no metal.
+function doorway(v, p, r) {
+  const i = v.def.id === 'opel_blitz' && v.ajar ? (v.model.root.worldToLocal(p).x < 0 ? 0 : 1) : -1;
+  return i >= 0 && v.ajar[i] > 0.9 && Math.abs(Math.abs(p.x) - 0.96) < 0.3 && p.z - r > -0.92 && p.z + r < -0.22 && p.y - r > 0.98 && p.y + r < 2.07;
+}
+
 export async function measure(root = resolve(new URL('..', import.meta.url).pathname), ids = null, rounds = [0, 3]) {
   const at = (f) => import(pathToFileURL(`${root}/${f}`));
   const THREE = await import('three');
@@ -77,6 +84,7 @@ export async function measure(root = resolve(new URL('..', import.meta.url).path
               for (const kind in PARTS) {
                 if (!PARTS[kind].test(z.part)) continue;
                 for (let i = 0; i <= 5; i++) {
+                  if (doorway(r.v, p.set(z.ax + ((z.bx - z.ax) * i) / 5, z.ay + ((z.by - z.ay) * i) / 5, z.az + ((z.bz - z.az) * i) / 5), z.r)) continue;
                   const d = z.r - L.off(p.set(z.ax + ((z.bx - z.ax) * i) / 5, z.ay + ((z.by - z.ay) * i) / 5, z.az + ((z.bz - z.az) * i) / 5), o).hard;
                   if (d * 100 > F[kind]) (F[kind] = d * 100), (F.at[kind] = `${z.part} ${o.part} ${k}`);
                 }
@@ -93,7 +101,7 @@ export async function measure(root = resolve(new URL('..', import.meta.url).path
             }
             if (man.gun && u > 0.1 && u < 0.9) {
               let c = 0;
-              for (const g of man.gun) if (L.off(g, o).hard <= 0.001 && !(id === 'gaz67' && o.part === 'body' && p.copy(g).applyMatrix4(inv).y > 1.44)) c++;
+              for (const g of man.gun) if (!doorway(r.v, p.copy(g), 0) && L.off(g, o).hard <= 0.001 && !(id === 'gaz67' && o.part === 'body' && p.copy(g).applyMatrix4(inv).y > 1.44)) c++;
               if (c > F.gun) (F.gun = c), (F.at.gun = k);
             }
           }

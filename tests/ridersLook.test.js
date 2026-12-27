@@ -51,7 +51,7 @@ test('into the GAZ-67 and out of it they go by its opening, bent low: no head or
   for (const x of await getting(undefined, ['gaz67'], [0])) {
     if (x.way === 'killed') continue;
     const what = `seat ${x.seat} ${x.way}`;
-    assert.ok(x.roof < 30, `${what}: ${x.roof.toFixed(0)} cm out through the roof`);
+    assert.ok(x.roof < 8, `${what}: ${x.roof.toFixed(0)} cm out through the roof`);
     assert.ok(x.trunk < 13, `${what}: ${x.trunk.toFixed(0)} cm of him in it (${x.at.trunk})`);
     assert.ok(x.leap < 8, `${what}: a foot leaps ${x.leap.toFixed(1)} cm`);
   }
