@@ -395,9 +395,10 @@ export function bicycle(b) {
   b.box({ x: 0.068, y: cgY, z: cgZ, w: 0.018, h: 0.003, d: cgLen, r: 0.0012, mat: P, rx: cgRx });
 
   // ---- Seat post, saddle, rear carrier and mudguard --------------------------------------
-  b.rod({ from: [0, 0.8, 0.306], to: [0, 0.94, 0.36], r: 0.011, mat: C });
-  b.box({ x: 0, y: 0.95, z: 0.37, w: 0.05, h: 0.02, d: 0.06, r: 0.004, mat: C }); // clip
-  saddle(b, { at: [0, 1.0, 0.37], len: 0.27, w: 0.2, mat: 'leather', springH: 0.05 });
+  b.rod({ from: [0, 0.8, 0.306], to: [0, 0.84, 0.32], r: 0.011, mat: C });
+  b.box({ x: 0, y: 0.845, z: 0.345, w: 0.05, h: 0.02, d: 0.06, r: 0.004, mat: C }); // clip
+  // (Low enough that a man of 1.78 m reaches the pedal at its lowest.)
+  saddle(b, { at: [0, 0.895, 0.35], len: 0.27, w: 0.2, mat: 'leather', springH: 0.05 });
   b.anchor('riderHip', ...D.seats[0].hip);
   fender(b, { cz: zR, cy: R, r: R + 0.025, a0: -0.25, a1: 2.1, w: 0.052, mat: P, t: 0.003 });
   // Rear carrier.

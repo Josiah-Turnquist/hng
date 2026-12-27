@@ -26,6 +26,8 @@ const BODY = [
   [B.shinL, B.footL, 0.06],
   [B.shinR, B.footR, 0.06],
 ];
+const SHOULDERS = 3; // (of those, the line across them)
+const OUT_OF_REACH = 0.1; // what a way costs for each m his hand cannot get to it (see _bad)
 // The ways. out: how far aside at half way (to his right, up, back: seen from his
 // chest); round: round his right side (1) or his left (-1), so much further out;
 // up: how far the barrel comes up on the way.
@@ -103,6 +105,20 @@ function ballsOf(info, gun) {
   return at;
 }
 
+// How far a place (in its own space) is from the gun.
+export function nearGun(info, gun, at) {
+  const balls = ballsOf(info, gun);
+  let d = Infinity;
+  for (let i = 0; i < balls.length; i += 4) d = Math.min(d, Math.hypot(balls[i] - at.x, balls[i + 1] - at.y, balls[i + 2] - at.z) - balls[i + 3]);
+  return d;
+}
+
+// How firmly a hand has it at k of the way: one that had it (on) and has it at
+// the end too (takes) all along, one that only had it for the first of it, and
+// one that only takes it soon after he starts.
+const ramp = (t) => smooth(Math.min(1, Math.max(0, t / 0.35)));
+export const holds = (on, takes, k) => on * takes + on * (1 - takes) * ramp(1 - k) + (1 - on) * takes * ramp(k);
+
 export class GunWay {
   constructor() {
     this.from = new Xf(); // how it was, seen from his chest then
@@ -174,6 +190,18 @@ export class GunWay {
         }
       }
       bad += deep + 15 * deep * deep;
+      // (And within reach of the hand that has it, or will.)
+      if (this.held) {
+        let off = 0;
+        for (let i = 0; i < 2; i++) {
+          const H = this.held[i],
+            on = holds(H.on, H.takes, k);
+          if (on < 0.05) continue;
+          g.point(_p.lerpVectors(H.was.p, H.to.p, (H.takes * k) / (H.on * (1 - k) + H.takes * k || 1)), _p);
+          off += on * (i ? 1 : 0.5) * Math.max(0, _p.distanceTo(body[SHOULDERS][i]) - this.reach);
+        }
+        bad += OUT_OF_REACH * off;
+      }
       if (bad >= most) break;
     }
     return bad;
@@ -190,7 +218,10 @@ export class GunWay {
 
   // Each frame of the move, before he is posed on his way: arms.G is as he will
   // have it at the end, now is his pose then and mp how his body is in it.
-  aim(arms, gun, F, now, mp, k) {
+  // held: his hands on it ([left, right]: { on, takes, was, to }), reach: his arm's.
+  aim(arms, gun, F, now, mp, k, held = null, reach = 0) {
+    this.held = held;
+    this.reach = reach;
     this._to(arms, mp.p[B.chest], mp.q[B.chest]);
     const balls = ballsOf(arms.info, gun);
     if (!this.way) {
@@ -226,6 +257,12 @@ export class GunWay {
       this.want.copy(w.out);
     }
     this.way.out.lerp(this.want, k < 0.05 ? 1 : 0.2);
+  }
+
+  // (Or it only stays as he has it, at the one end or the other.)
+  still(arms, mp) {
+    this._to(arms, mp.p[B.chest], mp.q[B.chest]);
+    this.way ??= WAYS[0];
   }
 
   // Then, his body posed: arms.G is put where it is at k of the way.

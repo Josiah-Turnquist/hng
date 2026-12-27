@@ -19,6 +19,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { Ride, CLASSES } from './seatScene.mjs';
 import { Look, faults } from './seat_check.mjs';
+import { deepest } from './pose_check.mjs';
+import { bodySurface } from './bodySurface.mjs';
 import { WEAPONS } from '../src/weapons/defs.js';
 import { MODELS } from '../src/weapons/models/index.js';
 import { CAR_SEATS, stowed } from '../src/vehicles/carSeats.js';
@@ -53,6 +55,8 @@ const WIDE = process.argv.includes('--wide'); // (and mind the worst of the ride
 const HEAD = 0.09; // (m: so far a gun on a back stays from the next man's head)
 const HIGH = 0.22; // (m: and is no higher up it than this)
 const SMALL = 0.6; // (cm: not worth moving a gun for)
+const PRESSED = 2.5; // (cm: so far a gun on his back may press into his pack and his clothes)
+const _deep = {};
 const _d = new THREE.Vector3(),
   _y = new THREE.Vector3();
 // How badly it goes, for the man looked at.
@@ -82,6 +86,13 @@ function cost(R, start, now, tell = null) {
     if (r.back) {
       // It hangs from his shoulders, not over them.
       if (now) c += Math.max(0, now[1] - HIGH) * 200;
+      // It lies on his pack, not in it: here as he is drawn, straps, roll and all.
+      if (r.packed) {
+        deepest(r.packed, _deep, () => -99);
+        const x = _deep.body * 100 - PRESSED;
+        if (x > 0) c += x * 2.5 * R.length ** 0.5;
+        if (tell && x > 1 && !(tell.cm > _deep.body * 100)) (tell.cm = _deep.body * 100), (tell.what = _deep.where);
+      }
       // Nor right beside another man's head: the shield of a Panzerschreck did not
       // touch the passenger's, but it was in front of his nose.
       for (const n of L.men) {
@@ -161,7 +172,9 @@ function fit(key, gun) {
   // (In a seat: and at three moments over bumps, where he is thrown about.)
   const looks = WIDE && !back ? [...KEYS[key], ...[2, 2.17, 2.51].map((t) => [...KEYS[key][0].slice(0, 3), { bumps: t }])] : KEYS[key];
   const rides = WIDE ? looks.flatMap((k) => CLASSES.map((_, c) => [...k, c])) : looks;
-  const R = rides.map(([id, seat, seats, state, kind = 0]) => {
+  // (On a back: and once on an infantryman, who has the most on it.)
+  if (back) rides.push([KEYS[key][0][0], KEYS[key][0][1], KEYS[key][0][2], 'still', (4 - KEYS[key][0][1]) % 4, true]);
+  const R = rides.map(([id, seat, seats, state, kind = 0, pack = false]) => {
     const n = new Ride(id, []).v.seats.length;
     const army = Object.keys(ARMIES).find((a) => ARMIES[a].test(gun)) || 'US';
     const men = Array.from({ length: n }, (_, i) => (seats.includes(i) ? { army, cls: CLASSES[(i + kind) % 4], gun } : null));
@@ -176,7 +189,7 @@ function fit(key, gun) {
       ride.v.steer = state;
     }
     if (!bumps) for (let i = 0; i < 15; i++) ride.draw(1 / 15);
-    return { ride, seat, back, bench: key.endsWith('bench'), bumps };
+    return { ride, seat, back, bench: key.endsWith('bench'), bumps, packed: pack && { m: ride.men[seat].model, S: bodySurface(ride.men[seat].model) } };
   });
   const s = R[0].ride.men[R[0].seat];
   const a = s.model.arms.info.anchors,

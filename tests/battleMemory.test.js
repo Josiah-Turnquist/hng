@@ -68,12 +68,13 @@ test('a battle in a thread of its own on a town handed to it plays on the same w
 // lying about the whole of a motorcycle with a sidecar, with riders put down
 // clear of it; and a bicycle or motorcycle lying on the ground moving nobody:
 // seeds 3 and 5 the same, seed 7 the same up to the first man it would have
-// moved. Which seeds: ones in whose first 50 s a vehicle is hit, seed 3 now
-// and not seed 2.)
+// moved; and computer riders keeping off trees, the river bed and their own
+// machines: only src/ai/riderBot.js changed for that. Which seeds: ones in
+// whose first 50 s a vehicle is hit, seed 6 now and not seed 7.)
 const HASHES = {
-  3: ['7c05cd08', '8827412e', '36f579b2', 'e76339da', '74ada8a6', 'e7b7f943'],
-  5: ['b8f89116', '247bf6d2', '8a0db00d', '5f72764a', '61dfc2ee', 'ae7bd17c'],
-  7: ['5157bd86', '725801b6', 'cbf98ffe', 'ef4296cf', '180f4942', 'd393e40d'],
+  3: ['cd4c4e69', 'de73c408', '39b8fa80', '188730ea', '560d1483', '8d50c3a0'],
+  5: ['76754dde', '03f312f2', 'aa5eb2eb', 'ca730d98', 'c8d9a83a', '9bea85df'],
+  6: ['d756978f', '1cc1d8b4', '3517ed87', '232b5e5d', '66adf2bd', '97bd45ae'],
 };
 
 test('battles with vehicles, driven and fired on, play out as they did when the vehicles had their shapes', async () => {

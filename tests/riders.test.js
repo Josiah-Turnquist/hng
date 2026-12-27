@@ -190,6 +190,94 @@ test('a stuck sidecar outfit on a slope gets backed off: he walks it back and ro
   }
 });
 
+test('a man on the far side of a stuck machine goes round it to its bars', () => {
+  // He got off on its right (a tree stood on its left): he walked at the bars
+  // through the machine, which does not let him, until he gave it up.
+  for (const id of ['wla', 'wla_sidecar']) {
+    const { game, collision, world } = makeWorld({ size: 512, surface: SURF.DRY_GRASS });
+    game.vnav = grid(world);
+    collision.add(new Box(0, 51, -6, 40, 1.2, 0.3, 0, 'stone', FLAG_SOLID | FLAG_BULLET | FLAG_SIGHT));
+    const v = spawn(game, id, 0, 0, 0);
+    const right = id === 'wla' ? 0.9 : 2.1;
+    let put = false,
+      through = 0,
+      back = false;
+    ride(game, v, { id: 'G', x: 0, z: -160, radius: 5 }, 40, (t, r) => {
+      const m = r.s.body,
+        p = v.body.position;
+      const [sn, cs] = [Math.sin(v.yaw), Math.cos(v.yaw)];
+      if (r.phase === 'turn' && !r.s.vehicle && !put) {
+        put = true;
+        m.x = p.x + cs * right;
+        m.z = p.z - sn * right;
+      }
+      if (put && r.walk && r.walk.f === 0) {
+        // (As the game does: nobody stands in it.)
+        const dx = m.x - p.x,
+          dz = m.z - p.z;
+        const x = dx * cs - dz * sn,
+          z = dx * sn + dz * cs;
+        const wide = right - 0.4;
+        if (x > 0 && x < wide && Math.abs(z) < 1.1) {
+          through++;
+          m.x = p.x + cs * wide + sn * z;
+          m.z = p.z - sn * wide + cs * z;
+        }
+      }
+      if (put && r.phase === 'ride' && r.s.vehicle === v) {
+        back = true;
+        return false;
+      }
+    });
+    assert.ok(put, `${id}: stuck, and off it`);
+    assert.ok(through < 60, `${id}: he pushed at the machine for ${through} steps`);
+    assert.ok(back, `${id}: and rode on`);
+  }
+});
+
+test('a rider stops short of a river at the foot of a bank, gets off there, and gives up a machine in deep water', () => {
+  // Down a steep bank at full speed: the brakes stop him in far more than on
+  // the level, and he rode into 2 m of water and pushed the bicycle to and fro
+  // on the river bed. (The route goes as far as the water, the nearest he can
+  // get.)
+  const { game, hf, world } = makeWorld({ size: 512, surface: SURF.DRY_GRASS });
+  const res = Math.round(Math.sqrt(hf.heights.length));
+  for (let iz = 0; iz < res; iz++) for (let ix = 0; ix < res; ix++) hf.heights[iz * res + ix] = 50 + Math.max(-7, Math.min(0, (hf.worldZ(iz) + 40) / 3.5));
+  hf.computeRange();
+  const level = 45;
+  world.waterLevelAt = (x, z) => (z < -40 ? level : null);
+  game.vnav = grid(world);
+  game.vnav.findPathSoon = () => Object.assign([{ x: 0, z: -30 }, { x: 0, z: -56 }], { partial: true });
+  const v = spawn(game, 'bicycle', 0, 20, 0);
+  let deepest = 0;
+  const { r } = ride(game, v, { id: 'G', x: 0, z: -150, radius: 5 }, 40, () => void (deepest = Math.max(deepest, v.waterDepth)));
+  assert.ok(deepest < 0.5, `he rode into ${deepest.toFixed(2)} m of water`);
+  assert.equal(r.why, 'there');
+  // And in it already: he does not try to push it out.
+  const w = spawn(game, 'bicycle', 10, -75, 0);
+  let pushes = 0;
+  const sunk = ride(game, w, { id: 'G', x: 0, z: -150, radius: 5 }, 20, (t, r) => void (r.phase === 'turn' && pushes++));
+  assert.equal(pushes, 0);
+  assert.equal(sunk.r.why, 'stuck');
+});
+
+test('a man coming to a machine from right behind it goes to beside the seat, not at its tail', () => {
+  const { game, world } = makeWorld({ size: 512, surface: SURF.DRY_GRASS });
+  game.vnav = grid(world);
+  for (const id of ['wla', 'wla_sidecar', 'bicycle']) {
+    const v = spawn(game, id, 0, 0, 0.4, { empty: true });
+    const at = { x: Math.sin(0.4) * 6, y: 50, z: Math.cos(0.4) * 6 };
+    let to = null;
+    const s = { alive: true, body: at, intent: {}, yaw: 0 };
+    const brain = { s, game, goal: { id: 'G', x: 0, z: -160, radius: 5 }, _perceive() {}, _aimAndShoot() {}, _move() {}, _plan(x, z) { to = { x, z }; } };
+    new BikeRide(brain, v).update(DT);
+    assert.ok(to, id);
+    const p = v.body.position;
+    const beside = Math.abs((to.x - p.x) * Math.cos(v.yaw) - (to.z - p.z) * Math.sin(v.yaw));
+    assert.ok(beside > v.def.dims[0] / 2 + 0.2, `${id}: he walks to ${beside.toFixed(2)} m from the middle of it`);
+  }
+});
+
 test('the town map carries the machines it is meant to: a row of two bicycles and two motorcycles where the attackers come in, a bicycle at each other point', async () => {
   // (53 until December 2026: the defenders' bicycles and motorcycles at the
   // objectives and the bicycles by the village doors were never ridden, and

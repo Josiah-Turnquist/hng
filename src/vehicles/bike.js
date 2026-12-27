@@ -228,6 +228,7 @@ export class Bike extends Vehicle {
     this.fallT = 0;
     this.rightingT = 0;
     this.crank = 0;
+    this.inUp = false; // the pedals held still in a hard turn, the inside one up (drawn)
     this.cadence = 0;
     this.effort = 'idle';
     this.standing = false; // out of the saddle on the pedals
@@ -2332,7 +2333,15 @@ export class Bike extends Vehicle {
       }
       if (this.pedal) {
         const pd = this.def.pedal;
-        if (this.cadence > 0) this.crank += ((this.cadence / 60) * 2 * Math.PI * dt) % (2 * Math.PI);
+        // Far over in a turn he holds still with the inside pedal up: it would
+        // go into the ground, and his foot with it.
+        const far = Math.abs(this.lean);
+        this.inUp = far > (this.inUp ? 0.42 : 0.5) && !this.fallen;
+        if (this.inUp) {
+          const at = this.lean < 0 ? 0 : Math.PI,
+            to = Math.round((this.crank - at) / (2 * Math.PI)) * 2 * Math.PI + at;
+          this.crank += clamp((to - this.crank) * (1 - Math.exp(-8 * dt)), -9 * dt, 9 * dt);
+        } else if (this.cadence > 0) this.crank += ((this.cadence / 60) * 2 * Math.PI * dt) % (2 * Math.PI);
         else {
           // Coasting: pedals level.
           const level = Math.round(this.crank / Math.PI - 0.5) * Math.PI + Math.PI / 2;

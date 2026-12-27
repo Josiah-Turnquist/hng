@@ -8,6 +8,8 @@ import * as THREE from 'three';
 import { Ride, RIDES, DRIVES } from '../tools/seatScene.mjs';
 import { Look, checkRide, crew, faults, total } from '../tools/seat_check.mjs';
 import { FINE } from '../tools/seatShape.mjs';
+import { deepest } from '../tools/pose_check.mjs';
+import { bodySurface } from '../tools/bodySurface.mjs';
 import { CAR_SEATS } from '../src/vehicles/carSeats.js';
 import { VehicleController } from '../src/game/vehicleControl.js';
 
@@ -154,5 +156,32 @@ test('over bumps the driver of a car does not go into the hand of the man behind
     const all = crew(army, 4);
     all[0] = { ...all[0], gun, cls };
     for (const f of checkRide(id, all, { drives: [DRIVES[1]] })) if (f.kind === 'in man') assert.ok(f.cm < 2, `${id}: ${f.what} ${f.cm.toFixed(1)} cm`);
+  }
+});
+
+test('a gun on a rider\'s back lies on his pack, not in it', () => {
+  // (Only his body was looked at, not the pack on it: guns lay up to 8 cm in it.)
+  let all = 0,
+    n = 0;
+  for (const [id, army, guns] of [['bicycle', 'SU', ['mosin_9130', 'svt40']], ['wla', 'US', ['m1_garand', 'thompson_m1a1']], ['m72_sidecar', 'SU', ['dp28', 'mosin_9130']]])
+    for (const gun of guns) {
+      const r = new Ride(id, new Ride(id, []).v.seats.map(() => ({ army, cls: 'infantry', gun })));
+      r.run(1).run(0.3, 0, 0, { draw: true });
+      r.men.forEach((s, i) => {
+        const d = {};
+        deepest({ m: s.model, S: bodySurface(s.model) }, d, () => -99);
+        assert.ok(d.body < 0.05, `${id} seat ${i}, ${gun}: ${(d.body * 100).toFixed(1)} cm in his ${d.where}`);
+        all += Math.max(0, d.body - 0.025) * 100;
+        n++;
+      });
+    }
+  assert.ok(all / n < 0.3, `${(all / n).toFixed(2)} cm too deep, a man`);
+});
+
+test('launchers and submachine guns rest clear of the shins and forearms of those who have them', () => {
+  // (4.8 cm in the shin behind the jeep's driver, 3.2 cm in the lorry driver's forearm, 3.3 in the sidecar.)
+  for (const [id, seat, army, gun] of [['willys_mb', 2, 'GE', 'panzerschreck'], ['opel_blitz', 0, 'US', 'thompson_m1a1'], ['wla_sidecar', 1, 'US', 'bazooka_m1a1']]) {
+    const men = Array.from({ length: seat + 1 }, (_, i) => (i === seat ? { army, cls: 'paratrooper', gun } : null));
+    for (const f of checkRide(id, men)) if (f.kind.startsWith('gun')) assert.ok(f.cm < 2.5, `${id} seat ${seat}, ${f.state}: ${f.kind}: ${f.what} ${f.cm.toFixed(1)} cm (${gun})`);
   }
 });

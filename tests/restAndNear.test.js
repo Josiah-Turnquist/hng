@@ -113,8 +113,9 @@ test('rounds checked against what is near them hit the same things as checked ag
     }
   }
   assert.ok(rays > 300 && hits > 60, `${hits} hits of ${rays} rays`);
-  // A long ray goes against everything, as before.
+  // A long ray goes against everything, as before. (At the height he is, standing,
+  // crouching or lying.)
   const s = g.soldiers.find((x) => x.alive && !x.vehicle);
-  const far = g._raycastDynamic(s.body.x, s.body.y + 1.2, s.body.z - 200, 0, 0, 1, 400, p);
+  const far = g._raycastDynamic(s.body.x, s.body.y + [1.2, 0.7, 0.3][s.body.stance], s.body.z - 200, 0, 0, 1, 400, p);
   assert.ok(far && far.t > 150, 'a 400 m ray still finds a man 200 m off');
 });

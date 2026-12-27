@@ -36,7 +36,11 @@ export const BATTLES = [
 export async function watch(battle, { seconds = 180, perSide = 12, every = 12, alike = false, skip = 0 } = {}) {
   const b = await (battle.online ? onlineBattle : offlineBattle)({ perSide, ...battle });
   try {
-    if (skip) b.skip(skip);
+    // (What is skipped is not drawn. The last 2 s of it are, unmeasured: a man first
+    // drawn at the end of his bandaging hurried through all of it in a moment.)
+    const warm = Math.min(skip, 2);
+    if (skip > warm) b.skip(skip - warm);
+    for (let i = 0; i < warm * 60; i++) b.frame();
     const w = new Watch(b, { every, alike });
     for (let i = 0; i < seconds * 60; i++) {
       b.frame();

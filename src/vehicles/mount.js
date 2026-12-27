@@ -7,10 +7,10 @@
 // every frame what he is in (watch); his pose is changed at the end of the
 // soldier's own (actors/soldierAnim.js head).
 import * as THREE from 'three';
-import { B, FINGER_BONES } from '../actors/soldierRig.js';
+import { B, FINGER_BONES, LEN, solveTwoBone, setModelRotation } from '../actors/soldierRig.js';
 import { Xf } from '../actors/soldierArms.js';
-import { GunWay, seenFrom } from './gunWay.js';
-import { tumblePose, settle, riseFor, clearWay, landing, keepOff, WayOut } from './tumble.js';
+import { GunWay, seenFrom, nearGun, holds } from './gunWay.js';
+import { tumblePose, settle, riseFor, clearWay, roomAt, landing, keepOff, WayOut } from './tumble.js';
 
 const EASE = 0.45, // getting in, out or over to another seat takes this long (s)
   THROWN = 0.9, // thrown off a machine that goes down: over the ground and up again
@@ -36,9 +36,10 @@ const LOOK = 0.35, // how far a rider's head turns into a bend, for each rad/s o
 
 // Out of it he is where the game has him, and faces where it has him face: put
 // right from the server, or turned about at once, he gets there in his own time.
-const PUT = 0.08, // further than this in a frame, over what his speed makes, he was put there (m),
-  PUT_RATE = 7, // and goes the rest of the way at this rate (1/s),
-  PUT_FAST = 4, // or so fast at most (m/s)
+const IN_WALL = 0.7; // (what is left of that way from one frame to the next, in a wall)
+const SUDDEN = 2.2, // his speed changes by more than this in a frame: he was put there, or let go of (m/s),
+  PUT = 0.08, // (or moved so far, m)
+  PUT_RATE = 9, // and he goes the rest of the way at this rate (1/s)
   TURN_FAST = 6, // he turns no faster than this (rad/s)
   UP_FAST = 2.5, // nor do his hips go up or down faster in his pose (m/s),
   LEG_FAST = 9; // or his legs bend (rad/s)
@@ -53,15 +54,41 @@ const _p = new THREE.Vector3(),
   _p2 = new THREE.Vector3(),
   _q = new THREE.Quaternion(),
   _q2 = new THREE.Quaternion(),
+  _q4 = new THREE.Quaternion(),
   _e = new THREE.Euler(0, 0, 0, 'YXZ'),
-  _m = new THREE.Matrix4();
+  _m = new THREE.Matrix4(),
+  _m2 = new THREE.Matrix4();
 const NONE = new THREE.Quaternion();
 const LEGS = [B.thighL, B.thighL + 1, B.thighL + 2, B.thighR, B.thighR + 1, B.thighR + 2];
+// What swings as he runs: it goes on from there as he climbs on.
+const SWINGS = [...LEGS, B.upperArmL, B.upperArmL + 1, B.upperArmR, B.upperArmR + 1],
+  SWING_MOST = 12, // (rad/s)
+  GOES_MOST = 7, // (m/s)
+  FLIES_MOST = 25; // (m/s: thrown off)
+// His hands on his gun as he goes: the hand that has it goes with it.
+const HANDS = [[B.upperArmL, 0], [B.upperArmR, 1]],
+  ON_IT = 0.08, // a wrist nearer the gun than this has hold of it, and at twice this it has not (m)
+  REACH = 0.96 * (LEN.upperArm + LEN.forearm), // as far as he gets to it (m)
+  EARLY = 0.3, // (of the way)
+  GRABS = 14, // how fast it takes hold or lets go (1/s)
+  ELBOW_FAST = 9, // (rad/s round the line from his shoulder to his hand)
+  HAND_FAST = [6.5, 2.5], // (m/s, and so much less halfway, when all of him goes fast)
+  FOLDED = 0.35, // nor nearer to his shoulder than this (m)
+  BENT = 1.0; // and as far as his hand turns on his forearm (rad)
+// A gun lying further from him than this (a PTRD on the load bed, behind the cab
+// he sits in) does not fly to him or from him: it lies there until he is so far
+// out, and from then on is in his hands. Getting in, the other way round.
+const LIES = 1.4, // (from his chest to the grip, m)
+  PICKED = 0.45; // (of the way)
+const onIt = (m, p) => 1 - smooth(clamp01(nearGun(m.arms.info, m.gun, p) / ON_IT - 1));
 const FINGERS = [1, -1].flatMap((side) => Object.values(FINGER_BONES[side]).flat());
 
 // How fast a vehicle turns (rad/s, + to the left).
 const turning = (v) => (v.isBike || v._puppet ? v.yawRate : v.body.angular.y) || 0;
 
+const _along = new THREE.Vector3(),
+  _elbow = new THREE.Vector3(),
+  _side = new THREE.Vector3();
 export class Mount {
   constructor(model) {
     this.m = model;
@@ -82,12 +109,14 @@ export class Mount {
     this.clear = null; // out of a car that rolled over, though the game has him in it still
     // Where he was put last frame (at, yaw), how far he is drawn from there (off,
     // turn), how fast he goes and since when that is.
-    this.put = { on: false, first: true, at: new THREE.Vector3(), yaw: 0, off: new THREE.Vector3(), turn: 0, speed: 0, dt: 0, step: 0 };
+    // How he was drawn a frame ago, and how fast he went to how he is drawn now.
+    this.was = { on: false, at: new THREE.Vector3(), q: SWINGS.map(() => new THREE.Quaternion()), dt: 0 };
+    this.put = { on: false, first: true, at: new THREE.Vector3(), yaw: 0, off: new THREE.Vector3(), turn: 0, go: new THREE.Vector3(), vx: 0, vz: 0, dt: 0, step: 0 };
   }
 
   // He is not drawn: when he is again, he is simply where he is.
   forget() {
-    this.known = false;
+    this.known = this.was.on = false;
     this.clear = null;
     this.t = this.T = 0;
     this.look = 0;
@@ -115,9 +144,14 @@ export class Mount {
     this.v = v;
     this.seat = s.seat;
     if (this.clear && v !== left) this.clear = null;
-    if (moved && !this.clear) this._start(v, left);
+    if (moved && !this.clear) this._start(v, left), this._goesOn(v);
+    const W = this.was;
+    W.on = been; // (just come into sight, he was nowhere a frame ago)
+    W.at.copy(this.m.root.position);
+    if (this.m.pose.q[B.hips]) SWINGS.forEach((b, i) => W.q[i].copy(this.m.pose.q[b])); // (a test's stand-in has no bones)
+    W.dt = dt;
     const P = this.put;
-    if (P.on) (P.dt += dt), (P.speed = this.clear ? RUN : Math.hypot(s.body.vx, s.body.vz));
+    if (P.on) (P.dt += dt);
     this._rolled(v, dt, been);
     if (this.t < this.T && (this.t += dt) >= this.T) this.t = this.T = 0;
     // Where the road goes: he who drives looks into the turn, and so, less, do
@@ -200,6 +234,7 @@ export class Mount {
     F.at.copy(m.root.position);
     F.way.copy(m.root.quaternion);
     F.fresh = true;
+    F.on = false;
     if (base) {
       const r = base.model.root;
       // (It turns with the machine, but does not lean with it: one that lay on its
@@ -213,11 +248,19 @@ export class Mount {
       m.gun.updateWorldMatrix(true, false); // (not all of him is drawn in every frame)
       _m.compose(m.root.position, m.root.quaternion, ONE).invert().multiply(m.gun.matrixWorld);
       _m.decompose(F.gun.p, F.gun.q, _p);
+      F.lay = null;
+      if (left && F.gun.point(m.arms.info.anchors.gripR, _p).distanceTo(m.mp.p[B.chest]) > LIES) F.lay = left.model.root.matrixWorld.clone().invert().multiply(m.gun.matrixWorld);
       seenFrom(F.gun, m.mp.p[B.chest], m.mp.q[B.chest], F.carry.from);
       F.carry.way = null;
+      F.held ??= [0, 1].map(() => ({ on: false, was: new Xf(), to: new Xf(), at: new Xf(), last: new THREE.Vector3(), elbow: new THREE.Vector3(), bent: false }));
+      F.held.dt = undefined;
+      F.held.n = 0;
+      for (const H of F.held) (H.w = H.go = 0), (H.seen = -9), (H.bent = false);
+      for (const [a, i] of HANDS) this._hold(F.held[i].was, F.gun, m.mp, a + 2), (F.held[i].on = onIt(m, F.held[i].was.p) > 0.6 ? 1 : 0);
     }
     this.base = base;
-    Object.assign(this.put, { on: !base, first: true, turn: 0, dt: 0 }).off.set(0, 0, 0);
+    Object.assign(this.put, { on: !base, first: true, turn: 0, dt: 0, vx: 0, vz: 0 }).off.set(0, 0, 0);
+    this.put.go.set(0, 0, 0);
     this.t = 0;
     this.T = EASE;
     this.rise = null; // (worked out as he is first drawn: _way)
@@ -229,6 +272,29 @@ export class Mount {
         fast = Math.hypot(u.x, u.z);
       this.tumble = { roll: fast > ROLLS ? 2 * Math.PI : 0, way: fast > ROLLS ? Math.atan2(-u.x, -u.z) : left.yaw, along: 0, side: -1, aside: left.seats[this.seat]?.style === 'pillion' ? -0.55 : 0 };
     }
+  }
+
+  // He ran up to it, or it still rolled as he left it: he does not stop dead to be
+  // lifted into the saddle or out of it, but goes on as he went, less and less.
+  _goesOn(base) {
+    const F = this.from,
+      W = this.was;
+    if (!W.on || !(W.dt > 0) || this.tumble?.out) return;
+    const m = this.m,
+      go = base ? (F.vel ??= new THREE.Vector3()) : this.put.go;
+    go.copy(m.root.position).sub(W.at).divideScalar(W.dt).setY(0);
+    if (base) {
+      const u = base.body.velocity; // (seen from what he is on now)
+      go.set(go.x - u.x, 0, go.z - u.z).clampLength(0, GOES_MOST);
+    } else go.clampLength(0, FLIES_MOST);
+    if (this.tumble || !m.pose.q[B.hips]) return;
+    F.on = true;
+    F.swing ??= SWINGS.map(() => new THREE.Vector3());
+    SWINGS.forEach((b, i) => {
+      const q = _q.copy(W.q[i]).invert().multiply(m.pose.q[b]);
+      if (q.w < 0) q.set(-q.x, -q.y, -q.z, -q.w);
+      F.swing[i].set(q.x, q.y, q.z).multiplyScalar(2 / W.dt).clampLength(0, SWING_MOST);
+    });
   }
 
   _killed(s) {
@@ -326,14 +392,10 @@ export class Mount {
       const way = _e2q(_e.setFromQuaternion(r.quaternion).y);
       _p.copy(F.at).applyQuaternion(way).add(r.position).sub(root.position);
       _q.copy(way).multiply(F.way);
+      this._turns(_e.setFromQuaternion(root.quaternion).y - _e.setFromQuaternion(r.quaternion).y);
     } else {
-      const yaw = _e.setFromQuaternion(root.quaternion).y;
-      if (F.fresh) {
-        F.at.sub(root.position);
-        F.yaw = _e.setFromQuaternion(F.way).y;
-        F.turn = wrap(yaw - F.yaw);
-      } else F.turn += wrap(yaw - F.now);
-      F.now = yaw;
+      if (F.fresh) F.at.sub(root.position).add(this.put.off);
+      this._turns(_e.setFromQuaternion(root.quaternion).y);
       // (Bent low to reach a foot still where he sat, he sprang up as it came along.)
       const by = pose.hips.y - F.high,
         most = UP_FAST * this.put.step;
@@ -371,30 +433,65 @@ export class Mount {
       return;
     }
     if (this.rise === null) this._way(pose, _p);
+    const lies = F.armed && m.arms.info && this._lies(F, r);
     const off = 1 - k;
     root.position.addScaledVector(_p, off);
+    const u = this.t / this.T,
+      on = F.on ? this.T * u * (1 - u) * (1 - u) : 0; // (so far on, for each m/s)
+    if (on && r) root.position.addScaledVector(F.vel, on);
     root.position.y += this.rise * Math.sin(Math.PI * k);
-    if (r) root.quaternion.slerp(_q, off);
-    else {
-      // (Round to where he faces the way he began to turn, though that should
-      // come to more than half a turn: the shorter way would then be the other,
-      // and he was turned right round from one frame to the next.)
-      _q.premultiply(_e2q(-F.yaw));
-      root.quaternion.copy(_e2q(F.yaw + F.turn * k)).multiply(_q.slerp(NONE, k));
-    }
+    // (Round to where he faces the way he began to turn, though that should come
+    // to more than half a turn: the shorter way would then be the other, and he
+    // was turned right round from one frame to the next.)
+    const by = r ? _e.setFromQuaternion(r.quaternion).y : 0;
+    _q.premultiply(_e2q(-F.yaw - by));
+    _q.slerp(_q4.copy(root.quaternion).premultiply(_e2q(-F.now - by)), k);
+    root.quaternion.copy(_e2q(by + F.yaw + F.turn * k)).multiply(_q);
     const carried = F.armed && m.arms.info;
-    if (carried) F.carry.aim(m.arms, m.gun, F, pose, m.mp, k);
-    for (let i = 0; i < F.q.length; i++) pose.q[i].slerp(F.q[i], off);
+    if (carried) {
+      for (const [a, i] of HANDS) {
+        const H = F.held[i];
+        this._hold(H.to, m.arms.G, m.mp, a + 2);
+        H.takes = onIt(m, H.to.p);
+      }
+      if (lies) F.carry.still(m.arms, m.mp);
+      else F.carry.aim(m.arms, m.gun, F, pose, m.mp, k, F.held, REACH);
+    }
+    for (let i = 0; i < F.q.length; i++) {
+      const at = on ? SWINGS.indexOf(i) : -1;
+      if (at < 0) pose.q[i].slerp(F.q[i], off);
+      else {
+        const w = F.swing[at],
+          a = w.length() * on;
+        _q.copy(F.q[i]);
+        if (a > 1e-4) _q.multiply(_q2.setFromAxisAngle(_p2.copy(w).normalize(), a));
+        pose.q[i].slerp(_q, off);
+      }
+    }
     this._fingers(pose, F, k);
     pose.hips.lerp(F.hips, off);
     m.mp.fk(pose);
     // (His gun goes from the one place to the other by itself: in his hands at
     // both ends it stays by them.)
     if (carried) {
-      F.carry.take(m.arms, m.mp, k);
+      const down = lies && (r ? k > 1 - PICKED : k < PICKED);
+      F.carry.take(m.arms, m.mp, lies ? (r ? 0 : 1) : k);
       m.arms.holderOut = 'seat';
+      this._hands(pose, F, k, down);
+      if (down) _m.compose(root.position, root.quaternion, ONE).invert().multiply(lies).decompose(m.arms.G.p, m.arms.G.q, _p);
     }
     root.updateMatrixWorld(true);
+  }
+
+  // Which way round he turns from how he stood to how he will (yaw, each frame:
+  // seen from the machine he goes to, if there is one).
+  _turns(yaw) {
+    const F = this.from;
+    if (F.fresh) {
+      F.yaw = _e.setFromQuaternion(F.way).y;
+      F.turn = wrap(yaw - F.yaw);
+    } else F.turn += wrap(yaw - F.now);
+    F.now = yaw;
   }
 
   // On his feet beside it: where the game puts him at once (online his place is
@@ -406,19 +503,36 @@ export class Mount {
       yaw = _e.setFromQuaternion(root.quaternion).y;
     P.dt = 0;
     P.step = dt;
-    if (!P.first) {
+    if (P.first) P.off.copy(P.go).multiplyScalar(dt); // (he does not stop as he lets go of it)
+    else if (dt > 0) {
+      // His own way goes on through every sudden change of it, and he comes back to
+      // where the game has him from there. (One frame's leap is two such changes.)
       _p.copy(root.position).sub(P.at);
-      if (Math.hypot(_p.x, _p.z) > PUT + 1.3 * P.speed * dt) (P.off.x -= _p.x), (P.off.z -= _p.z);
+      const x = _p.x / dt,
+        z = _p.z / dt,
+        most1 = this.clear ? 1.3 * RUN + PUT / dt : SUDDEN;
+      if (Math.hypot(x - P.vx, z - P.vz) > most1) (P.go.x -= x - P.vx), (P.go.z -= z - P.vz);
+      P.vx = x;
+      P.vz = z;
       if (Math.abs(_p.y) > PUT + 0.1) P.off.y -= _p.y;
-      if (P.off.length() > FAR) P.off.set(0, 0, 0);
+      _p.copy(P.go).addScaledVector(P.off, PUT_RATE); // (as a soft spring, that does not swing past)
+      const e = Math.exp(-PUT_RATE * dt);
+      P.off.addScaledVector(_p, dt).multiplyScalar(e);
+      P.go.addScaledVector(_p, -PUT_RATE * dt).multiplyScalar(e);
+      if (P.off.length() > FAR) P.off.set(0, 0, 0), P.go.set(0, 0, 0);
+      // (Not into a wall.)
+      const w = this.other?.world;
+      if (w && P.off.length() > 0.1) {
+        _p2.copy(root.position).add(P.off).y += 0.9;
+        if (!roomAt(w, _p2, 0.18, this.other)) P.off.multiplyScalar(IN_WALL), P.go.multiplyScalar(IN_WALL);
+      }
       const by = wrap(yaw - P.yaw),
         most = TURN_FAST * dt;
       if (Math.abs(by) > most) P.turn = wrap(P.turn - by + Math.sign(by) * most);
-      const far = P.off.length();
-      if (far) P.off.multiplyScalar(Math.max(Math.exp(-PUT_RATE * dt), 1 - (PUT_FAST * dt) / far));
+      const still = P.off.length() < 0.005 && P.go.length() < 0.1;
       P.turn -= Math.sign(P.turn) * Math.min(Math.abs(P.turn), most, Math.abs(P.turn) * (1 - Math.exp(-12 * dt)) + 0.002);
-      if (far < 0.005) P.off.set(0, 0, 0);
-      if (!(this.t < this.T) && !P.turn && far < 0.005) P.on = false;
+      if (still) P.off.set(0, 0, 0), P.go.set(0, 0, 0);
+      if (!(this.t < this.T) && !P.turn && still) P.on = false;
     }
     P.first = false;
     P.at.copy(root.position);
@@ -428,6 +542,100 @@ export class Mount {
     // (Written upright: the soldier's own pose changes only the turn in it.)
     if (P.turn) root.rotation.set(0, yaw + P.turn, 0);
     root.updateMatrixWorld(true);
+  }
+
+  // Where his gun lies (in the world), if that is out of his reach. (Before his root
+  // is moved to where he is on his way.)
+  _lies(F, base) {
+    if (!base) return F.lay && _m2.multiplyMatrices(this.other.model.root.matrixWorld, F.lay);
+    const { arms, mp, root } = this.m;
+    if (arms.G.point(arms.info.anchors.gripR, _p2).distanceTo(mp.p[B.chest]) <= LIES) return null;
+    return _m2.compose(root.position, root.quaternion, ONE).multiply(_m.compose(arms.G.p, arms.G.q, ONE));
+  }
+
+  // A hand as the gun g has it.
+  _hold(out, g, mp, hand) {
+    _q3.copy(mp.p[hand]).sub(g.p);
+    _q.copy(g.q).invert();
+    out.p.copy(_q3.applyQuaternion(_q));
+    out.q.copy(_q).multiply(mp.q[hand]);
+  }
+
+  // His gun is on its way: the hand that had hold of it keeps it for the first of
+  // it, the one that will have it takes it as soon as he can reach it, and one that
+  // does both never lets go. (It went through the air by itself, a PTRD too.)
+  // (down: it is not in his hands, but lies out of his reach.)
+  _hands(pose, F, k, down) {
+    const { arms, mp } = this.m,
+      G = arms.G,
+      dt = this.was.dt;
+    for (const [a, i] of HANDS) {
+      const H = F.held[i],
+        on = H.on,
+        takes = H.takes;
+      if (on + takes < 0.01) continue;
+      const by = clamp01((takes * k) / (on * (1 - k) + takes * k || 1));
+      H.at.p.lerpVectors(H.was.p, H.to.p, by);
+      H.at.q.slerpQuaternions(H.was.q, H.to.q, by);
+      // (It lets go before he is there: it takes a moment.)
+      let w = down ? 0 : holds(on, takes, takes > on ? k : Math.min(1, k + EARLY));
+      const to = _q3.copy(H.at.p).applyQuaternion(G.q).add(G.p);
+      const d = to.distanceTo(mp.p[a]);
+      // (Not behind his back.)
+      const behind = _p2.copy(to).sub(mp.p[B.chest]).applyQuaternion(_q.copy(mp.q[B.chest]).invert()).z;
+      w *= (1 - smooth(clamp01((d - REACH) / 0.2))) * smooth(clamp01((d - FOLDED) / 0.2)) * (1 - smooth(clamp01(behind / 0.2)));
+      // (Its reach comes and goes as the gun swings by: never at once.)
+      if (F.held.dt === undefined) (H.w = w), (H.go = 0);
+      else {
+        const e = Math.exp(-GRABS * dt),
+          c = H.go + GRABS * (H.w - w);
+        H.go = (H.go - GRABS * c * dt) * e;
+        H.w = w = clamp01(w + (H.w - w + c * dt) * e);
+      }
+      if (on > takes) w = Math.min(w, smooth(clamp01((1 - k) / 0.6)) + takes); // (and off it for good before he is there)
+      if (w < 0.01 && !H.bent) continue;
+      const hand = a + 2;
+      _q4.copy(G.q).multiply(H.at.q);
+      _q4.slerpQuaternions(mp.q[hand], _q4, w);
+      to.lerpVectors(mp.p[hand], to, w);
+      // (No faster than a hand goes, seen from his chest: his gun may swing round
+      // him faster.)
+      const chest = mp.q[B.chest],
+        now = to.sub(mp.p[B.chest]).applyQuaternion(_q.copy(chest).invert());
+      if (H.seen === F.held.n - 1) {
+        const by = _p2.copy(now).sub(H.last),
+          most = (HAND_FAST[0] - HAND_FAST[1] * Math.sin(Math.PI * k)) * dt;
+        if (by.length() > most) now.copy(H.last).add(by.setLength(most));
+      }
+      H.seen = F.held.n;
+      H.last.copy(now);
+      to.applyQuaternion(chest).add(mp.p[B.chest]);
+      // (His elbow to the side it was on, round to where it would be no faster than an
+      // elbow goes, and there when he is.)
+      const along = _along.copy(to).sub(mp.p[a]).normalize(),
+        pole = _p2.copy(mp.p[a + 1]).sub(mp.p[a]).projectOnPlane(along);
+      if (pole.lengthSq() < 1e-6) pole.set(a === B.upperArmL ? -1 : 1, -1, 0.5).applyQuaternion(chest).projectOnPlane(along);
+      pole.normalize();
+      if (H.bent) {
+        const was = _elbow.copy(H.elbow).applyQuaternion(chest).projectOnPlane(along);
+        if (was.lengthSq() > 1e-4) {
+          was.normalize();
+          const far = was.angleTo(pole);
+          const go = Math.max(Math.min(far * (1 - Math.exp(-14 * dt)), ELBOW_FAST * dt), far * Math.min(1, dt / Math.max(1e-4, this.T - this.t)));
+          if (w < 0.01 && far - go < 0.03) H.bent = false;
+          else if (far > 1e-3) pole.copy(was.applyAxisAngle(_side.crossVectors(was, pole).lengthSq() > 1e-8 ? _side.normalize() : _side.copy(along), go));
+        }
+      } else H.bent = true;
+      if (H.bent) H.elbow.copy(pole).applyQuaternion(_q.copy(chest).invert());
+      solveTwoBone(pose, mp, a, a + 1, to, pole, 0.985);
+      _q.copy(mp.q[a + 1]).invert().multiply(_q4);
+      const turn = 2 * Math.acos(Math.min(1, Math.abs(_q.w)));
+      if (turn > BENT) _q4.copy(mp.q[a + 1]).multiply(_q.slerp(NONE, 1 - BENT / turn));
+      setModelRotation(pose, mp, hand, _q4);
+    }
+    F.held.dt = dt;
+    F.held.n++;
+    mp.fk(pose);
   }
 
   // His fingers let go of the one thing before they close on the next: going

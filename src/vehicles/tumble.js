@@ -39,6 +39,8 @@ for (const s of [-1, 1]) {
   TOUCH.push([th + 1, BIND[th + 1], 0.07], [th + 2, V(s * 0.1, 0.05, 0.045), 0.05], [th + 2, V(s * 0.104, 0.04, -0.165), 0.04]);
 }
 
+const ARMS = [B.upperArmL, B.forearmL, B.handL, B.upperArmR, B.forearmR, B.handR];
+
 // Curled up: each bone's bend about his own left-to-right line (rad).
 const CURL = [
   [B.spine, -0.42],
@@ -57,7 +59,28 @@ const CURL = [
 // OVER, on his feet at the end.
 const CURLED = 0.24,
   OVER = 0.66;
-const ARM_FAST = 16; // how fast his arms turn at most (rad/s)
+const UPRIGHT = new THREE.Quaternion().setFromAxisAngle(AX, Math.PI / 2),
+  BESIDE = V(0.45, 1.05, -0.05); // (his gun on its way from his back to his front)
+const ARM_FAST = 9; // how fast his arms turn at most (rad/s)
+
+// How he has hold of his gun, curled up over it: where his right hand's grip is and
+// how the gun lies (against his chest), and to which side his elbows go. By how long
+// it is; found by trying, so that neither wrist is bent too far, both hands reach
+// it, it is not in him, and it does not stick out where he rolls.
+const euler = (x, y, z) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, 'YXZ'));
+const HOLDS = [
+  { under: 0.7, at: V(0.37, 1.35, -0.3), way: euler(0, 1, 0), elbows: [V(-0.9, -0.6, 0.2), V(0.3, -0.6, 0.2)] }, // (a Panzerfaust)
+  { under: 1, at: V(0.17, 1.297, -0.176), way: euler(0.51, 1.032, 0.854), elbows: [V(-0.48, -1.107, 0.2), V(0.9, -0.6, 0.2)] },
+  { under: 1.3, at: V(-0.14, 1.37, -0.27), way: euler(0, 1.4, 0.25), elbows: [V(-0.3, -0.6, 0.2), V(2.4, 0.18, 0.2)] },
+  { under: Infinity, at: V(-0.118, 1.232, -0.2), way: euler(-0.15, 1.571, 0.25), elbows: [V(0, -0.6, 0.5), V(0.939, -0.6, 0.2)] },
+];
+const KNEES = [V(-0.9, -0.6, 0.2), V(0.9, -0.6, 0.2)]; // (his elbows with his arms round his knees)
+function holdOf(info) {
+  const a = info.anchors,
+    long = (a.shoulder || a.gripR).z - a.muzzle.z;
+  if (info.kind === 'launcher' && long > 1) return HOLDS[HOLDS.length - 1];
+  return HOLDS.find((h) => long < h.under);
+}
 
 // A joint turned from w so much (0..1) of the way to q (which gets it), round the
 // same side as in the frame before (was): of two ways nearly as short, the shorter
@@ -118,19 +141,41 @@ export function tumblePose(m, pose, F, off, way, u, W) {
     pose.hips.y = out.lands ? Math.max(out.at.y, low + (h - low) * ramp(OVER - 0.04, 1, u)) : out.at.y;
   }
   mp.fk(pose);
-  // His gun across his chest, the barrel to his left, and both hands on it.
+  // (He lies on the ground, not in it, before his hands are looked at.)
+  const lies = out && !out.lands ? 0 : (out ? ramp(out.down, out.down + 0.1, u) : ramp(0.14, 0.32, u)) * (1 - ramp(0.85, 1, u));
+  if (!out || out.lands) settle(m, pose, lies, false);
+  // His gun across his chest, and both hands on it.
   const held = info && (arms.gunVisible ?? true) && arms.qHGcur;
+  const how = held && holdOf(info);
   if (held) {
-    G.q.copy(mp.q[B.chest]).multiply(_q.setFromAxisAngle(AY, Math.PI / 2)).multiply(_q2.setFromAxisAngle(AX, 0.12));
-    G.placeAnchor(info.anchors.gripR, mp.point(B.chest, _n.set(0.17, 1.2, -0.27), _p));
+    G.q.copy(mp.q[B.chest]).multiply(how.way);
+    G.placeAnchor(info.anchors.gripR, mp.point(B.chest, how.at, _p));
     const g = arms.G;
     if (F.armed && early) {
       // (From where it was: his back, his knees or his lap.)
       H.q.copy(way).multiply(F.gun.q);
       H.p.copy(F.gun.p).applyQuaternion(way).add(off);
-      g.lerp(H, 1 - into);
-    }
-    g.lerp(G, curl);
+      // (It hangs on him, or lies on his knees: it goes with his chest as he curls up.)
+      const chest = mp.q[B.chest];
+      if (!W.gun) {
+        const inv = _q.copy(chest).invert();
+        W.gun = { p: H.p.clone().sub(mp.p[B.chest]).applyQuaternion(inv), q: inv.clone().multiply(H.q) };
+      }
+      H.q.copy(chest).multiply(W.gun.q);
+      H.p.copy(W.gun.p).applyQuaternion(chest).add(mp.p[B.chest]);
+      if (W.gun.p.z > 0.05) {
+        // (From his back: upright past his right side, not through him.)
+        g.copy(H);
+        H.q.copy(chest).multiply(UPRIGHT);
+        H.placeAnchor(info.anchors.gripR, mp.point(B.chest, BESIDE, _p));
+        g.lerp(H, ramp(0, 0.85, into));
+        g.lerp(G, ramp(0.15, 1, into));
+      } else {
+        g.lerp(H, 1 - into);
+        g.lerp(G, curl);
+      }
+    } else g.lerp(G, curl);
+    if (!out || out.lands) offGround(m, g, info.anchors);
     arms.holderOut = 'seat';
   }
   if (curl > 0.01)
@@ -138,7 +183,8 @@ export function tumblePose(m, pose, F, off, way, u, W) {
       const ua = s < 0 ? B.upperArmL : B.upperArmR;
       const qH = s < 0 ? arms.qLGcur : arms.qHGcur,
         tH = s < 0 ? arms.tLGcur : arms.tHGcur;
-      if (held && (s > 0 || info.qLG)) handFromGun(arms.G, qH, tH, H);
+      const onIt = held && (s > 0 || info.qLG);
+      if (onIt) handFromGun(arms.G, qH, tH, H);
       else {
         // (Nothing to hold: his arms round his knees.)
         const k = s < 0 ? B.shinL : B.shinR;
@@ -146,7 +192,7 @@ export function tumblePose(m, pose, F, off, way, u, W) {
         H.q.copy(mp.q[ua + 1]).multiply(pose.q[ua + 2]);
       }
       const was = [ua, ua + 1, ua + 2].map((b) => pose.q[b].clone());
-      solveTwoBone(pose, mp, ua, ua + 1, H.p, _p.set(s * 0.9, -0.6, 0.2).applyQuaternion(mp.q[B.chest]));
+      solveTwoBone(pose, mp, ua, ua + 1, H.p, _p.copy((onIt ? how.elbows : KNEES)[s < 0 ? 0 : 1]).applyQuaternion(mp.q[B.chest]));
       setModelRotation(pose, mp, ua + 2, H.q);
       const at = ((W.arms ??= {})[ua] ??= { turns: was.map(() => new THREE.Quaternion(0, 0, 0, 0)), last: was.map((w) => w.clone()) });
       // (All the way there it does not matter which way round he came: back again the shorter.)
@@ -154,22 +200,53 @@ export function tumblePose(m, pose, F, off, way, u, W) {
       was.forEach((w, i) => {
         const q = turnOn(w, pose.q[ua + i], curl, at.turns[i]);
         // (And no faster than an arm goes, when his elbow has to come round.)
-        q.copy(at.last[i].rotateTowards(q, ARM_FAST * (W.dt || 0)));
+        q.copy(at.last[i].rotateTowards(q, ARM_FAST * (0.4 + 0.6 * ramp(0, 0.15, u)) * (W.dt || 0)));
       });
     }
   mp.fk(pose);
   if (out && !out.lands) return; // (in the car yet, wherever that is)
-  settle(m, pose, (out ? ramp(out.down, out.down + 0.1, u) : ramp(0.14, 0.32, u)) * (1 - ramp(0.85, 1, u)));
+  settle(m, pose, lies);
 }
 
+// Nor does his gun go into the ground: the end that would is turned up round his
+// right hand.
+function offGround(m, g, a) {
+  const ground = m._groundFn;
+  if (!ground) return;
+  const root = m.root;
+  _up.copy(AY).applyQuaternion(_q.copy(root.quaternion).invert());
+  const high = (p) => ((_w.copy(p).applyMatrix4(root.matrixWorld), _w.y - 0.04 - ground(_w.x, _w.z)));
+  const grip = _p.copy(a.gripR).applyQuaternion(g.q).add(g.p);
+  const low = high(grip);
+  if (low < 0) g.p.addScaledVector(_up, -low), grip.addScaledVector(_up, -low);
+  for (const end of [a.shoulder || a.gripR, a.muzzle]) {
+    _n.copy(end).applyQuaternion(g.q).add(g.p);
+    const deep = -high(_n);
+    if (deep <= 0) continue;
+    _n.sub(grip);
+    const long = _n.length();
+    if (long < 0.05) continue;
+    const y = _n.dot(_up) / long,
+      up = Math.asin(Math.min(0.95, y + deep / long)) - Math.asin(y);
+    _n.cross(_up).normalize();
+    _q.setFromAxisAngle(_n, up);
+    g.q.premultiply(_q);
+    g.p.sub(grip).applyQuaternion(_q).add(grip);
+  }
+}
+const _w = V(0, 0, 0),
+  _up = V(0, 0, 0);
+
 // He lies on the ground, not in it, and (hold: 1) not above it either.
-export function settle(m, pose, hold = 0) {
+// (hands: false: his arms are not where they will be yet.)
+export function settle(m, pose, hold = 0, hands = true) {
   const root = m.root,
     ground = m._groundFn;
   if (!ground) return;
   let low = Infinity;
   root.updateMatrixWorld(true);
   for (const [b, at, r] of TOUCH) {
+    if (!hands && ARMS.includes(b)) continue;
     m.mp.point(b, at, _p).applyMatrix4(root.matrixWorld);
     low = Math.min(low, _p.y - r - ground(_p.x, _p.z));
   }
