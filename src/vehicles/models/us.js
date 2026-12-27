@@ -200,7 +200,7 @@ export function willys_mb(b) {
   b.span({ z0: -1.54, z1: -1.46, y0: 0.5, y1: 0.93, w: 0.62, mat: 'dark' }); // radiator behind the slots
   for (const s of [-1, 1]) {
     b.cyl({ z0: -1.592, z1: -1.5, r0: 0.084, r1: 0.075, x: s * 0.325, y: 0.855, mat: P, seg: 20 });
-    b.cyl({ z0: -1.597, z1: -1.59, r0: 0.072, x: s * 0.325, y: 0.855, mat: 'lamp', seg: 20 });
+    b.lens({ x: s * 0.325, y: 0.855, z: -1.59, r: 0.072 });
     b.anchor(`headlight${side(s)}`, s * 0.325, 0.855, -1.6);
   }
   // Flat front fenders: flat top, front lip, ramp down to the body at the rear.
@@ -215,7 +215,7 @@ export function willys_mb(b) {
     b.prismX({ points: ribbon(fenderLine, 0.016), x0: s * 0.42, x1: s * 0.785, mat: P, bevel: 0.005 });
     // Blackout marker lamps on the fenders.
     b.cylAxis({ axis: 'y', x: s * 0.62, y: 0.83, z: -1.49, len: 0.055, r: 0.03, mat: P, seg: 12 });
-    b.cyl({ z0: -1.523, z1: -1.515, r0: 0.018, x: s * 0.62, y: 0.835, mat: 'lamp', seg: 12 });
+    b.lens({ x: s * 0.62, y: 0.835, z: -1.515, r: 0.018 });
     // Fender brace to the frame.
     b.rod({ from: [s * 0.7, 0.785, -0.95], to: [s * 0.4, 0.52, -0.95], r: 0.01, mat: P });
   }
@@ -509,7 +509,7 @@ export function m4a1_sherman(b) {
     const hx = s * 0.9;
     b.box({ x: hx, y: 1.1, z: -2.64, w: 0.05, h: 0.08, d: 0.08, r: 0.01, mat: P });
     b.cyl({ z0: -2.76, z1: -2.66, r0: 0.075, r1: 0.07, x: hx, y: 1.17, mat: P, seg: 16 });
-    b.cyl({ z0: -2.765, z1: -2.758, r0: 0.064, x: hx, y: 1.17, mat: 'lamp', seg: 16 });
+    b.lens({ x: hx, y: 1.17, z: -2.758, r: 0.064 });
     b.rod({ from: [hx - 0.11, 1.08, -2.62], to: [hx - 0.11, 1.27, -2.8], r: 0.011, mat: P });
     b.rod({ from: [hx + 0.11, 1.08, -2.62], to: [hx + 0.11, 1.27, -2.8], r: 0.011, mat: P });
     b.rod({ from: [hx - 0.11, 1.27, -2.8], to: [hx + 0.11, 1.27, -2.8], r: 0.011, mat: P });
@@ -955,7 +955,7 @@ export function m5a1_stuart(b) {
     b.box({ x, y: 1.68, z: gl(1.62) + 0.035, w: 0.06, h: 0.04, d: 0.005, r: 0.002, mat: 'dark' });
     const hx = s * 0.95;
     b.cyl({ z0: gl(1.1) - 0.13, z1: gl(1.1) - 0.03, r0: 0.07, r1: 0.065, x: hx, y: 1.12, mat: P, seg: 14 });
-    b.cyl({ z0: gl(1.1) - 0.136, z1: gl(1.1) - 0.128, r0: 0.06, x: hx, y: 1.12, mat: 'lamp', seg: 14 });
+    b.lens({ x: hx, y: 1.12, z: gl(1.1) - 0.128, r: 0.06 });
     b.anchor(`headlight${side(s)}`, hx, 1.12, gl(1.1) - 0.14);
     wire(b, [[hx - 0.09, 1.0, gl(1.0) - 0.02], [hx - 0.09, 1.24, gl(1.24) - 0.18], [hx + 0.09, 1.24, gl(1.24) - 0.18], [hx + 0.09, 1.0, gl(1.0) - 0.02]], 0.009, P);
     b.latheDir({ profile: torusProfile(0.035, 0.011, 6), at: [s * 0.88, 1.6, gl(1.58) - 0.012], dir: [1, 0, 0], mat: P, seg: 8 }); // lifting eye
@@ -1276,7 +1276,7 @@ export function m3_halftrack(b) {
     ];
     b.prismX({ points: ribbon(fl, 0.012), x0: s * 0.5, x1: s * 1.1, mat: P, bevel: 0.004 });
     b.cyl({ z0: -2.66, z1: -2.52, r0: 0.085, r1: 0.075, x: s * 0.68, y: 1.16, mat: P, seg: 16 });
-    b.cyl({ z0: -2.666, z1: -2.658, r0: 0.074, x: s * 0.68, y: 1.16, mat: 'lamp', seg: 16 });
+    b.lens({ x: s * 0.68, y: 1.16, z: -2.658, r: 0.074 });
     b.rod({ from: [s * 0.58, 1.05, -2.5], to: [s * 0.58, 1.3, -2.72], r: 0.01, mat: P });
     b.rod({ from: [s * 0.78, 1.05, -2.5], to: [s * 0.78, 1.3, -2.72], r: 0.01, mat: P });
     b.anchor(`headlight${side(s)}`, s * 0.68, 1.16, -2.67);

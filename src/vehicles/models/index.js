@@ -118,19 +118,19 @@ export function makeVehicleMaterials(textures) {
     leatherBlack: std('leatherBlack'),
     // Untextured.
     glass: plain({ color: 0x2c3a44, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.35, depthWrite: false }),
-    lamp: plain({ color: 0xe6e2d2, roughness: 0.15, metalness: 0.85, emissive: 0x000000 }), // headlamp lens (raise emissive to light it)
+    lamp: plain({ color: 0x70726c, roughness: 0.22, metalness: 0.85, emissive: 0x000000 }), // headlamp lens, unlit: grey glass over a dull reflector (raise emissive to light it)
     redLamp: plain({ color: 0x7a0c08, roughness: 0.25, metalness: 0.2, emissive: 0x000000 }),
     dark: plain({ color: 0x0c0c0c, roughness: 0.85, metalness: 0.1 }), // openings, vision slits, bores
     brass: plain({ color: 0xb08d57, roughness: 0.35, metalness: 1 }),
     // Motorcycles and bicycles: cast aluminum (crankcases, heads), nickel or
     // chrome plate (bicycle rims, bars, cranks), stove enamel (bicycle frames).
-    alu: plain({ color: 0x83837d, roughness: 0.62, metalness: 0.75 }),
-    chrome: plain({ color: 0xc8c8c8, roughness: 0.18, metalness: 1 }),
+    alu: plain({ name: 'alu', color: 0x5c5b56, roughness: 0.62, metalness: 0.75 }),
+    chrome: plain({ color: 0x84847f, roughness: 0.34, metalness: 1 }),
     enamel: plain({ color: 0x0e0e0f, roughness: 0.3, metalness: 0.2 }),
   };
   // Field wear (weather.js): paint gets all of it, the rest only its dust and mud.
   const PAINT = new Set(['od', 'odCast', 'dunkelgelb', 'germanGrey', 'castGerman', 'sovietGreen', 'sovietCast', 'black']);
-  const DUSTY = new Set(['steel', 'parkerized', 'blued', 'rubber', 'canvasOD', 'canvasGerman', 'canvasSoviet', 'wood', 'leather', 'leatherBlack', 'dark']);
+  const DUSTY = new Set(['steel', 'parkerized', 'blued', 'rubber', 'canvasOD', 'canvasGerman', 'canvasSoviet', 'wood', 'leather', 'leatherBlack', 'dark', 'alu']);
   mats = {};
   for (const [k, make] of Object.entries(makers)) {
     let m = null;

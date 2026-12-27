@@ -100,7 +100,7 @@ function lamp(b, { at, dir = [0, 0, -1], r, depth = r * 0.9, mat, rim = 'chrome'
     seg: 18,
   });
   b.latheDir({ profile: [[r * 0.98, -0.004], [r * 1.04, 0.002], [r * 0.96, 0.008], [r * 0.9, 0.004]], at: c.toArray(), dir: D.toArray(), mat: rim, seg: 18 });
-  b.latheDir({ profile: [[0, 0.006], [r * 0.6, 0.005], [r * 0.92, 0.001], [0, 0]], at: c.toArray(), dir: D.toArray(), mat: lens, seg: 18 });
+  b.latheDir({ profile: [[0, r * 0.3], [r * 0.4, r * 0.26], [r * 0.7, r * 0.16], [r * 0.92, 0.002], [0, 0]], at: c.toArray(), dir: D.toArray(), mat: lens, seg: 18 });
 }
 
 // Wire-spoked wheel in a LOCAL frame (axle along X, centered at the origin) as an
@@ -121,9 +121,10 @@ function spokedWheel({ R, tire, rimR, spokes = 36, flangeR = 0.025, hubW = 0.07,
   tireProf.push([rimR + 0.004, rimW * 0.42], [rimR + 0.004, -rimW * 0.42]);
   items.push({ mat: 'rubber', geo: latheGeo(tireProf, { seg, crease: 0.9 }) });
   if (tread) {
-    // Block tread: two staggered rows of bars across the crown.
+    // Block tread: two staggered rows of bars across the crown (rings: solid,
+    // they hid the spokes behind two discs of rubber).
     const lugs = Math.round((TAU * R) / 0.045);
-    const row = (x0, x1, phase) => prismGeoX(gear(lugs, R - 0.006, R + 0.005, { tooth: 0.45, tip: 0.38, phase, rootSeg: 2 }), x0, x1, { bevel: 0 });
+    const row = (x0, x1, phase) => prismGeoX(gear(lugs, R - 0.006, R + 0.005, { tooth: 0.45, tip: 0.38, phase, rootSeg: 2 }), x0, x1, { holes: [circle(rc, 14)], bevel: 0 });
     items.push({ mat: 'rubber', geo: row(-t * 0.82, -t * 0.08, 0) });
     items.push({ mat: 'rubber', geo: row(t * 0.08, t * 0.82, Math.PI / lugs) });
   }

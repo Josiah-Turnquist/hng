@@ -516,6 +516,13 @@ export class VehicleBuilder extends GunBuilder {
     return this._add(latheGeo(profile, { seg, crease }), mat, { x: at[0], y: at[1], z: at[2], ...e });
   }
 
+  // The glass of a headlamp facing ahead, its rim at z: bowed, so that it takes the
+  // sky at the top and the ground at the foot of it and not one flat white.
+  lens({ x, y, z, r }) {
+    const bow = Math.min(0.03, r * 0.32);
+    return this.latheDir({ profile: [[0, bow], [r * 0.4, bow * 0.88], [r * 0.7, bow * 0.58], [r * 0.9, bow * 0.24], [r, 0], [0, 0]], at: [x, y, z], dir: [0, 0, -1], mat: 'lamp', seg: 14, crease: 0.8 });
+  }
+
   convex({ points, mat, crease = 0 }) {
     return this._add(convexGeo(points, crease), mat, {});
   }

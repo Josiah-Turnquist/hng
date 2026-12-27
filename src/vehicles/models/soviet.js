@@ -292,7 +292,7 @@ function t34Hull(b, { spoked = false } = {}) {
       mat: P,
       seg: 14,
     });
-    b.cyl({ z0: hz - 0.126, z1: hz - 0.118, r0: 0.074, x: hx, y: hy, mat: 'lamp', seg: 14 });
+    b.lens({ x: hx, y: hy, z: hz - 0.118, r: 0.074 });
     for (const s of [-1, 1]) b.box({ x: hx + s * 0.096, y: hy - 0.05, z: hz - 0.06, w: 0.014, h: 0.15, d: 0.035, r: 0, mat: P });
     b.cylAxis({ axis: 'x', x: hx, y: hy, z: hz - 0.06, len: 0.23, r: 0.012, mat: P, seg: 6 });
     b.anchor('headlightL', hx, hy, hz - 0.13);
@@ -1014,7 +1014,7 @@ export function gaz67(b) {
     // Headlamp on a stalk on the fender, blackout lamp.
     b.cylAxis({ axis: 'y', x: s * 0.52, y: 0.92, z: -1.38, len: 0.1, r: 0.016, mat: P, seg: 8 });
     b.cyl({ z0: -1.5, z1: -1.36, r0: 0.085, r1: 0.07, x: s * 0.52, y: 1.0, mat: P, seg: 16 });
-    b.cyl({ z0: -1.506, z1: -1.498, r0: 0.074, x: s * 0.52, y: 1.0, mat: 'lamp', seg: 16 });
+    b.lens({ x: s * 0.52, y: 1.0, z: -1.498, r: 0.074 });
     b.anchor(`headlight${side(s)}`, s * 0.52, 1.0, -1.51);
   }
 

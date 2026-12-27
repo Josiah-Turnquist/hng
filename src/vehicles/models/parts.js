@@ -42,8 +42,9 @@ export function jeepWheel({ r, width, rimR = 0.205, lugs = 18, lugH = 0.012, rim
       { seg: 36, crease: 0.9 },
     ),
   });
-  // Tread: two staggered rows of bars.
-  const row = (x0, x1, phase) => prismGeoX(gear(lugs, Rb - 0.004, r, { tooth: 0.42, tip: 0.36, phase, rootSeg: 2 }), x0, x1, { bevel: 0 });
+  // Tread: two staggered rows of bars. (Rings, open in the middle: solid, they covered
+  // the wheel inside the tire with two discs of rubber.)
+  const row = (x0, x1, phase) => prismGeoX(gear(lugs, Rb - 0.004, r, { tooth: 0.42, tip: 0.36, phase, rootSeg: 2 }), x0, x1, { holes: [circle((rimR + Rb) / 2, 14)], bevel: 0 });
   items.push({ mat: 'rubber', geo: row(-W + 0.014, -0.005, 0) });
   items.push({ mat: 'rubber', geo: row(0.005, W - 0.014, Math.PI / lugs) });
   // Disc rim with the hub boss.
@@ -73,7 +74,8 @@ export function jeepWheel({ r, width, rimR = 0.205, lugs = 18, lugH = 0.012, rim
       { seg: 32, crease: 0.6 },
     ),
   });
-  if (nuts) items.push({ mat: 'steel', geo: prismGeoX(boltRing(nuts, 0.052, 0.011), 0.04, 0.056, { bevel: 0 }) });
+  // (Painted over with the wheel, as they were: and so no mesh of their own on each wheel.)
+  if (nuts) items.push({ mat: rimMat, geo: prismGeoX(boltRing(nuts, 0.052, 0.011), 0.04, 0.056, { bevel: 0 }) });
   if (splitBolts) items.push({ mat: rimMat, geo: prismGeoX(boltRing(splitBolts, 0.148, 0.008), 0.012, 0.024, { bevel: 0 }) });
   items.push({
     mat: rimMat,

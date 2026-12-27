@@ -1,4 +1,4 @@
-// National markings painted on the tanks: the white star of the US Army, the
+// National markings painted on the tanks and the jeep: the white star of the US Army, the
 // German Balkenkreuz, the Soviet red star. Each is a small picture drawn in
 // code, laid onto the hull's and turret's own skin so it follows their curves
 // (effects.js surfaceMark), a little worn, and dusted over with the rest of
@@ -9,7 +9,8 @@ import { weatherVehicleMaterial } from '../weather.js';
 import { Noise } from '../../core/math.js';
 
 // Where each tank carries them: [picture, part, y (m above the ground), z
-// (m, + toward the rear), size (m)], put on both sides of that part.
+// (m, + toward the rear), size (m)], put on both sides of that part; with a
+// sixth, [z, size], one more on top of it in the same mesh (the jeep's bonnet).
 const PLAN = {
   m4a1_sherman: [
     ['star', 'body', 1.36, 0.55, 0.5],
@@ -19,6 +20,7 @@ const PLAN = {
     ['star', 'body', 1.25, 0.35, 0.4],
     ['star', 'turret', 1.92, -0.3, 0.28],
   ],
+  willys_mb: [['star', 'body', 0.62, 0.42, 0.22, [-1.1, 0.5]]],
   // (Its hull sides are behind the skirts: on the plates round the turret.)
   panzer4_h: [['cross', 'turret', 2.12, 0.15, 0.34]],
   tiger1: [['cross', 'body', 1.45, 0.4, 0.42]],
@@ -97,23 +99,26 @@ function material(kind) {
 
 const _from = new THREE.Vector3();
 const _dir = new THREE.Vector3();
-const UP = new THREE.Vector3(0, 1, 0);
+const UP = new THREE.Vector3(0, 1, 0),
+  AHEAD = new THREE.Vector3(0, 0, -1);
 
 // Paint a built vehicle's markings onto its parts (they sit at their pivots,
 // unturned, as built). Returns how many were laid.
 export function addMarkings(id, parts) {
   let n = 0;
-  for (const [kind, partName, y, z, size] of PLAN[id] || []) {
+  for (const [kind, partName, y, z, size, over] of PLAN[id] || []) {
     const part = parts[partName];
     if (!part) continue;
     const pos = [],
       nor = [],
       uv = [];
-    for (const side of [-1, 1]) {
+    for (const side of over ? [-1, 1, 0] : [-1, 1]) {
       // From well outside the part, straight in at it (the part's own frame).
       _from.set(side * 4, y, z).sub(part.position);
       _dir.set(-side, 0, 0);
-      const rec = surfaceMark(part, _from, _dir, 4, size, size, UP);
+      if (!side) (_from.set(0, 4, over[0]).sub(part.position), _dir.set(0, -1, 0));
+      const s = side ? size : over[1];
+      const rec = surfaceMark(part, _from, _dir, 4, s, s, side ? UP : AHEAD);
       if (!rec) continue;
       // (Read the right way round from outside: on one side the picture's
       // width runs backward along the hull.)

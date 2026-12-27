@@ -57,7 +57,13 @@ float vehChip = 0.0;`;
 const fragColor = (paint) => /* glsl */ `
 if ( vVehModel.w > 1.5 ) {
   vec3 P = vVehModel.xyz;
-  float h = P.y;
+  // On a wheel the dirt goes all round, not by the height it was built at (a
+  // muddy lower half would turn with it); rubber and
+  // cast engines throw most of it off, so the tire stays darker than the
+  // wheel it is on (bakeModelPlaces).
+  float rubber = step( 3.5, vVehModel.w );
+  float wheel = step( 2.5, vVehModel.w - 2.0 * rubber );
+  float h = mix( P.y, 0.62, wheel );
   float n1 = vehNoise3( P * 1.3 + 11.0 );
   float n2 = vehBlotch( P * 5.0 + 7.0 );
   float n3 = vehBlotch( P * 17.0 + 3.0 );
@@ -82,6 +88,8 @@ if ( vVehModel.w > 1.5 ) {
   float splash = smoothstep( 0.56, 0.72, n3 ) * ( 1.0 - smoothstep( 0.4, 1.7, h ) );
   float dust = clamp( max( top * ( 0.3 + 0.5 * n2 ), low * ( 0.3 + 0.6 * n2 ) ) + splash * 0.3 + under * 0.35, 0.0, 0.92 );
   float mud = ( 1.0 - smoothstep( 0.05, 0.7, h + ( n2 - 0.5 ) * 0.4 ) ) * ( 0.5 + 0.5 * n3 );
+  dust *= 1.0 - 0.62 * rubber;
+  mud *= 1.0 - 0.75 * rubber;
   // Chipped paint: along edges, and scattered specks and scratches close up.
   #ifndef FLAT_SHADED
     float curv = length( fwidth( vNormal ) ) / max( length( fwidth( vViewPosition ) ), 1e-5 );
@@ -133,9 +141,12 @@ export function weatherVehicleMaterial(THREE, material, { paint = true } = {}) {
 
 // Bake where each point is on the vehicle as built into its meshes (aModel:
 // x, y, z in the vehicle's frame, y up from the ground; w = 2 marks it as
-// baked). Call with the vehicle's root at rest and its matrices up to date. A
-// geometry used by several meshes (the same road wheel at each station)
+// baked, + 1 on a wheel, + 2 on what sheds dirt). Call with the vehicle's root at rest
+// and its matrices up to date. A geometry used by several meshes (the same road wheel at each station)
 // takes the place of the first.
+// (Rubber, and the smooth castings of an engine: little of the dirt stays on them.)
+const SHEDS = /^(rubberTire|alu)$/;
+const WHEEL = /^(wheel|road|roller|sprocket|idler)/;
 export function bakeModelPlaces(THREE, root) {
   const v = new THREE.Vector3();
   root.traverse((o) => {
@@ -143,12 +154,13 @@ export function bakeModelPlaces(THREE, root) {
     const pos = o.geometry.attributes.position;
     if (pos.isInterleavedBufferAttribute) return;
     const a = new Float32Array(pos.count * 4);
+    const w = 2 + (WHEEL.test(o.parent?.name || '') ? 1 : 0) + (SHEDS.test(o.material?.name || '') ? 2 : 0);
     for (let i = 0; i < pos.count; i++) {
       v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
       a[i * 4] = v.x;
       a[i * 4 + 1] = v.y;
       a[i * 4 + 2] = v.z;
-      a[i * 4 + 3] = 2;
+      a[i * 4 + 3] = w;
     }
     o.geometry.setAttribute('aModel', new THREE.BufferAttribute(a, 4));
   });

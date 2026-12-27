@@ -18,8 +18,8 @@ import { resolve } from 'node:path';
 const OWN = { willys_mb: 'US', kubelwagen: 'GE', gaz67: 'SU', opel_blitz: 'GE', bicycle: 'US', wla: 'US', wla_sidecar: 'US', r75: 'GE', r75_sidecar: 'GE', m72: 'SU', m72_sidecar: 'SU' };
 const PARTS = { legs: /^(thigh|shin|foot)/, trunk: /^(pelvis|abdomen|chest|head|neck)/ };
 
-// The cab of the lorry is one closed shell with a dark doorway painted on it behind
-// each door (models/german.js): whoever is in that, the door open, is in no metal.
+// The lorry's cab counts as closed walls (seatShape.mjs): whoever is in the doorway,
+// the door open, is in no metal.
 function doorway(v, p, r) {
   const i = v.def.id === 'opel_blitz' && v.ajar ? (v.model.root.worldToLocal(p).x < 0 ? 0 : 1) : -1;
   return i >= 0 && v.ajar[i] > 0.9 && Math.abs(Math.abs(p.x) - 0.96) < 0.3 && p.z - r > -0.92 && p.z + r < -0.22 && p.y - r > 0.98 && p.y + r < 2.07;

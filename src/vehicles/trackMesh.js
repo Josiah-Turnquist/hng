@@ -61,8 +61,14 @@ export class TrackRenderer {
       lb = this.path[(lowest + 1) % this.path.length];
     this.dirSign = lb[0] > la[0] ? 1 : -1;
     this.count = Math.max(8, Math.round(len / this.pitch));
-    // One link: a flat shoe with a raised grouser and guide horn.
-    const shoe = new THREE.BoxGeometry(this.width, this.thick, this.pitch * 0.92);
+    // One link: a flat shoe with a raised grouser and guide horn. The shoes meet on
+    // the wheels' side of the track and stand apart on the ground's: a groove
+    // between them, with no daylight through it.
+    const every = len / this.count;
+    const shoe = new THREE.BoxGeometry(this.width, this.thick, every * 1.012);
+    const at = shoe.attributes.position;
+    for (let i = 0; i < at.count; i++) if (at.getY(i) < 0) at.setZ(i, at.getZ(i) * 0.86);
+    shoe.computeVertexNormals();
     const grouser = new THREE.BoxGeometry(this.width * 0.9, this.thick * 0.7, this.pitch * 0.18).translate(0, -this.thick * 0.8, 0);
     const horn = new THREE.BoxGeometry(this.width * 0.12, this.thick * 1.6, this.pitch * 0.45).translate(0, this.thick * 1.2, 0);
     const geo = mergeSimple([shoe, grouser, horn]);

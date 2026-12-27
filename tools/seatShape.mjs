@@ -10,10 +10,11 @@
 // A vehicle is many closed pieces pushed into each other. Along each of the
 // three ways every surface met is counted, in and out, and a cube is solid when
 // two of the three say so. A closed piece that a man's chest or hips are inside
-// of (the lorry's cab, a sidecar's boat, the canvas top of the GAZ-67) is a
-// shell drawn from outside: it counts as walls round him, where it has any
+// of (a sidecar's boat, the canvas top of the GAZ-67) is a shell drawn from
+// outside, and so is the hull of the lorry's hollow cab: it counts as walls round him, where it has any
 // (WALLS: not above a boat's opening, nor in the open front doors).
 import * as THREE from 'three';
+import { convexGeo } from '../src/vehicles/models/vkit.js';
 
 const SOFT = /^(canvas|leather)/;
 // (Of those, with a roof over some of the men: their guns stay under it.)
@@ -234,6 +235,11 @@ export function vehicleShape(id, model, { chests, box, h = FINE.h }) {
           if (!chests.some((q) => holds(P, q.x, q.y, q.z))) set.push(P);
           else if (WALLS[id]) walls = P;
         }
+    }
+    // (The lorry's cab is hollow, with windows: the closed hull its plates make.)
+    if (body && chests.length && model.root?.userData.meta?.cabHull) {
+      const g = convexGeo(model.root.userData.meta.cabHull).attributes.position;
+      walls = Float32Array.from(g.array);
     }
     const out = { name, hard: null, soft: null };
     for (const k of ['hard', 'soft']) {

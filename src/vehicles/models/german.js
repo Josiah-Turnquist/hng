@@ -1,7 +1,8 @@
 // German vehicles. Conventions (vkit.js): meters, +X right, +Y up, -Z forward; origin on the
 // ground at the middle of the wheelbase (wheeled) or of the track contact length (tracked).
 import { BufferGeometry, Float32BufferAttribute, Vector3 } from 'three';
-import { DEG, ribbon, roundRect, arc, circle, torusProfile, section, mirrorHalf, eulerFromTo, slotV } from './vkit.js';
+import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+import { prismGeoZ, DEG, ribbon, roundRect, arc, circle, torusProfile, section, mirrorHalf, eulerFromTo, slotV } from './vkit.js';
 import { jeepWheel, roadWheel, sprocket, runningGear, steeringWheel } from './parts.js';
 
 const side = (s) => (s < 0 ? 'L' : 'R');
@@ -321,7 +322,7 @@ export function panzer4_h(b) {
   }
   b.cylAxis({ axis: 'y', x: -1.12, y: 1.06, z: -2.72, len: 0.12, r: 0.02, mat: P, seg: 8 });
   b.cyl({ z0: -2.84, z1: -2.7, r0: 0.085, r1: 0.075, x: -1.12, y: 1.15, mat: P, seg: 16 });
-  b.cyl({ z0: -2.846, z1: -2.838, r0: 0.07, x: -1.12, y: 1.15, mat: 'lamp', seg: 16 });
+  b.lens({ x: -1.12, y: 1.15, z: -2.838, r: 0.07 });
   b.anchor('headlightL', -1.12, 1.15, -2.85);
   // Engine deck: hatches with hinges, handles and air cowls, intake grilles at the sides.
   for (const s of [-1, 1]) {
@@ -1000,7 +1001,7 @@ export function tiger1(b) {
     b.box({ x: hx, y: 1.928, z: hz - 0.146, w: 0.12, h: 0.024, d: 0.004, r: 0, mat: 'dark' });
     cable(b, [[hx - 0.07, 1.9, hz + 0.1], [hx - 0.07, 1.935, hz + 0.1], [hx + 0.07, 1.935, hz + 0.1], [hx + 0.07, 1.9, hz + 0.1]], 0.008, 'steel', 4);
     b.cyl({ z0: fz(1.86) - 0.02, z1: fz(1.86) + 0.12, r0: 0.08, r1: 0.075, x: s * 0.82, y: 1.95, mat: P, seg: 16 });
-    b.cyl({ z0: fz(1.86) - 0.026, z1: fz(1.86) - 0.018, r0: 0.068, x: s * 0.82, y: 1.95, mat: 'lamp', seg: 16 });
+    b.lens({ x: s * 0.82, y: 1.95, z: fz(1.86) - 0.018, r: 0.068 });
     b.cylAxis({ axis: 'y', x: s * 0.82, y: 1.88, z: fz(1.86) + 0.05, len: 0.05, r: 0.02, mat: P, seg: 8 });
     b.anchor(`headlight${side(s)}`, s * 0.82, 1.95, fz(1.86) - 0.03);
     for (const z of [-2.36, 2.9]) {
@@ -1572,7 +1573,7 @@ export function kubelwagen(b) {
   for (const s of [-1, 1]) {
     b.cylAxis({ axis: 'y', x: s * 0.6, y: 0.87, z: -1.42, len: 0.06, r: 0.015, mat: P, seg: 8 });
     b.cyl({ z0: -1.52, z1: -1.38, r0: 0.075, r1: 0.06, x: s * 0.6, y: 0.93, mat: P, seg: 16 });
-    b.cyl({ z0: -1.526, z1: -1.518, r0: 0.066, x: s * 0.6, y: 0.93, mat: 'lamp', seg: 16 });
+    b.lens({ x: s * 0.6, y: 0.93, z: -1.518, r: 0.066 });
     b.anchor(`headlight${side(s)}`, s * 0.6, 0.93, -1.53);
   }
   b.box({ x: -0.62, y: 0.87, z: -1.66, w: 0.1, h: 0.05, d: 0.06, r: 0.01, mat: P });
@@ -1642,6 +1643,33 @@ export function kubelwagen(b) {
 // drop sides and troop benches. 6.02 m long, 2.265 m wide, 2.18 m high (cab), 3.60 m
 // wheelbase, 1.64 m front track, 7.50-20 tires (0.445 m radius). wheelRL/RR carry both
 // tires of the dual pair. Seats: driver + cab passenger (seat1) + 12 on the benches.
+// The rounded top edge of the lorry's cab seen from ahead, right to left, down to
+// y0: half width hw, top y1, corners r. And a thin roof of such edges, one at
+// each [z, hw, y1, r], t thick: a closed plate, hollow under it.
+function archLine(hw, y1, r, y0, n = 5) {
+  const from = Math.asin(Math.max(0, (y0 - (y1 - r)) / r));
+  const half = Array.from({ length: n + 1 }, (_, i) => from + (i / n) * (Math.PI / 2 - from)).map((a) => [hw - r + r * Math.cos(a), y1 - r + r * Math.sin(a)]);
+  return [...half, ...half.map(([x, y]) => [-x, y]).reverse()];
+}
+function archShell(stations, y0, t) {
+  const rows = stations.map(([z, hw, y1, r]) => [archLine(hw, y1, r, y0).map(([x, y]) => [x, y, z]), archLine(hw - t, y1 - t, r - t, y0).map(([x, y]) => [x, y, z])]);
+  const pos = [];
+  const quad = (a, b, c, d) => pos.push(...a, ...b, ...c, ...a, ...c, ...d);
+  const m = rows[0][0].length;
+  for (let j = 0; j + 1 < rows.length; j++) {
+    const [A, a] = rows[j],
+      [C, c] = rows[j + 1];
+    for (let i = 0; i + 1 < m; i++) quad(A[i], A[i + 1], C[i + 1], C[i]), quad(a[i + 1], a[i], c[i], c[i + 1]);
+    quad(A[0], C[0], c[0], a[0]);
+    quad(C[m - 1], A[m - 1], a[m - 1], c[m - 1]);
+  }
+  for (const [[A, a], back] of [[rows[0], false], [rows.at(-1), true]])
+    for (let i = 0; i + 1 < m; i++) back ? quad(A[i], A[i + 1], a[i + 1], a[i]) : quad(A[i + 1], A[i], a[i], a[i + 1]);
+  const geo = new BufferGeometry();
+  geo.setAttribute('position', new Float32BufferAttribute(pos, 3));
+  return toCreasedNormals(geo, 0.5);
+}
+
 export function opel_blitz(b) {
   const WB = 3.6,
     TRK = 1.64,
@@ -1691,45 +1719,67 @@ export function opel_blitz(b) {
   // ---- Hood, grille, fenders, lamps -------------------------------------------------------
   b.convex({ points: [...section(-2.62, 0.4, 0.95, 1.5, 0.12, 0.02), ...section(-1.04, 0.43, 0.95, 1.58, 0.14, 0.02)], mat: P, crease: 0.5 });
   for (const s of [-1, 1]) for (let i = 0; i < 8; i++) b.box({ x: s * 0.428, y: 1.28, z: -1.95 + i * 0.09, w: 0.008, h: 0.18, d: 0.035, r: 0.002, mat: 'dark' }); // louvers
-  const grilleO = [[-0.38, 0.92], [0.38, 0.92], [0.38, 1.4], ...arc(0, 1.4, 0.38, 0, Math.PI, 12).slice(1, -1), [-0.38, 1.4]];
+  // (Its round top just proud of the bonnet behind it.)
+  const grilleO = [[-0.41, 0.92], [0.41, 0.92], ...arc(0, 0, 1, 0, Math.PI, 16).map(([x, y]) => [0.41 * Math.sign(x) * Math.abs(x) ** 0.6, 1.36 + 0.17 * y ** 0.8])];
   const bars = [];
   for (let i = -6; i <= 6; i++) bars.push(slotV(i * 0.05, 1.2, 0.015, 0.24));
   b.prismZ({ points: grilleO, holes: bars, z0: -2.68, z1: -2.63, mat: P, bevel: 0.006 });
-  b.span({ z0: -2.63, z1: -2.55, y0: 0.95, y1: 1.6, w: 0.7, mat: 'dark' });
+  b.span({ z0: -2.63, z1: -2.61, y0: 0.95, y1: 1.46, w: 0.7, mat: 'dark' });
   for (const s of [-1, 1]) {
     const fl = [...arc(zF, 0.5, 0.6, Math.PI - 0.32, 0.6, 14), [-1.12, 0.9], [-0.04, 0.9]];
     b.prismX({ points: ribbon(fl, 0.022), x0: s * 0.58, x1: s * 1.05, mat: P, bevel: 0.008 });
     b.cylAxis({ axis: 'y', x: s * 0.72, y: 1.12, z: -2.3, len: 0.1, r: 0.02, mat: P, seg: 8 });
     b.cyl({ z0: -2.42, z1: -2.24, r0: 0.11, r1: 0.085, x: s * 0.72, y: 1.25, mat: P, seg: 18 });
-    b.cyl({ z0: -2.428, z1: -2.418, r0: 0.098, x: s * 0.72, y: 1.25, mat: 'lamp', seg: 18 });
+    b.lens({ x: s * 0.72, y: 1.25, z: -2.418, r: 0.098 });
     b.anchor(`headlight${side(s)}`, s * 0.72, 1.25, -2.43);
   }
 
   // ---- Cab ----------------------------------------------------------------------------------
-  b.convex({
-    points: [
-      ...section(-1.04, 0.95, 0.95, 1.58, 0.05, 0.02),
-      ...section(-0.97, 0.96, 0.95, 2.06, 0.12, 0.02),
-      ...section(-0.86, 0.96, 0.95, 2.17, 0.16, 0.02),
-      ...section(-0.1, 0.96, 0.95, 2.18, 0.16, 0.02),
-      ...section(-0.04, 0.95, 0.95, 2.15, 0.12, 0.02),
-    ],
-    mat: P,
-    crease: 0.45,
-  });
+  // A hollow one of thin plates, with real openings: whoever drives is seen
+  // through the glass, and sees out through it himself. (The closed hull of it is
+  // kept for the tools that measure how he sits in there: tools/seatShape.mjs.)
+  b.meta.cabHull = [
+    ...section(-1.04, 0.95, 0.95, 1.58, 0.05, 0.02),
+    ...section(-0.96, 0.96, 0.95, 2.14, 0.12, 0.02),
+    ...section(-0.86, 0.96, 0.95, 2.17, 0.16, 0.02),
+    ...section(-0.1, 0.96, 0.95, 2.18, 0.16, 0.02),
+    ...section(-0.04, 0.95, 0.95, 2.15, 0.12, 0.02),
+  ];
+  const SILL = 2.035; // (where the roof sits on the walls)
+  const ROOF = [
+    [-0.966, 0.955, 2.14, 0.12],
+    [-0.93, 0.96, 2.163, 0.14],
+    [-0.86, 0.96, 2.175, 0.16],
+    [-0.1, 0.96, 2.18, 0.16],
+    [-0.04, 0.95, 2.15, 0.12],
+  ];
+  b.add(archShell(ROOF, SILL, 0.006), P);
+  // The front: the bulkhead, and the frame of the two windshields leaning on it.
+  b.span({ z0: -1.04, z1: -1.034, y0: 0.95, y1: 1.59, w: 1.9, mat: P });
+  const lean = Math.atan2(1.04 - 0.966, 2.14 - 1.58);
+  const front = prismGeoZ([[-0.95, 0], [0.95, 0], ...archLine(0.955, 0.565, 0.12, SILL - 1.58)], 0, 0.008, { holes: [-1, 1].map((k) => roundRect(k * 0.455, 0.275, 0.405, 0.235, 0.03)), bevel: 0.002 });
+  b.add(front, P, { y: 1.58, z: -1.04, rx: lean });
+  // The back wall with its window, the posts either side of the doors, the floor.
+  b.prismZ({ points: [[-0.95, 0.95], [0.95, 0.95], ...archLine(0.95, 2.15, 0.12, SILL)], holes: [roundRect(0, 1.85, 0.45, 0.13, 0.03)], z0: -0.046, z1: -0.04, mat: P, bevel: 0.002 });
+  for (const s of [-1, 1]) {
+    b.prismX({ points: [[-1.04, 0.95], [-0.9, 0.95], [-0.9, 1.6], [-0.86, SILL + 0.01], [-0.974, SILL + 0.01], [-1.04, 1.58]], x0: s * 0.948, x1: s * 0.954, mat: P, bevel: 0.002 });
+    b.span({ z0: -0.24, z1: -0.04, y0: 0.95, y1: SILL + 0.01, w: 0.006, x: s * 0.951, mat: P });
+    b.span({ z0: -0.9, z1: -0.24, y0: 0.94, y1: 0.99, w: 0.006, x: s * 0.951, mat: P });
+  }
+  b.span({ z0: -1.04, z1: -0.04, y0: 0.93, y1: 0.945, w: 1.9, mat: 'black' });
   const wsN = [0, Math.sin(9 * DEG), -Math.cos(9 * DEG)];
   for (const s of [-1, 1])
     b.quad({
       p: [
-        [s * 0.05, 1.62, -1.02],
-        [s * 0.86, 1.62, -1.02],
-        [s * 0.86, 2.0, -0.96],
-        [s * 0.05, 2.0, -0.96],
+        [s * 0.045, 1.61, -1.027],
+        [s * 0.865, 1.61, -1.027],
+        [s * 0.865, 2.095, -0.963],
+        [s * 0.045, 2.095, -0.963],
       ].map((p) => [p[0] + wsN[0] * 0.004, p[1] + wsN[1] * 0.004, p[2] + wsN[2] * 0.004]),
       t: 0.006,
       mat: 'glass',
     });
-  b.span({ z0: -0.04, z1: -0.03, y0: 1.72, y1: 1.98, w: 0.9, mat: 'glass' }); // rear window
+  b.span({ z0: -0.048, z1: -0.044, y0: 1.71, y1: 1.99, w: 0.92, mat: 'glass' }); // rear window
   // Doors (front-hinged) with windows.
   for (const s of [-1, 1]) {
     const name = `doorF${side(s)}`;
@@ -1742,19 +1792,17 @@ export function opel_blitz(b) {
         [-0.88, 2.05],
         [-0.92, 1.6],
       ],
-      holes: [roundRect(-0.56, 1.82, 0.28, 0.17, 0.03)],
+      holes: [roundRect(-0.555, 1.835, 0.28, 0.19, 0.03)],
       x0: s * 0.955,
       x1: s * 0.975,
       mat: P,
       bevel: 0.005,
     });
-    b.span({ z0: -0.84, z1: -0.28, y0: 1.65, y1: 1.99, w: 0.006, x: s * 0.963, mat: 'glass' });
+    b.span({ z0: -0.84, z1: -0.27, y0: 1.64, y1: 2.03, w: 0.006, x: s * 0.963, mat: 'glass' });
     b.box({ x: s * 0.985, y: 1.5, z: -0.3, w: 0.02, h: 0.03, d: 0.1, r: 0.006, mat: 'steel' });
     b.meta.hinges[name] = { axis: [0, 1, 0], open: s * 1.2 };
   }
   b.body();
-  // (The doorway behind each: dark, as the cab is one closed shell.)
-  for (const s of [-1, 1]) b.quad({ p: [[s * 0.9605, 1.02, -0.24], [s * 0.9605, 1.02, -0.89], [s * 0.9605, 2, -0.85], [s * 0.9605, 2, -0.24]], t: 0.001, mat: 'dark' });
   for (const s of [-1, 1]) b.cylAxis({ axis: 'x', x: s * 1.05, y: 1.95, z: -0.98, len: 0.16, r: 0.012, mat: 'black', seg: 8 }); // mirror arms
   steeringWheel(b, { hub: [-0.45, 1.72, -0.78], col: [0, 0.8, 0.6], r: 0.23, spokes: [0, Math.PI, -Math.PI / 2], columnLen: 0.9 });
   b.box({ x: 0, y: 1.25, z: -0.32, w: 1.7, h: 0.1, d: 0.45, r: 0.03, mat: 'leather' }); // bench seat
