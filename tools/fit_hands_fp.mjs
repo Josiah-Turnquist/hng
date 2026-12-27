@@ -22,7 +22,7 @@ import { handAngles, handFaults } from './hand_check.mjs';
 import { armIK, FITTED } from '../src/actors/soldierFP.js';
 import { ARMS, jobOf, workPoint, workPose } from '../src/weapons/viewmodel.js';
 import { weaponInfo } from '../src/actors/soldierArms.js';
-import { loadOf } from '../src/actors/soldierReload.js';
+import { loadOf, coverTurn } from '../src/actors/soldierReload.js';
 import { kindOf } from './pose_check.mjs';
 import { HOLDS_FP } from '../src/actors/handHoldsFP.js';
 import { CRANE } from '../src/weapons/models/rounds.js';
@@ -207,7 +207,9 @@ function fingerCost(f, [a1, a2], X, J) {
   // tight, which the thumb would have to go through on the way there.)
   const by = J.seen && f !== 'index' ? now0[FOUR[FOUR.indexOf(f) - 1]] : null;
   const even = J.seen ? 60 * over(a2, 1.35) + (by ? 40 * over(Math.abs(a1 + a2 - by[0] - by[1]), 0.35) : 0) : 0;
-  return even + 6 * over(t.deep, 1.2) + w * (1.3 * near2(t.gap) + 1.5 * t.off) + 6 * claw * claw + (1 - w) * 25 * (a1 - 0.45) ** 2;
+  // (A knob is pulled with bent fingers, not with a flat hand laid beside it.)
+  const bent = J.fist ? 90 * over(J.fist - a1 - a2, 0) : 0;
+  return bent + even + 6 * over(t.deep, 1.2) + w * (1.3 * near2(t.gap) + 1.5 * t.off) + 6 * claw * claw + (1 - w) * 25 * (a1 - 0.45) ** 2;
 }
 function line(name, [R1, R2]) {
   const J = HAND_JOINTS[name];
@@ -498,7 +500,15 @@ function fitWeapon(id) {
       J.hold = { index: 1, middle: 1, ring: 0.3, pinky: 0, thumb: 0.4, palm: 0 };
       const t = part === 'opRod' ? (meta.opRodThrow ?? throwD) : throwD;
       J.moves = part ? [0, 0.33, 0.67, 1].map((k) => [0, 0, t * k]) : [[0, 0, 0]];
-      ways = handleWays(A.chargingHandle.x < -0.01 ? -1 : 1, c);
+      const s = A.chargingHandle.x < -0.01 ? -1 : 1;
+      ways = handleWays(s, c);
+      if (meta.belt) {
+        // A machine gun's stiff bolt: the bent fingers hooked in front of its
+        // handle, the palm to him.
+        J.fist = 1.75;
+        J.hold.ring = 0;
+        ways = [way('hooked over it', s, [-0.5 * s, -0.5, 0.7], [-0.6 * s, -0.2, -0.8], CROOK, c), way('hooked beside it', s, [-0.8 * s, 0, 0.6], [-0.4 * s, 0.3, -0.9], CROOK, c), way('hooked under it', s, [-0.5 * s, 0.5, 0.7], [-0.6 * s, 0.3, -0.7], CROOK, c), way('hooked across', s, [-0.3 * s, -0.2, 0.9], [-1 * s, 0.1, -0.2], CROOK, c), ...ways];
+      }
     } else if (key === 'slide') {
       part = 'bolt';
       const b = boxOf(P.bolt);
@@ -564,13 +574,17 @@ function fitWeapon(id) {
     } else if (key === 'cover') {
       part = 'cover';
       const b = boxOf(P.cover);
-      const top = V(0.01, b.max.y - 0.006, b.max.z - 0.03);
-      const o = P.cover.position;
-      J.moves = [[0, 0, 0], ...[0.35, 0.7, 1.2].map((a) => ({ turn: a, c: Math.cos(a), s: Math.sin(a), y: o.y, z: o.z }))];
-      J.hold = { index: 1, middle: 1, ring: 0.8, pinky: 0.5, thumb: 0.6, palm: 0.3 };
+      const o = P.cover.position,
+        up = coverTurn(P.cover); // (hinged in front, or behind)
+      const top = V(0.01, b.max.y - 0.006, up < 0 ? b.max.z - 0.03 : b.min.z + 0.035);
+      J.moves = [[0, 0, 0], ...[0.35, 0.7, 1.2].map((a) => ({ turn: a, c: Math.cos(a), s: -up * Math.sin(a), y: o.y, z: o.z }))];
+      // (His fingers over it and bent down its far side, the thumb down the near one.)
+      J.fist = 1.3;
+      J.hold = { index: 1, middle: 1, ring: 0.8, pinky: 0.5, thumb: 0.8, palm: 0.5 };
       J.near = top;
       J.reach = 45;
-      ways = [way('over it', 1, [0, -1, 0], [-0.7, 0, -0.7], [-0.022, -0.1, 0], top), way('over it, across', 1, [-0.1, -1, 0], [-1, 0, -0.1], [-0.022, -0.1, 0], top), way('beside it', 1, [-0.8, -0.6, 0], [-0.3, 0, -1], [-0.022, -0.1, 0], top.clone().setX(b.max.x))];
+      const mid = top.clone().setY(b.max.y);
+      ways = [way('grasped across', 1, [0, -1, 0], [-1, 0, -0.25], PALM, mid), way('grasped across, slanting', 1, [0, -1, 0], [-0.8, 0, -0.6], PALM, mid), way('grasped, from the right', 1, [-0.4, -0.9, 0], [-0.9, 0.2, -0.4], PALM, mid.clone().setX(0.02)), way('over it', 1, [0, -1, 0], [-0.7, 0, -0.7], [-0.022, -0.1, 0], top), way('over it, across', 1, [-0.1, -1, 0], [-1, 0, -0.1], [-0.022, -0.1, 0], top), way('beside it', 1, [-0.8, -0.6, 0], [-0.3, 0, -1], [-0.022, -0.1, 0], top.clone().setX(b.max.x))];
     } else if (key === 'crane') {
       // The cylinder pushed out and in, from the left.
       part = 'cylinder';

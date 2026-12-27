@@ -15,7 +15,7 @@
 //    veneers of a laminated stock).
 import * as THREE from 'three';
 import { addMaterials } from '../../render/textures.js';
-import { addPatch, after } from '../../render/materialPatch.js';
+import { addPatch, after, before } from '../../render/materialPatch.js';
 
 const GLSL = {
   gunFinish: /* glsl */ `
@@ -332,13 +332,40 @@ const AFTER_NORMALS = /* glsl */ `
 `;
 
 // After the image-based light: GUN_ENV = (reflections, diffuse sky light) multipliers.
+// (The picture of the sky has haze as bright as the horizon all the way down:
+// what faces down reflects the ground, much darker.)
 const AFTER_IBL = /* glsl */ `
 #ifdef GUN_ENV
-  radiance *= GUN_ENV.x;
+  float gunUp = inverseTransformDirection(reflect(-geometryViewDir, geometryNormal), viewMatrix).y;
+  float gunSky = mix(GUN_GROUND, 1.0, smoothstep(-0.35, 0.1, gunUp));
+  radiance *= GUN_ENV.x * gunSky;
   iblIrradiance *= GUN_ENV.y;
   #ifdef USE_CLEARCOAT
-    clearcoatRadiance *= GUN_ENV.x;
+    clearcoatRadiance *= GUN_ENV.x * gunSky;
   #endif
+#endif
+`;
+
+// Looked along (the player's own gun, sighted over), a finish that is not a
+// polished mirror throws back only part of the sky: GUN_FLAT.
+const AFTER_MATERIAL = /* glsl */ `
+#ifdef GUN_FLAT
+  material.specularF90 = GUN_FLAT;
+  #ifdef USE_CLEARCOAT
+    material.clearcoatF90 = GUN_FLAT;
+  #endif
+#endif
+`;
+
+// The brightest a finish gets (GUN_SHEEN, in light): bluing and phosphate are dark
+// with a soft sheen, however low the sun is and however flat it is looked along.
+// Up to about half of it nothing changes; from there it levels off.
+const LAST = /* glsl */ `
+#ifdef GUN_SHEEN
+{
+  float gunL = dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722)) / GUN_SHEEN;
+  outgoingLight *= inversesqrt(1.0 + gunL * gunL);
+}
 #endif
 `;
 
@@ -367,7 +394,9 @@ function patchGun(mat, { kind = 0, edge = [180, 650], wear = 1, wood = null, pol
     shader.fragmentShader = after(shader.fragmentShader, '#include <common>', DECL);
     shader.fragmentShader = after(shader.fragmentShader, '#include <map_fragment>', AFTER_MAP);
     shader.fragmentShader = after(shader.fragmentShader, '#include <normal_fragment_maps>', AFTER_NORMALS);
+    shader.fragmentShader = after(shader.fragmentShader, '#include <lights_physical_fragment>', AFTER_MATERIAL);
     shader.fragmentShader = after(shader.fragmentShader, '#include <lights_fragment_maps>', AFTER_IBL);
+    shader.fragmentShader = before(shader.fragmentShader, '#include <opaque_fragment>', LAST);
   });
   return mat;
 }
@@ -382,6 +411,9 @@ const WOOD = {
   laminate: { laminate: true },
   handle: { pith: [-0.3, -0.04], runout: [-0.025, 0.04], rings: 190, late: 0.16, alongY: true },
 };
+
+// How bright the steel of the player's own gun gets (GUN_SHEEN).
+const SHEEN = { steel: 0.065, bright: 0.32, paint: 0.6 };
 
 // Average linear colors for the flat-colored far LOD (one vertex-colored material).
 const LOW = {
@@ -426,9 +458,9 @@ const LOW = {
 // Standard gun materials from the texture library. size = texture size in pixels.
 // Every material carries userData.texWorld (meters per texture tile, for UVs) and
 // userData.lowColor (for the far LOD). firstPerson: the player's own gun, seen up
-// close: the woods get the sheen of their oil or shellac finish and the steel a
-// thin film of oil (clear coats that catch the light along edges and curves), and
-// the edges show more wear.
+// close: the woods get the sheen of their oil or shellac finish (a clear coat that
+// catches the light along edges and curves), the edges show more wear, and no
+// steel shines whiter than its finish does (SHEEN).
 export function makeGunMaterials(textures, { size = 512, firstPerson = false } = {}) {
   const fp = firstPerson;
   const Coat = fp ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
@@ -454,9 +486,8 @@ export function makeGunMaterials(textures, { size = 512, firstPerson = false } =
     m.onBeforeRender = () => m.paintNow?.();
     return m;
   };
-  const oil = fp ? { clearcoat: 0.1, clearcoatRoughness: 0.3 } : {};
   const finish = fp ? { clearcoat: 0.5, clearcoatRoughness: 0.3 } : {};
-  const steel = (p, kind = 0) => patchGun(std(p, oil, Coat), { kind, edge: fp ? [200, 760] : [260, 900], wear: fp ? 1 : 0.75, polish: fp ? 0.75 : 0 });
+  const steel = (p, kind = 0) => patchGun(std(p), { kind, edge: fp ? [200, 760] : [260, 900], wear: fp ? 1 : 0.75, polish: fp ? 0.75 : 0 });
   const wood = (p, w) => patchGun(std(p, finish, Coat), { kind: 2, wood: WOOD[w], edge: [160, 620], wear: fp ? 0.7 : 0.55 });
   const plastic = (p, extra) => patchGun(std(p, extra), { kind: 2, edge: [160, 600], wear: 0.6 });
   const mats = {
@@ -525,7 +556,13 @@ export function makeGunMaterials(textures, { size = 512, firstPerson = false } =
   for (const [k, m] of Object.entries(mats)) {
     // First person: the sky shows more strongly in the gun's surfaces (they are
     // seen from a hand's breadth, and the eye reads the shape from them).
-    if (fp && m.defines?.GUN_KIND !== undefined) m.defines.GUN_ENV = ['vec2(1.45, 1.2)', 'vec2(1.3, 1.15)', 'vec2(1.35, 1.2)'][m.defines.GUN_KIND];
+    if (fp && m.defines?.GUN_KIND !== undefined) {
+      m.defines.GUN_ENV = ['vec2(1.2, 1.2)', 'vec2(1.3, 1.15)', 'vec2(1.35, 1.2)'][m.defines.GUN_KIND];
+      m.defines.GUN_GROUND = '0.3';
+      m.defines.GUN_FLAT = ['0.3', '0.6', '0.4'][m.defines.GUN_KIND];
+      const top = k === 'steelBright' ? SHEEN.bright : m.defines.GUN_KIND === 0 ? SHEEN.steel : m.defines.GUN_KIND === 1 ? SHEEN.paint : 0;
+      if (top) m.defines.GUN_SHEEN = `${top}`;
+    }
     if (m.userData.texWorld === undefined) m.userData.texWorld = 0.3;
     m.userData.lowColor = LOW[k] || LOW[m.userData.perforated ? 'steel' : 'black'] || [0.05, 0.05, 0.05];
     m.name = `gun:${k}`;

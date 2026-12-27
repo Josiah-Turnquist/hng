@@ -84,8 +84,9 @@ function outdoors(m) {
 }
 
 // What shows on a soldier of what he carries now (soldierKit.js carryOf): his
-// loadout, less the grenades once the last is thrown.
-const carried = (s) => carryOf((s.weapons || []).map((w) => (w && !(w.def.type === 'grenade' && w.loaded <= 0) ? w.def : null)));
+// loadout, less the grenades once the last is thrown or is in his hand to be thrown.
+const left = (s, w) => w.loaded + (w.spareMags?.length || 0) - (throws(s) || s.weapon === w ? 1 : 0);
+export const carried = (s) => carryOf((s.weapons || []).map((w) => (w && !(w.def.type === 'grenade' && left(s, w) <= 0) ? w.def : null)));
 // How a soldier looks: the player like his soldier on the Heroes screen (face and uniform).
 function lookOf(game, s) {
   const look = s.look ?? (s.isPlayer ? game.opts?.soldier : null);
@@ -325,6 +326,8 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   if (hidden && s.alive) return mount.forget();
   // The gear on him follows what he carries: looked at twice a second (a
   // thrown grenade, a weapon picked up or put back at a crate).
+  const threw = throws(s);
+  if (threw !== s.view.threw) (s.view.threw = threw), (s.view.carryT = 0);
   if (s.alive && (s.view.carryT -= dt) <= 0) {
     s.view.carryT = 0.5;
     s.view.wood = underTrees(game, b.x, b.z);
@@ -480,6 +483,8 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   m.anim.steps = onFoot && !s.isPlayer && !!s.view.under?.boxes.length;
   if (m.arms) m.arms.near = lod === 0; // (the clip or round in his hand is only shown that near)
   m.update(dt, st);
+  // (The flash of a shot he has just fired, at the muzzle as it is now.)
+  if (!v && s.view.recoil > 0.5 && game.effects?.flashes?.length) game.effects.flashAt(s, m.eyeWorld, m.muzzleWorld, m.aimDir);
   if (!hidden) footShade(game.world).add(v ? null : s, d);
   // His gun was dropped (it lies on the ground as a pickup): not in the dead hands.
   if (!s.alive && s.gunDropped && m.gun) m.gun.visible = false;

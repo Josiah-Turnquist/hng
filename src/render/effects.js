@@ -401,6 +401,7 @@ export class Effects {
     // during play; only the effects setting changes it).
     this.lights = [];
     this.lightIndex = 0;
+    this.flashes = []; // (of the last few hundredths of a second: flashAt)
     this.setQuality(quality);
   }
 
@@ -528,14 +529,46 @@ export class Effects {
     // The flash, seen by everyone but the shooter (whose own gun draws its flash).
     const near = (x - this.camPos.x) ** 2 + (y - this.camPos.y) ** 2 + (z - this.camPos.z) ** 2 < 2.5 * 2.5;
     if (!near) {
-      const s = 0.7 + big * 0.5;
-      this.spawn('muzzleFlash', x + dx * 0.06, y + dy * 0.06, z + dz * 0.06, { count: 1, dir: [dx * 2, dy * 2, dz * 2], spread: 0, scale: s });
-      this.spawn('muzzleFlash', x + dx * 0.18 * s, y + dy * 0.18 * s, z + dz * 0.18 * s, { count: 1, dir: [dx * 3, dy * 3, dz * 3], spread: 0, scale: s * 0.7 });
+      const s = 0.7 + big * 0.5,
+        n = this.add.list.length;
+      this.spawn('muzzleFlash', x + dx * 0.03, y + dy * 0.03, z + dz * 0.03, { count: 1, dir: [dx * 2, dy * 2, dz * 2], spread: 0, scale: s });
+      this.spawn('muzzleFlash', x + dx * 0.11 * s, y + dy * 0.11 * s, z + dz * 0.11 * s, { count: 1, dir: [dx * 3, dy * 3, dz * 3], spread: 0, scale: s * 0.7 });
+      this.flashes.push({ stars: this.add.list.slice(n), at: [0.03, 0.11 * s], x, y, z, t: 0, who: null });
     }
     // A muzzle flash lasts a few thousandths of a second: in daylight it lights
     // almost nothing round it, in a dark room it lights the walls. (Brighter or
     // longer, every shot made the soldiers and vehicles near it flash.)
     this.flashLight(x, y, z, 1.1 * big, 3 + 1.5 * big, 0.03);
+  }
+
+  // A soldier's shot is flashed where the game had his muzzle when he fired, and
+  // online beside his eye. The gun a picture shows has moved since: with a gun
+  // he brings up from the hip as he fires, by up to half a metre. So while the
+  // flash lasts it is kept at the muzzle that is drawn (soldierView.js: who has
+  // just fired, eye: about where his shot starts, muzzle and dir: his gun's).
+  flashAt(who, eye, muzzle, dir) {
+    let mine = null,
+      best = 1.6 * 1.6;
+    for (const f of this.flashes) {
+      if (f.who === who) this._moveFlash(f, muzzle, dir);
+      else if (!f.who) {
+        const d = Math.min((f.x - eye.x) ** 2 + (f.y - eye.y) ** 2 + (f.z - eye.z) ** 2, (f.x - muzzle.x) ** 2 + (f.y - muzzle.y) ** 2 + (f.z - muzzle.z) ** 2);
+        if (d < best) (best = d), (mine = f);
+      }
+    }
+    if (!mine) return;
+    mine.who = who;
+    this._moveFlash(mine, muzzle, dir);
+  }
+  _moveFlash(f, m, d) {
+    for (let i = 0; i < f.stars.length; i++) {
+      const p = f.stars[i],
+        k = f.at[i];
+      p.x = m.x + d.x * k;
+      p.y = m.y + d.y * k;
+      p.z = m.z + d.z * k;
+      p.vx = p.vy = p.vz = 0;
+    }
   }
 
   explosion(x, y, z, size = 1) {
@@ -736,6 +769,8 @@ export class Effects {
     this.camPos.copy(camPos);
     this.alpha.update(dt, camPos);
     this.add.update(dt, camPos);
+    // (One nobody claimed in its first picture stays where it was put.)
+    if (this.flashes.length) this.flashes = this.flashes.filter((f) => f.who && (f.t += dt) < 0.05);
     for (const l of this.lights) {
       if (l.userData.t > 0) {
         l.userData.t -= dt;

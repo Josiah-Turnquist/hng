@@ -714,6 +714,9 @@ export class PlayerController {
       // wrench turning (kits.js).
       kitUse: s.action === 'kit' && s.kitUse ? { self: s.kitUse.target === s, t: s.actionT, dur: s.kitUse.dur } : null,
       repairing: s.action === 'repair',
+      // Seeing to his own wound with a bandage or his first aid packet
+      // (soldier.js, which times it).
+      dressing: s.action === 'bandage' || s.action === 'firstaid' ? { t: s.actionT, dur: (s.action === 'bandage' ? 3.2 : 4.5) * badgeValue(s, 'firstAid', 1) } : null,
       // (An empty gun's bolt is drawn held back.)
       boltLocked: !!w?.boltLocked,
     });

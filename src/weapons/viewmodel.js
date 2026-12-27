@@ -17,6 +17,8 @@ import { looseFor, looseJob, craneOut, CRANE } from './models/rounds.js';
 import { Sighting } from './sighting.js';
 import { damp, clamp, approach } from '../core/math.js';
 import { FirstPersonArms } from '../actors/soldierFP.js';
+import { coverTurn, COVER } from '../actors/soldierReload.js';
+import { Dressing, DRESS, DRESS_ARM, DRESS_CURL } from '../actors/dressingFP.js';
 import { WINDUP, SWING, FOLLOW } from '../game/throwing.js';
 
 const _v = new THREE.Vector3();
@@ -128,6 +130,7 @@ export const AT_WORK = {
   shell: { at: [0.1, -0.14, -0.48], turn: [0.16, 0.3, 0.12] },
   loadBolt: { at: [0.105, -0.12, -0.44], turn: [0.16, 0.3, 0.12] },
 };
+const LOWER = 0.06; // to let the shooting hand down out of the picture as he aims (s)
 const WORK_TIME = 0.17; // to bring it there, and back (s)
 // Where he takes what he puts in from, in camera space: his pouch, and just
 // below the picture (the next of a handful of rounds); a rocket, further off.
@@ -710,7 +713,7 @@ export class ViewModel {
     hipQ = hipQ.clone();
     hipPos = hipPos.clone();
     poseGun(hip, false);
-    this.gun.root.visible = !(th?.phase === 'follow' || (this.kind === 'grenade' && ctx.empty));
+    this.gun.root.visible = !(th?.phase === 'follow' || (this.kind === 'grenade' && ctx.empty) || this.away >= 1);
 
     // Reload / bolt motions tilt the gun to show the action.
     const act = this.action;
@@ -772,6 +775,23 @@ export class ViewModel {
       drawnQ.copy(finalQ);
     }
     this._atWork(dt, act, a, drawnP, drawnQ);
+    // Seeing to his own wound: the gun goes down out of the picture, and is back
+    // up as he is done. (If he aims, fires, loads or takes another weapon before
+    // that, it is up again, and stays up.)
+    const D = ctx.dressing;
+    if (!D) this.dressOff = false;
+    else if (ctx.aiming || act || this.flashT > 0 || this.swap < 1 || ctx.sprinting || th || ml || ctx.kitUse) this.dressOff = true;
+    const dressed = D && !this.dressOff ? D : null;
+    const dk = dressed ? Math.min(1, D.dur / 3.2) : 1;
+    const gunDown = !!dressed && D.t < D.dur - DRESS.back * dk;
+    this.dressT = dressed ? D.t : null;
+    this.dressDur = dressed ? D.dur : 0;
+    this.away = approach(this.away || 0, gunDown ? 1 : 0, dt / ((gunDown ? DRESS.down : DRESS.back) * dk));
+    if (this.away > 0) {
+      const k = this.away * this.away * (3 - 2 * this.away);
+      drawnP.y -= 0.42 * k;
+      drawnQ.premultiply(_q2.setFromEuler(_e.set(-0.35 * k, 0, 0)));
+    }
     if (ctx.onGround) {
       if (this.air > 0.2) this.dip.v -= Math.min(0.9, 0.35 + this.air * 0.7);
       this.air = 0;
@@ -817,7 +837,7 @@ export class ViewModel {
     }
 
     const old = this._putAway(cam, dt);
-    if (!old) this._updateArms(cam, gunRoot, dt);
+    if (!this._dress(cam, dt) && !old) this._updateArms(cam, gunRoot, dt);
 
     // Lighting: match the world sun; dim it in shade or indoors.
     if (ctx.sunDir) {
@@ -881,6 +901,42 @@ export class ViewModel {
     r.visible = true;
     this.gun.root.visible = false;
     this._updateArms(cam, r, dt, old);
+    return true;
+  }
+
+  // Both hands at the bandage while the gun is down (actors/dressingFP.js). True
+  // while they are.
+  _dress(cam, dt) {
+    const on = this.away >= 1 && this.dressT !== null;
+    if (on !== !!this.dressing_) {
+      this.dressing_ = on;
+      // (Out of the picture the hands go from the one to the other at once.)
+      this.fpArmsGun = null;
+      if (!on) this.dressing.root.visible = false;
+      else if (!this.dressing) this.root.add((this.dressing = new Dressing()).root);
+    }
+    if (!on) return false;
+    const W = this.dressing,
+      arms = this.fpArms;
+    if (this.fpArmsGun !== W) {
+      arms.setWeapon(null);
+      this.fpArmsGun = W;
+      W.fit(arms.mesh);
+    }
+    arms.eye = cam;
+    W.pose(this.dressT, this.dressDur);
+    const G = (this._gunXf ||= { q: new THREE.Quaternion(), p: new THREE.Vector3() });
+    G.q.copy(cam.quaternion);
+    G.p.copy(cam.position);
+    for (const side of [-1, 1]) {
+      const H = W.hand[side],
+        T = (this._freeXf ||= { q: new THREE.Quaternion(), p: new THREE.Vector3() });
+      T.q.copy(cam.quaternion).multiply(H.q);
+      T.p.copy(H.p).applyQuaternion(cam.quaternion).add(cam.position);
+      const { shoulder, pole } = DRESS_ARM[side];
+      arms.place(side, shoulder.clone().applyQuaternion(cam.quaternion).add(cam.position), G, { mode: 'free', hand: T, pole: pole.clone().applyQuaternion(cam.quaternion), curl: DRESS_CURL[side] }, dt);
+    }
+    W.draw(cam, arms.bones);
     return true;
   }
 
@@ -1000,7 +1056,7 @@ export class ViewModel {
       else if (n === 'magOut' || n === 'magIn') open = 1;
       else if (n === 'coverClose') open = 1 - then(reach, 0.95);
       this.partCover = approach(this.partCover || 0, open, dt / 0.12);
-      parts.cover.rotateX(-this.partCover * 1.2);
+      parts.cover.rotateX(coverTurn(parts.cover) * COVER * this.partCover);
     }
   }
 
@@ -1099,6 +1155,13 @@ export class ViewModel {
     // The shooting finger lies along the frame until he aims or fires.
     this.fired = this.flashT > 0 ? 0.6 : Math.max(0, (this.fired || 0) - dt);
     const trigger = Math.max(this.aim, this.fired > 0 ? 1 : 0);
+    // (With a stock at his cheek the shooting hand is right under his eye: it and
+    // that arm are down out of what he looks at, not a wall of sleeve across it.)
+    // (Up again at once after a shot where the bolt has to be worked.)
+    const next = this.fired > 0 && anchors.boltHandle && !anchors.chargingHandle;
+    const want = old || next || act || !anchors.shoulder || kind === 'launcher' ? 0 : smooth(clamp((this.aim * (1 - this.sprint) * (1 - this.blocked) - 0.5) / 0.5, 0, 1)) * (1 - this.workK);
+    // (Up at once; down in its own time, from the bolt say.)
+    const low = (this.lowK = Math.min(want, (this.lowK || 0) + dt / LOWER));
     for (const sgn of [1, -1]) {
       const S = shoulder(sgn);
       let [pr, pu, pf = 0] = set(sgn).pole;
@@ -1111,7 +1174,7 @@ export class ViewModel {
       else if (sgn > 0 && th?.phase === 'follow') arms.place(sgn, S, G, { mode: 'grip', open: true, pole, curl: [0.2, 0.15, 0.25] }, dt); // let go: hand open
       // (The right index round a handle too, where there is no trigger: a
       // close-combat weapon, a kit or the wrench in the fist.)
-      else arms.place(sgn, S, G, { mode: 'grip', pole, curl: sgn > 0 ? (melee ? [1, 1, 0.85] : oneHand ? [1, 0.95, 0.7] : [1, 0.55, 0.82]) : [0.95, 0.9, 0.45], trigger, withMag: true }, dt);
+      else arms.place(sgn, S, G, { mode: 'grip', pole, curl: sgn > 0 ? (melee ? [1, 1, 0.85] : oneHand ? [1, 0.95, 0.7] : [1, 0.55, 0.82]) : [0.95, 0.9, 0.45], trigger, withMag: true, low: sgn > 0 ? low : 0 }, dt);
     }
   }
 }

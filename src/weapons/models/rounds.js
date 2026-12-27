@@ -129,8 +129,10 @@ export function looseFor(def, gun, mats, { lod = 0 } = {}) {
     L.steps.gateOpen = [[1, 'gate']];
     L.steps.round = 'gate';
     const off = V(0.022, 0.004, 0.055);
-    L.keys.gate = [[0, off], [0.33, 'near'], [0.37, 'near'], [0.68, off], [0.76, V(0.008, 0, 0.044)], [0.9, V(0, 0, 0.004)], [0.92, V(0, 0, 0.004)], [1, off]];
-    L.from.gate = 0.35;
+    // (Held up beside the hammer, where he sees it, before it goes in.)
+    const seen = V(0.036, 0.03, 0.062);
+    L.keys.gate = [[0, off], [0.29, 'near'], [0.32, 'near'], [0.54, seen], [0.6, seen], [0.74, V(0.008, 0, 0.044)], [0.9, V(0, 0, 0.004)], [0.92, V(0, 0, 0.004)], [1, off]];
+    L.from.gate = 0.31;
     L.left = 0.9;
     L.moves.gate = [off, V(0.008, 0, 0.044), V(0.003, 0, 0.02), V(0, 0, 0.004)];
     L.at.gate = V(x, y, z - 0.002);
@@ -191,8 +193,8 @@ export function looseFor(def, gun, mats, { lod = 0 } = {}) {
     L.steps.load = [[0.56, 'shell'], [0.88, 'loadBolt']];
     const off = V(0.07, 0.045, 0.02),
       on = V(0.012, 0.014, 0);
-    L.keys.shell = [[0, 'pouch'], [0.2, 'pouch'], [0.38, off], [0.48, on], [0.5, on], [1, off]];
-    L.from.shell = 0.18;
+    L.keys.shell = [[0, 'pouch'], [0.15, 'pouch'], [0.31, off.clone().add(V(0.01, 0.02, 0))], [0.37, off], [0.48, on], [0.5, on], [1, off]];
+    L.from.shell = 0.14;
     L.left = 0.5;
     L.moves.shell = [off, on];
     L.at.shell = V(0, 0.004, z - 0.02);
@@ -250,7 +252,7 @@ export function looseFor(def, gun, mats, { lod = 0 } = {}) {
       if (u < L.left) I.round.position.add(L.off);
       else {
         // (Dropped into the breech, then taken forward by the bolt.)
-        const on = L.keys.shell[4][1];
+        const on = L.keys.shell[5][1];
         I.round.position.addScaledVector(on, 1 - span(u, L.left, L.left + 0.03));
         I.round.position.z -= 0.09 * span(u, 0.68, 0.76);
       }

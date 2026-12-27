@@ -219,9 +219,45 @@ export function loadOf(info) {
     if (rocket) info.rocketBox = info.boxOf('rocket');
     const f = feedOf(info);
     info.load = f ? LOADS[f](info) : null;
+    // (Not the Grease Gun's crank, low down beside its grip: no hand can follow that round.)
+    const knob = info.anchors.boltHandle;
+    if (FED.has(f) && info.straightPull && info.boltRest && knob?.x > 0.01 && knob.y > -0.02) drawAfter(info, info.load);
     if (info.load) info.load.feed = f;
   }
   return info.load;
+}
+// (Not one with a pan on top: his left forearm would be in it.)
+const FED = new Set(['box', 'drum', 'side', 'belt']);
+// A gun whose bolt is drawn by a handle on its right: once the left hand is
+// back on its grip it has the gun, and the shooting hand leaves its own, draws
+// the handle and goes back. The left hand's work is done that much sooner.
+const DRAW = 0.8; // (from here on, of the whole)
+function drawAfter(info, L) {
+  const k = DRAW / 0.98;
+  for (const K of L.path) K[0] = Math.min(DRAW, K[0] * k);
+  L.path[L.path.length - 1][0] = 1;
+  for (const c of L.carry) for (const i of [1, 2, 4, 5]) if (c[i] !== undefined) c[i] *= k;
+  for (const g of L.gone) (g[1] *= k), (g[2] *= k);
+  const open = L.openAt;
+  if (open) L.openAt = (t) => open(t / k);
+  const D = withBolt({ keep: -1, hold: L.hold, from: DRAW, openAt: L.openAt }, [[0, 0, 0], [0.88, 0, 0], [0.92, 0, 1], [0.945, 0, 0], [1, 0, 0]]);
+  // (As he takes any knob: the hand fitted to it for the own view comes from the
+  // player's shoulder, and brought another man's forearm into the gun.)
+  const knob = knobPlace(info, D, 1),
+    row = HOOK;
+  // (There and back round the side of the gun, his forearm clear of the stock;
+  // let go of as it flies forward, his hand stays back.)
+  const off = (t, x, y) => {
+    const H = knob(t),
+      out = xf();
+    out.q.copy(H.q);
+    out.p.copy(H.p).add(V(x, y, 0));
+    return out;
+  };
+  const near = off(DRAW, 0.065, -0.02),
+    left = off(0.92, 0.065, -0.02);
+  D.path = [[0, 'grip', null], [DRAW, 'grip', null], [0.855, near, OPEN, 1], [0.88, knob, row], [0.92, knob, row], [0.938, left, HALF, 1], [0.985, 'grip', null], [1, 'grip', null]];
+  L.then = D;
 }
 export function boltOf(info) {
   if (info.work === undefined) info.work = info.anchors.boltHandle && !info.straightPull ? boltWork(info) : null;
@@ -346,9 +382,12 @@ const LOADS = {
       }
     } else {
       // (Palm down over the action, the thumb on top of the rounds.)
-      const down = hand(1, V(0.004, open.y + 0.022, open.z + 0.01), V(-0.45, -0.1, -0.9), V(-0.15, -1, 0.1), 0.012),
-        over = moved(down, V(0.01, 0.06, 0));
-      L.path.push([0.57, over, PINCH], [0.66, down, PINCH], [0.695, over, OPEN, 1]);
+      const own = info.parts.clip && fittedHand(info, 'clip'); // (the Garand's, as it is fitted to it)
+      const down = own || hand(1, V(0.004, open.y + 0.022, open.z + 0.01), V(-0.45, -0.1, -0.9), V(-0.15, -1, 0.1), 0.012),
+        over = moved(down, V(0.01, 0.06, 0)),
+        row = own?.row || PINCH;
+      if (own) L.path[4][2] = row;
+      L.path.push([0.57, over, row], [0.66, down, row], [0.695, over, OPEN, 1]);
       if (info.parts.clip) {
         // (The Garand's: the clip goes in with the rounds and stays there.)
         L.carry = [['clip', 0.47, 0.66, down]];
@@ -449,12 +488,13 @@ const LOADS = {
     const o = [0];
     const openKs = [[0, 0], [0.1, 0], [0.2, 1], [0.72, 1], [0.82, 0], [1, 0]];
     L.openAt = (t) => along(openKs, t, o)[0];
-    // (By its back edge, from the left.)
+    // (By its free edge, from the left.)
     const c = cover.position.clone(),
-      edge = V(cb.min.x + 0.004, cb.max.y - 0.004, cb.max.z - 0.03);
+      up = coverTurn(cover),
+      edge = V(cb.min.x + 0.004, cb.max.y - 0.004, up < 0 ? cb.max.z - 0.03 : cb.min.z + 0.03);
     const K = hand(-1, edge, V(0.75, 0.25, -0.6), V(0.5, -0.8, 0.1), 0.01),
       lid = xf();
-    const at = (t) => turned(K, c, AX, -COVER * L.openAt(t), lid);
+    const at = (t) => turned(K, c, AX, up * COVER * L.openAt(t), lid);
     const m = box.getCenter(V(0, 0, 0));
     const H = onMag(info, hand(-1, V(box.min.x + 0.03, Math.max(box.min.y + 0.03, m.y - 0.04), m.z), V(0.25, 0.1, -0.96), V(0.9, 0.35, 0), 0.03), ROUND);
     const out = moved(H, V(-0.07, -0.02, 0)),
@@ -602,6 +642,21 @@ const LOADS = {
   },
 };
 export const COVER = 1.2; // how far a feed cover opens (rad)
+// Which way it turns to open: up, whichever end its hinge is at (the MG 42's in
+// front, the M1919's behind).
+export function coverTurn(cover) {
+  return (cover.userData.turn ??= (() => {
+    cover.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4().copy(cover.matrixWorld).invert(),
+      box = new THREE.Box3();
+    cover.traverse((o) => {
+      if (!o.isMesh) return;
+      o.geometry.computeBoundingBox();
+      box.union(new THREE.Box3().copy(o.geometry.boundingBox).applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld)));
+    });
+    return box.min.z + box.max.z < 0 ? 1 : -1;
+  })());
+}
 const CRANE = V(-0.036, -0.012, 0); // where a cylinder swung out to the side ends up (m)
 
 // ---------------------------------------------------------------------------
@@ -762,7 +817,7 @@ export function loadParts(info, L, t, G, H, W) {
     }
   }
   for (const [n, from, to] of L.gone || []) if (parts[n]) parts[n].visible = !(t >= from && t < to);
-  if (L.openAt && parts.cover) parts.cover.quaternion.multiply(qAxis(_q, AX, -COVER * L.openAt(t)));
+  if (L.openAt && parts.cover) parts.cover.quaternion.multiply(qAxis(_q, AX, coverTurn(parts.cover) * COVER * L.openAt(t)));
   if (parts.cylinder) {
     if (L.outAt) parts.cylinder.position.addScaledVector(CRANE, L.outAt(t));
     if (L.spinAt) parts.cylinder.quaternion.multiply(qAxis(_q, AZ, L.spinAt(t)));

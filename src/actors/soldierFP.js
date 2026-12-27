@@ -163,6 +163,12 @@ function cutArms(src, dst) {
   return dst;
 }
 
+// How far down a hand right under his eye goes (m).
+const UNDER = 0.16;
+const ramp = (x, a, b) => {
+  const u = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return u * u * (3 - 2 * u);
+};
 export class FirstPersonArms {
   constructor(textures, { faction = 'US', cls = 'infantry', seed = 1, role = 'rifle', variant, camo = null } = {}) {
     this.root = new THREE.Group();
@@ -381,7 +387,8 @@ export class FirstPersonArms {
   // 'point' | 'hidden', point (world, for 'point'), pole (world direction the
   // elbow bends toward), curl: [fingers, index, thumb], trigger: how far the
   // shooting finger is from the frame to the trigger (0..1), at: a name for
-  // what the hand is at (it goes over to a new thing in a moment, not at once) }.
+  // what the hand is at (it goes over to a new thing in a moment, not at once),
+  // low: how far it is let down below its hold, out of the picture (0 .. 1) }.
   // dt: the time since the last frame (s).
   place(side, shoulder, G, target, dt = 1) {
     const info = this.info;
@@ -407,6 +414,10 @@ export class FirstPersonArms {
       const mag = side < 0 && info.drum && target.withMag && info.magPart;
       if (mag) H.p.add(mag.position).sub(this.partRest[mag.name]?.p || mag.position);
       H.p.applyQuaternion(G.q).add(G.p);
+    } else if (target.mode === 'free') {
+      // (With no gun in it: where he is told, as it is.)
+      H.q.copy(target.hand.q);
+      H.p.copy(target.hand.p);
     } else if (target.mode === 'work') {
       H.q.copy(G.q).multiply(target.hold.q);
       H.p.copy(target.hold.p).applyQuaternion(G.q).add(G.p);
@@ -419,6 +430,9 @@ export class FirstPersonArms {
       else H.q.copy(G.q);
       H.p.copy(target.point).sub(_v.set(side * -0.02, -0.11, -0.025).applyQuaternion(H.q));
     }
+    // (Down out of the picture with it: opened and off to its side first, clear of the stock.)
+    const low = this.eye && target.low ? target.low : 0;
+    if (low) H.p.add(_v.set(side * 0.08 * ramp(low, 0.05, 0.5), -UNDER * ramp(low, 0.35, 1), 0).applyQuaternion(this.eye.quaternion));
     // From one thing to the next in a moment: from where it was on the gun.
     if (info && G && this.now) {
       const on = target.on || G; // (the gun itself, where G is turned for the hand's sake)
@@ -438,14 +452,17 @@ export class FirstPersonArms {
         N.trig = side > 0 && N.was === 'grip';
         N.late = wide ? (round(at) ? 1 : -1) : 0;
         // (Round the tail of a rocket too, to get behind it.)
-        N.out = wide || at === 'rocketPush' || N.was === 'rocketPush' ? 0.12 : Math.min(0.08, far * SWING_OUT);
+        N.out = wide || at === 'rocketPush' || N.was === 'rocketPush' ? 0.125 : Math.min(0.08, far * SWING_OUT);
         // (Over the top of the gun, or under it.)
         const over = OVER.has(at) || OVER.has(N.was) || (wide && this.magOnTop);
         if (over) N.out *= 1.6;
         // (As long as the whole way takes, out and in with it.)
         N.T = Math.min(MOVE[1], Math.max(MOVE[0], N.T, (far + N.out) / PACE));
+        // (Up from where it was let down, as straight and as fast as it can.)
+        if (N.low > 0.5) (N.T = MOVE[0] / 2), (N.out = 0);
         N.was = at;
       }
+      N.low = low;
       N.t = Math.min(1, N.t + dt / N.T);
       if (N.t < 1) {
         // (Out from what it held first, or in to what it goes to last.)
@@ -519,10 +536,10 @@ export class FirstPersonArms {
     const N = this.now?.[side];
     const moving = N && N.t < 1 ? Math.sin(Math.PI * N.t) ** (N.trig ? 0.5 : 0.6) : 0;
     const c = target.curl || [1, 0.55, 0.8];
-    const row = target.open ? null : own ? own.row : target.mode === 'work' ? target.hold.row : !info?.fit || info.kind === 'grenade' ? null : side > 0 ? this.rowR : fore ? this.rowL : info.fit.V;
+    const row = target.open || target.mode === 'free' ? null : own ? own.row : target.mode === 'work' ? target.hold.row : !info?.fit || info.kind === 'grenade' ? null : side > 0 ? this.rowR : fore ? this.rowL : info.fit.V;
     if (side > 0) this.onTrigger += ((target.trigger || 0) - this.onTrigger) * (1 - Math.exp(-18 * dt));
     // (On its way from one thing to the next a hand opens a little.)
-    const w = row && target.mode !== 'point' ? 1 - 0.6 * moving : 0;
+    const w = row && target.mode !== 'point' ? (1 - 0.6 * moving) * (1 - 0.9 * ramp(low, 0, 0.3)) : 0;
     if (w > 0) {
       if (w < 1) poseHand(this.pose, side, 0.3, 0.25, 0.2);
       poseFitted(this.pose, side, row, target.mode === 'grip' && !own ? this.onTrigger : 0, w);
