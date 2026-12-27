@@ -27,7 +27,7 @@ import { StoredMesh, SoldierGeometry, colorAttribute } from './soldierStore.js';
 import { soldierMaterial, setSoldierWear, CELL } from './soldierMaterials.js';
 import { camoCell } from './soldierCamo.js';
 import { SoldierAnimator, clamp } from './soldierAnim.js';
-import { SoldierArms, weaponInfo, Xf } from './soldierArms.js';
+import { SoldierArms, weaponInfo, Xf, BACK_CELL, BACK_N, BACK_LOW } from './soldierArms.js';
 import { Ragdoll } from './soldierRagdoll.js';
 import { fillHitboxes, raycastHitboxes, rayCapsule, HITBOX_DEFS } from './soldierHitbox.js';
 
@@ -145,6 +145,8 @@ const _v = new THREE.Vector3(),
   _v2 = new THREE.Vector3(),
   _inv = new THREE.Matrix4();
 
+const BACKS = new Map();
+
 export class SoldierModel {
   // opts: seed (face, variant), lod (0 near, 1 middle, 2 far), cls (infantry |
   // recon | paratrooper | tanker), role (primary weapon: rifle | smg | mg |
@@ -188,6 +190,7 @@ export class SoldierModel {
 
     this.anim = new SoldierAnimator();
     this.arms = new SoldierArms(this.anim);
+    this.arms.backOf = () => this.backOf();
     this.ragdoll = new Ragdoll();
     this.pose = this.anim.pose;
     this.mp = this.anim.mp;
@@ -310,6 +313,38 @@ export class SoldierModel {
     return { meshes: ms.length, triangles: ms.reduce((n, m) => n + m.geometry.index.count / 3, 0) };
   }
 
+  // How far back what he has on his back goes: for places BACK_CELL apart over
+  // his chest, spine and hips as he is built (m; for the gun slung over it:
+  // soldierArms.js _sling). Once for each outfit.
+  backOf() {
+    const l = [1, 0, 2].find((k) => this.meshes[k].length),
+      key = this._worn[l];
+    let map = BACKS.get(key);
+    if (map) return map;
+    BACKS.set(key, (map = new Float32Array(BACK_N * BACK_N).fill(-9)));
+    for (const mesh of this.meshes[l]) {
+      const { position: P, skinIndex: I } = mesh.geometry.attributes,
+        T = mesh.geometry.index;
+      for (let t = 0; t < T.count; t += 3) {
+        const a = T.getX(t), b = T.getX(t + 1), c = T.getX(t + 2),
+          bone = I.getX(a);
+        if (bone > B.chest) continue;
+        const za = P.getZ(a), zb = P.getZ(b), zc = P.getZ(c);
+        if (Math.max(za, zb, zc) < 0) continue;
+        for (let i = 0; i <= 4; i++)
+          for (let j = 0; j <= 4 - i; j++) {
+            const u = i / 4, v = j / 4, w = 1 - u - v;
+            const x = Math.round((P.getX(a) * u + P.getX(b) * v + P.getX(c) * w) / BACK_CELL + BACK_N / 2),
+              y = Math.round((P.getY(a) * u + P.getY(b) * v + P.getY(c) * w - BACK_LOW) / BACK_CELL);
+            if (x < 0 || y < 0 || x >= BACK_N || y >= BACK_N) continue;
+            const k = y * BACK_N + x;
+            map[k] = Math.max(map[k], za * u + zb * v + zc * w);
+          }
+      }
+    }
+    return map;
+  }
+
   // Terrain height function groundAt(x, z) -> y (world). Used for foot placement
   // and for the ragdoll to settle on.
   // What stands round him (soldierRoom.js Room), for his gun to stay out of; none
@@ -348,7 +383,8 @@ export class SoldierModel {
   //   action null | 'reload' | 'bolt' | 'throw' | 'bandage' | 'use' | 'melee', actionT (0..1),
   //   meleeStyle 'stab' | 'swing' and meleeHit (the actionT where a blow lands),
   //   alive, deathT (s since death), hitDir {x, z} (world direction the killing shot
-  //   travelled; the body is pushed along it), seated (the root is then the seat point
+  //   travelled; the body is pushed along it), walls and fallen (dead: the boxes round
+  //   him and the models of dead men by him that he keeps out of), seated (the root is then the seat point
   //   under the buttocks; feet rest 0.42 m below it), ride (a rider pose from a
   //   bicycle's or motorcycle's riderPose(seat, out): the root is then at ride.hip and
   //   the yaw is ride.yaw; hands and feet reach the grips, pedals or footboards).
@@ -371,6 +407,7 @@ export class SoldierModel {
     if (!alive) {
       if (!this.ragdoll.active) this._startRagdoll(s);
       this.arms.fall();
+      if (!this.ragdoll.asleep) this._others(s.fallen);
       const steps = this._pending || 0;
       this._pending = 0;
       if (steps > 0) for (let i = 0; i < steps; i++) this.ragdoll.update(1 / 60, this._groundModel, 1);
@@ -414,6 +451,28 @@ export class SoldierModel {
     this.flinch?.lay(this, dt, s); // (hit a moment ago: soldierFlinch.js, on the drawn bones only)
   }
 
+  // The dead men (their models) he may come to lie on or against, by their hit
+  // zones in his own space.
+  _others(fallen) {
+    const men = this.ragdoll.men;
+    if (!fallen?.length) return void (men.length = 0);
+    for (let i = men.length; i--; ) if (!fallen.includes(men[i].of)) men.splice(i, 1);
+    for (const of of fallen) {
+      let m = men.find((x) => x.of === of);
+      if (m?.still) continue;
+      if (!m) men.push((m = { of, zones: [], still: false }));
+      m.still = of.ragdoll.asleep;
+      of.getHitboxes(m.zones);
+      const to = _inv.copy(this.root.matrixWorld).invert();
+      for (const z of m.zones) {
+        _v.set(z.ax, z.ay, z.az).applyMatrix4(to);
+        (z.ax = _v.x), (z.ay = _v.y), (z.az = _v.z);
+        _v.set(z.bx, z.by, z.bz).applyMatrix4(to);
+        (z.bx = _v.x), (z.by = _v.y), (z.bz = _v.z);
+      }
+    }
+  }
+
   _startRagdoll(s) {
     // Body velocity in model space (local velocities are relative to the facing).
     const vel = _v.set(s.localVelX || 0, 0, s.localVelZ || 0);
@@ -441,6 +500,7 @@ export class SoldierModel {
       const a = info.anchors;
       pts = [a.shoulder ? a.shoulder.clone() : a.gripR.clone().add(new THREE.Vector3(0, 0, 0.1)), a.muzzle.clone(), a.gripR.clone().add(new THREE.Vector3(0, 0.07, 0))];
     }
+    this.ragdoll.setSolids(s.walls || [], this.root.matrixWorld, this.mp.p[B.spine]);
     this.ragdoll.start(this.mp, vel, push, gunXf, pts, (this.seed % 97) * 0.137);
     // A soldier who died before we started animating him: settle at once.
     const behind = clamp(s.deathT || 0, 0, 4);

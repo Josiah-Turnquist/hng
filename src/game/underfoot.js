@@ -6,12 +6,13 @@
 //
 //   const u = new Underfoot(world);
 //   u.near(x, y, z, dead, cars);      // each frame: where he is, his feet at y
+//   u.walls                            // round a dead man: what he can lie against
 //   u.at(x, z)                         // the height of what is under a place by him
 //
 // What is over his head is never under him: a floor counts when he could step up
 // on it from where he is (as his body does: actors/body.js _findGround), or where
 // the stairs he is on lead to it (stairs are ramps to the game).
-import { FLAG_SOLID } from '../physics/collision.js';
+import { FLAG_SOLID, FLAG_FOLIAGE } from '../physics/collision.js';
 
 const STEP = 0.45; // m: what his body steps up on (actors/body.js)
 const REACH = 1.4, // m: how far from his feet it is asked for
@@ -43,6 +44,7 @@ export class Underfoot {
     this.hf = world.hf;
     this.collision = world.collision;
     this.boxes = [];
+    this.walls = []; // round a dead man: what is solid there and not under him
     this.x = Infinity;
     this.y = this.z = this.age = 0;
     this.dead = this.cars = this.cellar = false;
@@ -51,7 +53,7 @@ export class Underfoot {
   near(x, y, z, dead = false, cars = false) {
     if (this.age-- > 0 && dead === this.dead && cars === this.cars && Math.abs(y - this.y) < 0.1 && (x - this.x) ** 2 + (z - this.z) ** 2 < KEEP * KEEP) return;
     Object.assign(this, { x, y, z, dead, cars, age: AGE });
-    this.boxes.length = 0;
+    this.boxes.length = this.walls.length = 0;
     if (!this.collision) return;
     this.cellar = this.hf.getHeight(x, z) > y + STEP;
     const r = (dead ? REACH_DEAD : REACH) + KEEP;
@@ -69,6 +71,7 @@ export class Underfoot {
       level = Math.max(level, Math.min(b.maxY, y + r) + 0.05);
     }
     for (const b of list) if (b.ay[1] > 0.995 && b.maxY <= level && !(b.owner?.body && !cars)) this.boxes.push(b);
+    if (dead) for (const b of list) if (!b.owner?.body && !(b.flags & FLAG_FOLIAGE) && b.enabled !== false && !this.boxes.includes(b)) this.walls.push(b);
     _list.length = 0;
   }
 

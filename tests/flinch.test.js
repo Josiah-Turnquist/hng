@@ -10,6 +10,7 @@ import { man, STATES, wrist, bendAt, WRIST, ELBOW, TWIST } from '../tools/pose_c
 import { flinch, FLINCH_TIME } from '../src/actors/soldierFlinch.js';
 import { hitCode, struck, watchHits } from '../src/net/doing.js';
 import { B, BODY_BONES, ModelPose } from '../src/actors/soldierRig.js';
+import { Ride } from '../tools/seatScene.mjs';
 
 const BASE = { stance: 0, stanceBlend: 0, speed: 0, localVelX: 0, localVelZ: 0, sprinting: false, onGround: true, yaw: 0.7, aimPitch: 0, aimYawOffset: 0, aiming: false, lean: 0, recoil: 0, action: null, actionT: 0, alive: true, deathT: 0, seated: false };
 const POSES = { ...Object.fromEntries(['stand', 'stand aim', 'stand run', 'stand aim down 60', 'crouch', 'crouch aim', 'lie', 'lie aim', 'lie crawl'].map((n) => [n, STATES[n]])), 'at the wheel': { seated: true, action: 'use', actionT: 0 }, 'in a seat': { seated: true }, 'half way down': { stance: 2, stanceBlend: 1.5 } };
@@ -109,6 +110,33 @@ test('hit again in the middle of it: on from there; killed: over', () => {
   assert.ok(see(m).p[B.head].distanceTo(at) < 1e-9);
   m.update(dt, { ...s, alive: false });
   assert.equal(m.flinch, null);
+});
+
+test('hit just before, as or after he gets out or off, his hands do not leap', () => {
+  // (In a seat they stay where they are, on his feet they go with his chest: from
+  // the one to the other in one frame they leapt 21 cm.)
+  for (const id of ['bicycle', 'm72_sidecar', 'wla', 'willys_mb'])
+    for (const at of [-3, 0, 2, 8])
+      for (const part of ['upperArmL', 'forearmR', 'chest']) {
+        const r = new Ride(id, [{ army: 'GE', gun: 'mp40' }]);
+        r.game.world.quality.soldierLodDistance = [0, 50]; // (at the plainest it is not drawn)
+        r.far.set(4, 52, 4);
+        const [s] = r.men,
+          m = s.model;
+        r.run(0.6);
+        for (let i = 0; i < 5; i++) r.draw(dt);
+        let was = null;
+        for (let i = -3; i < 30; i++) {
+          if (i === 0) r.v.exit(s);
+          if (i === at) flinch(m, struck(hitCode(0, 1, part)));
+          r.draw(dt);
+          const mp = see(m);
+          // (What the flinch alone moves them.)
+          const now = [B.handL, B.handR].map((b) => mp.p[b].clone().sub(m.mp.p[b]).applyQuaternion(m.root.quaternion));
+          if (was) now.forEach((p, h) => assert.ok(p.distanceTo(was[h]) < 0.075, `${id}, ${part} hit at ${at}, frame ${i}: a hand leaps ${(p.distanceTo(was[h]) * 100).toFixed(1)} cm`));
+          was = now;
+        }
+      }
 });
 
 test('who is noted as hit, where and which way', () => {

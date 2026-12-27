@@ -18,6 +18,7 @@ const _q = new THREE.Quaternion(),
   _ep2 = new THREE.Vector3(),
   _v3 = new THREE.Vector3(),
   _m = new THREE.Matrix4();
+const ROLL_MORE = 0.75; // how much further round the butt his left hand goes on a steep rise (rad)
 // (Scratch for turning the shooting hand round the grip.)
 const _bp = new THREE.Vector3(),
   _hAxis = new THREE.Vector3(),
@@ -201,7 +202,7 @@ export function weaponInfo(gun, kind, { fitted = true } = {}) {
     tHG.sub(_v.set(row[0], row[1], row[2]));
     if (fit.V) tLG.sub(_v.set(-fit.V[0], fit.V[1], fit.V[2]));
   }
-  const outline = anchors.shoulder && !pistolLike ? gunOutline(gun.root || gun, anchors, parts, meta) : boxOutline(gun.root || gun);
+  const outline = anchors.shoulder && !pistolLike ? gunOutline(gun.root || gun, anchors, parts, meta, kind) : boxOutline(gun.root || gun);
   const holds = supportHolds(anchors, leftGrip, foreRadius, parts, kind, meta);
   // How far ahead of the butt the support hand holds it at the nearest (m).
   const ahead = anchors.gripL && anchors.shoulder ? anchors.shoulder.z - anchors.gripL.z - (holds.hold ? (fit?.slide ?? holds.hold.slide) : 0) : 0;
@@ -381,7 +382,28 @@ function legEnds(legs) {
 // each, gun space). under: how far its magazine reaches below the bore, wide:
 // half as thick as it is there, z: how far ahead. foot: its bipod's hinge and
 // the end of its legs, seen from the side.
-function gunOutline(gun, an, parts, meta) {
+function slingLow(gun, sling) {
+  const low = new Map(),
+    v = new THREE.Vector3(),
+    M = new THREE.Matrix4();
+  sling?.traverse((o) => {
+    const P = o.geometry?.attributes.position;
+    if (!P) return;
+    M.identity();
+    for (let q = o; q && q !== gun; q = q.parent) {
+      q.updateMatrix();
+      M.premultiply(q.matrix);
+    }
+    for (let i = 0; i < P.count; i++) {
+      v.fromBufferAttribute(P, i).applyMatrix4(M);
+      const k = Math.round(v.z / 0.4);
+      if (v.y < -0.07 && !(low.get(k)?.[1] <= v.y)) low.set(k, v.toArray());
+    }
+  });
+  return [...low.values()].slice(0, 8);
+}
+const SHIELD = [[-0.26, 0.26, 0.015], [-0.26, 0.05, 0.015], [-0.26, -0.1, 0.015], [-0.1, 0.28, 0.015], [0.06, 0.26, 0.015]];
+function gunOutline(gun, an, parts, meta, kind) {
   const { shoulder: S, gripR: R, muzzle: M } = an;
   const at = [];
   const add = (x, y, z, r) => at.push(x, y, z, r);
@@ -391,7 +413,17 @@ function gunOutline(gun, an, parts, meta) {
   add(0, -0.01, 0, 0.032);
   add(0, -0.015, -0.14, 0.03);
   add(0, -0.015, Math.max(-0.32, M.z), 0.03);
-  if (meta.kind !== 'launcher') add(-0.015, -0.085, -0.17, 0.012); // (the sling under it)
+  // (The sling under it, where it hangs lowest.)
+  const hangs = slingLow(gun, parts.sling);
+  for (const [x, y, z] of hangs) add(x, y + 0.012, z, 0.012);
+  if (!hangs.length) add(-0.015, -0.085, -0.17, 0.012);
+  if (kind === 'launcher') {
+    // A launcher is a pipe from end to end, thicker than a gun,
+    const b = partBox(gun, true);
+    for (let z = 0.15; z < b.max.z; z += 0.26) add(0, 0, Math.min(z, b.max.z - 0.03), 0.055);
+    // and a Panzerschreck has a shield out to its left.
+    if (b.min.x < -0.2) for (const [x, y, r] of SHIELD) add(x, y, -0.02, r);
+  }
   let under = 0,
     wide = 0,
     left = 0,
@@ -793,6 +825,47 @@ function hasMoved(at, X, sh, pole, k) {
   return true;
 }
 
+// The map of what he has on his back (soldierModel.js backOf): how far apart its
+// places are (m), how many each way, and how high the lowest is.
+export const BACK_CELL = 0.02,
+  BACK_N = 48,
+  BACK_LOW = 0.75;
+const SOFT = 0.03, // m: a sling is pressed flat against him by so much,
+  GIVE = 0.008; // and so much of anything goes into his coat
+// How much further off his back a gun hangs for it to be on his pack and not in
+// it: G, the gun as it is slung, about the middle of his chest.
+function offBack(gun, G, back) {
+  const v = new THREE.Vector3(),
+    M = new THREE.Matrix4(),
+    at = new THREE.Matrix4().compose(G.p, G.q, new THREE.Vector3(1, 1, 1));
+  const { sling } = gun.userData?.parts || {},
+    chest = BIND[B.chest];
+  let most = 0;
+  const walk = (o, soft) => {
+    if (o.visible === false) return;
+    soft ||= o === sling || /sling/i.test(o.name);
+    const P = o.geometry?.attributes.position;
+    if (P) {
+      M.identity();
+      for (let q = o; q && q !== gun; q = q.parent) {
+        q.updateMatrix();
+        M.premultiply(q.matrix);
+      }
+      M.premultiply(at);
+      for (let i = 0; i < P.count; i++) {
+        v.fromBufferAttribute(P, i).applyMatrix4(M).add(chest);
+        const x = Math.round(v.x / BACK_CELL + BACK_N / 2),
+          y = Math.round((v.y - BACK_LOW) / BACK_CELL);
+        if (x < 0 || y < 0 || x >= BACK_N || y >= BACK_N) continue;
+        most = Math.max(most, back[y * BACK_N + x] - v.z - (soft ? SOFT : GIVE));
+      }
+    }
+    for (const c of o.children) walk(c, soft);
+  };
+  walk(gun, false);
+  return Math.min(most, 0.12);
+}
+
 export class SoldierArms {
   constructor(anim) {
     this.anim = anim;
@@ -817,6 +890,7 @@ export class SoldierArms {
     this.holdAl = 0;
     this._holdBest = { th: 0, al: 0 };
     this.frontK = 1; // 1: a machine gun held by its barrel jacket, 0: by the butt
+    this.rollMore = 0; // how much further round the butt (rad)
     this.tight = false; // no room for his hand under the butt
     this.offN = -1; // how the gun is moved clear of his body: when it is next worked out,
     this.offBody = new THREE.Vector3(); // where it is now
@@ -1534,9 +1608,17 @@ export class SoldierArms {
       PTS[i + 1] = yx * x + yy * y + yz * z;
       PTS[i + 2] = zx * x + zy * y + zz * z;
     }
+    // (And how far all of them reach, thick as they are: no other part of the gun can be in him.)
+    let lx = 9, ly = 9, lz = 9, hx = -9, hy = -9, hz = -9;
     for (let i = 0; i < BODY.length; i++) {
       const [ba, bb, r] = BODY[i];
-      const a = p[ba], b = p[bb], j = i * 8;
+      const a = p[ba], b = p[bb], j = i * 8, w = i ? r : r + FLANK;
+      if (a.x < b.x) (lx = Math.min(lx, a.x - w)), (hx = Math.max(hx, b.x + w));
+      else (lx = Math.min(lx, b.x - w)), (hx = Math.max(hx, a.x + w));
+      if (a.y < b.y) (ly = Math.min(ly, a.y - w)), (hy = Math.max(hy, b.y + w));
+      else (ly = Math.min(ly, b.y - w)), (hy = Math.max(hy, a.y + w));
+      if (a.z < b.z) (lz = Math.min(lz, a.z - w)), (hz = Math.max(hz, b.z + w));
+      else (lz = Math.min(lz, b.z - w)), (hz = Math.max(hz, a.z + w));
       const x = b.x - a.x, y = b.y - a.y, z = b.z - a.z;
       SEG[j] = a.x;
       SEG[j + 1] = a.y;
@@ -1552,7 +1634,9 @@ export class SoldierArms {
     let gx = G.p.x, gy = G.p.y, gz = G.p.z;
     for (let round = 0; round < 2; round++) {
       let moved = false;
-      for (let i = 0; i < n; i += 4)
+      for (let i = 0; i < n; i += 4) {
+        const w = at[i + 3], X = PTS[i] + gx, Y = PTS[i + 1] + gy, Z = PTS[i + 2] + gz;
+        if (X < lx - w || X > hx + w || Y < ly - w || Y > hy + w || Z < lz - w || Z > hz + w) continue;
         for (let j = 0; j < SEGS; j += 8) {
           let x = PTS[i] + gx - SEG[j], y = PTS[i + 1] + gy - SEG[j + 1], z = PTS[i + 2] + gz - SEG[j + 2];
           let t = (x * SEG[j + 3] + y * SEG[j + 4] + z * SEG[j + 5]) * SEG[j + 6];
@@ -1576,6 +1660,7 @@ export class SoldierArms {
           gz += z * m;
           moved = true;
         }
+      }
       if (!moved) break;
     }
     // (Nor in the ground.)
@@ -2706,7 +2791,7 @@ export class SoldierArms {
         const c = this._throwAt || (this._throwAt = new THREE.Vector3());
         G.point(info.qLG ? an.gripL : an.gripR, c);
         G.q.premultiply(_q.setFromAxisAngle(AY, w('turn'))).multiply(qAxis(_q, AX, w('rise')));
-        G.placeAnchor(info.qLG ? an.gripL : an.gripR, c.add(_v.set(w('x') - 0.15 * long * mid, w('y') + 0.15 * long * mid, w('z')).applyQuaternion(F.q)));
+        G.placeAnchor(info.qLG ? an.gripL : an.gripR, c.add(_v.set(w('x') - 0.15 * long * mid, w('y') + 0.5 * long * mid, w('z')).applyQuaternion(F.q)));
         this._keepOff(G, e, t < 0.02);
         this._offGround(G, G.point(info.qLG ? an.gripL : an.gripR, _gp));
         const gripH = this._gripHand(G);
@@ -2744,8 +2829,13 @@ export class SoldierArms {
         }
         // (Over the shoulder on his right, not through his face.)
         const way = Math.sin(Math.PI * e);
-        G.p.add(_v.set((0.3 + 0.15 * info.far) * way * (1 - anim.info.prone), 0, 0.08 * info.far * way).applyQuaternion(anim.mp.q[B.chest]));
-        if (!drive) this._keepOff(G, e * (1 - anim.info.prone), t < 0.02);
+        // (Its butt out ahead of his shoulder first, and then behind his pack, not through it,
+        // before it comes to rest on it.)
+        const over = 0.2 * smooth(0.5, 0.92, e) * (1 - smooth(0.92, 1, e)) * (1 - info.far);
+        G.p.add(_v.set((0.3 + 0.15 * info.far) * way * (1 - anim.info.prone), 0, 0.08 * info.far * way + over * (1 - anim.info.prone) - e * (1 - smooth(0, 0.5, e)) * (1 - anim.info.prone)).applyQuaternion(anim.mp.q[B.chest]));
+        // (Lying, a Panzerschreck goes round the front of him.)
+        if (info.far) G.p.add(_v.set(0.3, 0.3, -0.2).applyAxisAngle(AY, this.chestYaw()).multiplyScalar(info.far * anim.info.prone * way));
+if (!drive) this._keepOff(G, e * (1 - anim.info.prone * (1 - info.far)), t < 0.02);
         this._offGround(G, G.point(an.gripR, _gp));
       }
       holder = e > 0.5 && !handheld ? 'sling' : 'right';
@@ -2818,9 +2908,9 @@ export class SoldierArms {
         tHG = info.tHG;
       if (tR === this.handR) {
         // (And the elbow swings in or out round the shoulder-wrist line, as a
-        // person's does to keep the wrist easy. Searched every fourth frame,
+        // person's does to keep the wrist easy. Searched every fifth frame,
         // eased between.)
-        if (this.gripRoll == null || (this._gripN = this._gripN + 1) % 4 === 0) this._bestGrip(G, tR, poleR, this._gripBest);
+        if (this.gripRoll == null || (this._gripN = this._gripN + 1) % 5 === 0) this._bestGrip(G, tR, poleR, this._gripBest);
         const k = this.gripRoll == null ? 1 : Math.min(1, dt * 10);
         this.gripRoll = (this.gripRoll ?? 0) + (this._gripBest.roll - (this.gripRoll ?? 0)) * k;
         this.gripSwing = (this.gripSwing ?? 0) + (this._gripBest.swing - (this.gripSwing ?? 0)) * k;
@@ -2852,7 +2942,9 @@ export class SoldierArms {
         const rise = Math.asin(clamp(_v.set(0, 0, -1).applyQuaternion(mp.q[B.handR]).y, -1, 1));
         pose.q[B.handR].multiply(qAxis(_q, AX, clamp((0.08 - rise) * 0.8, -0.6, 0.4)));
         ARM_R.forEach((b, i) => pose.q[b].slerp(keep[i], 1 - w));
-        mp.fk(pose, B.shoulderL, B.handR);
+        // (That arm a little out from his side, or the rifle runs into his leg as he swings it.)
+        mp.fk(pose, B.upperArmR, B.handR);
+        anim._rotateModel(pose, B.upperArmR, qAxis(_q, AZ, 0.25 * smooth(0.4, 0.8, w)), B.handR);
         const z = lerp(an.gripR.z, an.gripL.z, 0.55);
         qHG = this._qHG.copy(qHG).slerp(_q2.setFromAxisAngle(AY, -0.2).multiply(qAxis(_q, AX, 0.05)), w); // (the muzzle a little out, past his leg)
         tHG = this._tHG.copy(tHG).lerp(gripCenter(1, 0.02, _v).sub(_v2.set(0, an.gripL.y + 0.012, z)), w);
@@ -3002,8 +3094,17 @@ export class SoldierArms {
     yg.addScaledVector(m, -yg.dot(m)).normalize();
     const zg = _v2.copy(m).negate();
     _m.makeBasis(new THREE.Vector3().crossVectors(yg, zg), yg, zg);
-    S.q.setFromRotationMatrix(_m).premultiply(this.anim.mp.q[B.chest]);
-    S.placeAnchor(an.trigger, this.cp(0.03, -0.02, 0.2, _v));
+    S.q.setFromRotationMatrix(_m);
+    // (Over what he has on his back, not in it: worked out once for this gun on this pack.)
+    const back = this.backOf?.();
+    if (back && (this.slungOn !== back || this.slungOf !== this.info)) {
+      this.slungOn = back;
+      this.slungOf = this.info;
+      S.placeAnchor(an.trigger, _v.set(0.03, -0.02, 0.2));
+      this.offPack = offBack(this.info.gun.root || this.info.gun, S, back);
+    }
+    S.q.premultiply(this.anim.mp.q[B.chest]);
+    S.placeAnchor(an.trigger, this.cp(0.03, -0.02, 0.2 + (this.offPack || 0), _v));
     const prone = this.anim.info.prone;
     if (prone > 0.01) {
       // Lying down he lays it on the ground beside him instead, on its side.
@@ -3011,9 +3112,11 @@ export class SoldierArms {
       const D = this._down || (this._down = new Xf());
       const y = this.chestYaw(),
         { foot, butt } = this.info.outline;
-      D.q.setFromAxisAngle(AY, y - 0.12).multiply(qAxis(_q, AZ, -1.45));
+      // (A Panzerschreck, long behind the grip, further off and turned away from his leg.)
+      const { far } = this.info;
+      D.q.setFromAxisAngle(AY, y - 0.12 + 0.2 * far).multiply(qAxis(_q, AZ, -1.45));
       const c = this.anim.mp.p[B.chest];
-      _v.set(0.5, 0, -0.12).applyAxisAngle(AY, y).add(_v2.set(c.x, 0.07, c.z));
+      _v.set(0.5 + 0.1 * far, 0, -0.12).applyAxisAngle(AY, y).add(_v2.set(c.x, 0.07, c.z));
       if (foot) {
         const dy = foot.y - butt.lo,
           dz = butt.z - foot.z;
@@ -3274,12 +3377,19 @@ export class SoldierArms {
       return handFromGun(G, info.qLG, info.tLG, out);
     }
     const first = this.holdTh === null;
-    if (first || (dt > 0 && (this._holdN = this._holdN + 1) % 4 === 0)) this._bestHold(G, h, this.poleL, this._holdBest);
+    if (first || (dt > 0 && (this._holdN = this._holdN + 1) % 5 === 0)) this._bestHold(G, h, this.poleL, this._holdBest);
     const k = first ? 1 : Math.min(1, dt * 7);
     this.holdTh = (this.holdTh ?? 0) + (this._holdBest.th - (this.holdTh ?? 0)) * k;
     this.holdAl += (this._holdBest.al - this.holdAl) * k;
     const X = this._hy || (this._hy = new Xf());
-    this._holdXf(h, this.holdTh, this.holdAl, 0, X);
+    this._holdXf(h, this.holdTh + this.rollMore, this.holdAl, 0, X);
+    // (A drum gun on a steep rise: no turn of the hand it has clears the ground
+    // under the butt, so it goes round to the side of it, as far as it must.)
+    if (this.info.front && this.info.outline.left >= 0.15 && (this.anim.info.prone > 0.5 || this.rollMore > 0) && dt > 0) {
+      const w = _v.copy(X.p).applyQuaternion(G.q).add(G.p);
+      const low = this.anim.info.prone > 0.5 ? this.anim.lieAt(w.x, w.z) + 0.02 - w.y : -1;
+      if (low > 0 || low < -0.01) this.rollMore = clamp(this.rollMore + clamp(12 * low, -1.5, 1.5) * dt, 0, ROLL_MORE);
+    }
     const { fit, hold, front } = info;
     if (fit) {
       const t = (this.holdTh - h.th[0]) / (h.th[1] - h.th[0]),

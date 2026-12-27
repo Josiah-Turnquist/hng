@@ -79,6 +79,18 @@ test('men go up and down stairs without a jerk, their feet on the steps', () => 
   assert.ok(leaps < 90, `${leaps} leaps`); // 634
 });
 
+test('on stairs a foot leaves its step from where it stands', () => {
+  let leaps = 0;
+  for (const deep of [0.28, 0.6])
+    for (const down of [false, true])
+      for (const speed of [1.4, 3.5]) {
+        const r = flight(deep, down, speed);
+        assert.ok(r.foot < 10, `${down ? 'down' : 'up'} steps ${deep} m deep at ${speed} m/s: ${r.foot.toFixed(1)} cm`); // 18
+        leaps += r.leaps;
+      }
+  assert.ok(leaps < 40, `${leaps} leaps`); // 61
+});
+
 test('only a step is eased: not a slope, a jump, the player himself or a man put elsewhere', () => {
   const go = (ys, { vy = 0, on = true, dx = 0.06 } = {}) => {
     const v = {};

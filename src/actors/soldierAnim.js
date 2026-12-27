@@ -94,13 +94,14 @@ const _q = new THREE.Quaternion(),
 const FAR_BEHIND = 0.92;
 // The fastest a foot left behind is brought forward, on average (m/s).
 const SWING_PACE = 2.5;
-// The fastest a heel comes up or goes down (rad/s).
 const KNEE_PACE = 12; // the fastest a knee goes round the line from hip to foot, getting down or up (rad/s)
-const HEEL_RATE = 18;
+// The fastest a heel comes up or goes down, walking (or backward) and running (rad/s).
+const HEEL_WALK = 5,
+  HEEL_RUN = 14;
 // How far the hips come down for a leg at full stretch while he is on his feet (m).
 const HIP_GIVE = 0.06;
-const AHEAD = 0.1; // s: how far ahead a foot on its way looks for a step
-const EDGE = 24; // how fast a foot goes over to other ground (1/s: _footTarget)
+const AHEAD = 0.12; // s: how far ahead a foot on its way looks for a step
+const EDGE = 18; // how fast a foot goes over to other ground (1/s: _footTarget)
 // Where a lying man asks what is under him (x, z in his own frame, m): his
 // chest, ahead of it, either side of it, his hips, and his feet.
 const UNDER = [[0, -0.2], [0, -0.65], [-0.24, -0.25], [0.24, -0.25], [0, 0.16], [-0.22, 0.95], [0.22, 0.95]];
@@ -259,6 +260,39 @@ export function facing(chest, prone, first = null) {
   return yawOf((1 - w) * _fa.x + w * _fb.x, (1 - w) * _fa.z + w * _fb.z);
 }
 
+// The knee of a leg from hip to ankle t that points along pole, no lower than
+// low: brought up along his thigh's reach, and the ankle (and pole) with it.
+// On its way round the hip it turns by no more than most (rad) from where it
+// was (at: which way that is, and whether it is held up).
+function kneeOnGround(hip, t, pole, g, low, at, most) {
+  const u = _pc.copy(t).sub(hip),
+    d = clamp(u.length(), 0.05, LEN.thigh + LEN.shin - 1e-4);
+  u.normalize();
+  const a = (LEN.thigh ** 2 - LEN.shin ** 2 + d * d) / (2 * d),
+    p = _v2.copy(pole).addScaledVector(u, -pole.dot(u)).normalize();
+  const k = p.multiplyScalar(Math.sqrt(Math.max(0, LEN.thigh ** 2 - a * a))).addScaledVector(u, a); // (from the hip)
+  if (g) low = KNEE_UP + clamp(g(hip.x + k.x, hip.z + k.z), -0.8, 0.8);
+  const to = Math.atan2(k.x, k.z),
+    turn = at.low ? wrap(to - at.way) : 0,
+    deep = low - hip.y - k.y,
+    y = deep > 0 ? k.y + deep - 0.02 * (1 - Math.exp(-deep / 0.02)) : k.y; // (not all at once: he sinks in 2 cm at most)
+  // (Half of what is left a frame, so that it comes there without a jerk.)
+  const step = clamp(0.5 * turn, -most, most),
+    late = Math.abs(turn - step) > 0.03;
+  at.way = late ? wrap(at.way + step) : to;
+  at.low = late || y > k.y;
+  if (!at.low || Math.abs(y) >= LEN.thigh) return;
+  const r = Math.sqrt(LEN.thigh ** 2 - y * y);
+  k.set(Math.sin(at.way) * r, y, Math.cos(at.way) * r);
+  pole.copy(k);
+  k.add(hip);
+  const x = t.x - k.x,
+    z = t.z - k.z,
+    s = Math.sqrt(Math.max(0, LEN.shin ** 2 - (t.y - k.y) ** 2)) / Math.max(1e-3, len2(x, z));
+  t.x = k.x + x * s;
+  t.z = k.z + z * s;
+}
+
 export class SoldierAnimator {
   constructor() {
     this.pose = new Pose();
@@ -282,7 +316,7 @@ export class SoldierAnimator {
     this.footQ = [new THREE.Quaternion(), new THREE.Quaternion()];
     this.kneePole = [new THREE.Vector3(), new THREE.Vector3()];
     this.kneeWas = [new THREE.Vector3(), new THREE.Vector3()]; // where the knees point on his feet, as he gets down
-    this.kneeAt = [0, 1].map(() => ({ to: new THREE.Vector3(), rate: 0, left: 0 }));
+    this.kneeAt = [0, 1].map(() => ({ to: new THREE.Vector3(), rate: 0, left: 0, way: 0, low: false }));
     this.info = { prone: 0, seated: 0, kneel: 0, crouch: 0, run: 0 };
     this.smV = {}; // how fast the eased values of sm are moving
     this.quick = 1; // how many times quicker than on his own he is told to get down or up
@@ -625,7 +659,9 @@ export class SoldierAnimator {
     const cad = lerp(cadUp, 1.5 + 0.7 * v, c);
     const T = 2 / Math.max(0.8, cad);
     // (Walking backward the ball of the foot comes down first and the heel leaves last.)
-    const back = v > 0.15 && -sm.vx * Math.sin(sm.hipYaw) - sm.vz * Math.cos(sm.hipYaw) < 0;
+    // (Going sideways he is not at one moment walking forward and at the next backward.)
+    const ahead = (-sm.vx * Math.sin(sm.hipYaw) - sm.vz * Math.cos(sm.hipYaw)) / Math.max(v, 0.15);
+    const back = (this.goesBack = v > 0.15 && ahead < (this.goesBack ? 0.3 : -0.3));
     return {
       v,
       back,
@@ -726,7 +762,8 @@ export class SoldierAnimator {
           // turn has come: early, it went flat, up on its toes again and down.)
           if (f.landed > 0 && f.flat < 0.1) f.pitch = f.landed * (1 - smooth(0, 0.1, f.flat));
           else if (psi < 0.1) f.pitch = lerp(f.landPitch, 0, smooth(0, 0.1, psi));
-          f.pitch = clamp(f.pitch, pitch0 - HEEL_RATE * dt, pitch0 + HEEL_RATE * dt);
+          const rate = lerp(HEEL_WALK, HEEL_RUN, g.run) * dt;
+          f.pitch = clamp(f.pitch, pitch0 - rate, pitch0 + rate);
         } else {
           f.pitch = damp(f.pitch, 0, 12, dt);
           f.flat = 1;
@@ -778,7 +815,7 @@ export class SoldierAnimator {
             // (From where the ankle is, on the way it was going.)
             f.sx = f.ax + f.avx * dt;
             f.sz = f.az + f.avz * dt;
-            f.sh = Math.max(0, f.ay + f.avy * dt - ANKLE_H - (this.groundOffset ? clamp(this.groundOffset(f.sx, f.sz), -0.35, 0.35) : 0));
+            f.sh = Math.max(0, f.ay + f.avy * dt - ANKLE_H - (f.gn === this.frameN - 1 ? f.gy : this.groundOffset ? clamp(this.groundOffset(f.sx, f.sz), -0.35, 0.35) : 0));
           }
           // (From this very frame: for one frame at each step the foot was put
           // back where it stood flat, and the knee jumped 20 cm and back.)
@@ -788,6 +825,12 @@ export class SoldierAnimator {
           f.tx = null;
         }
       } else {
+        // (He stopped with neither foot on the ground: the one further on its way comes down the sooner.)
+        if (f.u > 0 && !this.feet[1 - i].planted && f.u >= this.feet[1 - i].u && len2(this.vx, this.vz) < 1) {
+          f.u = Math.min(1, f.u + dt / f.swingT);
+          f.lift *= Math.exp(-12 * dt);
+          f.sh *= Math.exp(-12 * dt);
+        }
         const past = Math.max(0, f.u * f.swingT + dt - f.swingT); // (how long ago in this frame it came down)
         f.u = Math.min(1, f.u + dt / f.swingT);
         const tx = rest.x + (moving ? sm.vx * stanceT * g.land : 0);
@@ -1064,7 +1107,7 @@ export class SoldierAnimator {
         }
         // (Just as far as it must, to a hair: raised in steps, the foot ticked up.)
         let lo = Math.max(f.pitch, 0),
-          hi = Math.min(most, lo + HEEL_RATE * (this.dtNow || 0));
+          hi = Math.min(most, lo + (this.g?.back ? HEEL_WALK : HEEL_RUN) * (this.dtNow || 0));
         // (The ankle over the ball of that foot, as in _footTarget.)
         const nx = f.x + f.fx * BALL - hip.x,
           ny = f.gy - hip.y,
@@ -1176,9 +1219,10 @@ export class SoldierAnimator {
     else if (f.gn === this.frameN - 1 && dt > 0) {
       const v = (gw - f.g) / dt,
         more = (v - f.gv) * dt;
+      // (A foot he stands on goes up with an edge it slid under as gently.)
       // (Level again after a rise is no edge: taken for one, he lifted that foot
       // higher and higher.)
-      if ((more > 0.06 || more < -0.06) && Math.abs(v * dt) > 0.06 && !f.planted) f.go -= more;
+      if ((more > 0.04 || more < -0.04) && Math.abs(v * dt) > 0.04) f.go -= more;
       else f.gv = v;
       if (f.go !== 0) {
         // (Up, quicker: until then it is in the step.)
@@ -1188,7 +1232,7 @@ export class SoldierAnimator {
         if (f.go < 5e-4 && f.go > -5e-4 && f.gs < 0.02 && f.gs > -0.02) f.go = f.gs = 0;
         else if (f.go > 0.4 || f.go < -0.4) f.go = f.gs = 0; // (put somewhere else)
         // (Never in the step: only as far under it as he has that foot up.)
-        const least = f.planted ? 0 : here - gy - f.h - 0.01;
+        const least = f.planted ? -0.03 : here - gy - f.h - 0.04;
         if (f.go < least) {
           f.go = least;
           f.gs = 0;
@@ -1273,6 +1317,11 @@ export class SoldierAnimator {
       at.to.copy(pole);
       _v2.copy(this.kneeWas[i]).addScaledVector(_v3, -this.kneeWas[i].dot(_v3));
       at.left = Math.atan2(_v.crossVectors(_v2, pole).dot(_v3), _v2.dot(pole));
+      // (Still under the ground on its way round to the side: it slides along the
+      // ground instead, as far from his hip as his thigh is long, and that foot
+      // after it.)
+      if (this.betweenN <= 1) at.low = false;
+      kneeOnGround(hip, t, pole, g, up, at, 15 * this.quick * dt);
       solveTwoBone(pose, mp, th, th + 1, t, pole);
       setModelRotation(pose, mp, th + 2, fq);
       mp.fk(pose, th, th + 2);
@@ -1616,7 +1665,7 @@ export class SoldierAnimator {
     // Neck takes part of the turn.
     _q3.copy(mp.q[B.chest]).slerp(look, 0.45);
     setModelRotation(pose, mp, B.neck, _q3);
-    mp.fk(pose, B.neck, B.head);
+    mp.fk(pose, B.neck, B.neck);
     const lookQ = this._lookQ || (this._lookQ = new THREE.Quaternion());
     lookQ.copy(look);
     setModelRotation(pose, mp, B.head, lookQ);
@@ -1635,7 +1684,7 @@ export class SoldierAnimator {
         const al = axis.length();
         if (al < 1e-7) break;
         const ang = Math.min(_v3.length() / len, 0.45) * weld;
-        this._rotateModel(pose, B.neck, _q3.setFromAxisAngle(axis.divideScalar(al), ang));
+        this._rotateModel(pose, B.neck, _q3.setFromAxisAngle(axis.divideScalar(al), ang), B.neck);
         setModelRotation(pose, mp, B.head, lookQ);
         mp.fk(pose, B.head, B.head);
       }

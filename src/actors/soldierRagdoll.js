@@ -134,6 +134,22 @@ for (const s of ['-1', '1']) for (const [a, b, k, r] of [['elbow', 'wrist', 0, 0
 const MEETS = ['pelvis', 'spine', 'chest', 'sternum', 'neck', 'head', 'hip-1', 'hip1', 'knee-1', 'knee1', 'ankle-1', 'ankle1', 'pack'].map((n) => [I[n], I[n], P[I[n]].r + 0.01]);
 for (const s of ['-1', '1']) MEETS.push([I[`hip${s}`], I[`knee${s}`], 0.08], [I[`knee${s}`], I[`ankle${s}`], 0.055]);
 
+// What keeps out of walls, trees and other dead men (setSolids, men): his
+// joints, and points along his limbs, where a trunk or the end of a wall would
+// go in between two of them. [first point, second point, how far along, thickness]
+const TOUCH = P.map((p, i) => [i, i, 0, p.r + (p.name === 'head' || p.name.startsWith('hip') ? 0 : 0.008)]);
+for (const s of ['-1', '1']) {
+  for (const [a, b, r, ks] of [['hip', 'knee', 0.082, [0.33, 0.67]], ['knee', 'ankle', 0.06, [0.33, 0.67]], ['shoulder', 'elbow', 0.055, [0.5]], ['elbow', 'wrist', 0.046, [0.5]]]) for (const k of ks) TOUCH.push([I[a + s], I[b + s], k, r]);
+  TOUCH.push([I[`shoulder${s}`], I.pelvis, 0.4, 0.13], [I[`ankle${s}`], I[`toe${s}`], 0.5, 0.05]);
+}
+// (His belly to either side, as wide as it is.)
+for (const s of ['-1', '1']) TOUCH.push([I.spine, I[`hip${s}`], 0.35, 0.115]);
+const REACH = 1.7, // m: nothing of him is further than this from his hips
+  GIVES = 0.012, // m: he is pushed out no more than this at a time (ten times a step),
+  RUB = 0.06, // and rubs along it so much
+  POST = 0.45, // m: what is no thicker than this either way he may go round
+  AWAY = 1.1; // m: falling at something nearer than this he goes down along it
+
 const G = -9.81;
 const STEP = 1 / 60;
 const _a = new THREE.Vector3(),
@@ -172,6 +188,159 @@ export class Ragdoll {
     this.hasGun = false;
     this.soles = [0, 0]; // how far up the top of each foot faces, as drawn last (-1..1)
     this.solid = []; // the rest of it: [share of muzzle, share of top, how far to its side, thickness]
+    this.walls = []; // what stands round him (setSolids),
+    this.men = []; // dead men who lay there before him: [{ zones }], their hit zones in his space,
+    this.by = []; // and which of the walls are within his reach just now
+  }
+
+  // What stands round where he fell and is not under him: boxes
+  // (physics/collision.js). at: his root in the world, middle: where he was, in
+  // his own space.
+  setSolids(boxes, at, middle) {
+    this.walls.length = 0;
+    const e = at.elements;
+    // (A direction in the world, in his space: his root is only turned about the upright.)
+    const turn = (v) => new THREE.Vector3(e[0] * v[0] + e[1] * v[1] + e[2] * v[2], e[4] * v[0] + e[5] * v[1] + e[6] * v[2], e[8] * v[0] + e[9] * v[1] + e[10] * v[2]);
+    for (const box of boxes) {
+      const c = turn([box.cx - e[12], box.cy - e[13], box.cz - e[14]]),
+        ax = [turn(box.ax), turn(box.ay), turn(box.az)],
+        h = [box.hx, box.hy, box.hz];
+      // The sides he may be pushed out by: those he was on, so that he never
+      // comes out behind a wall. (Round a post he may go any way.)
+      const post = h[0] < POST && h[2] < POST;
+      const sides = [];
+      ax.forEach((a, i) => {
+        const d = _a.copy(middle).sub(c).dot(a);
+        for (const s of [1, -1]) if (d * s > h[i] || (post && i !== 1)) sides.push(i, s);
+      });
+      if (sides.length) this.walls.push({ box, c, ax, h, sides, far: Math.hypot(...h) });
+    }
+  }
+
+  // The way out for a ball at p of thickness r that is in something: into out
+  // (m), or false.
+  _outOf(p, r, out) {
+    let most = 0;
+    for (const w of this.by) {
+      const x = p.x - w.c.x,
+        y = p.y - w.c.y,
+        z = p.z - w.c.z;
+      const [ax, ay, az] = w.ax,
+        u = x * ax.x + y * ax.y + z * ax.z,
+        v = x * ay.x + y * ay.y + z * ay.z,
+        t = x * az.x + y * az.y + z * az.z;
+      const du = Math.abs(u) - w.h[0],
+        dv = Math.abs(v) - w.h[1],
+        dt = Math.abs(t) - w.h[2];
+      if (du >= r || dv >= r || dt >= r) continue;
+      if (du > 0 || dv > 0 || dt > 0) {
+        // Beside it: straight away from its nearest side, edge or corner.
+        const a = Math.max(0, du) * Math.sign(u),
+          b = Math.max(0, dv) * Math.sign(v),
+          c = Math.max(0, dt) * Math.sign(t),
+          far = Math.hypot(a, b, c),
+          deep = r - far;
+        if (deep <= most) continue;
+        // (Behind a wall he was not behind: back through it, below.)
+        let back = false;
+        if (w.h[0] >= POST || w.h[2] >= POST)
+          for (const [d, i, q] of [[a, 0, u], [c, 2, t]]) if (d && w.h[i] < POST && !w.sides.some((_, k) => k % 2 === 0 && w.sides[k] === i && w.sides[k + 1] === Math.sign(q)) && w.sides.includes(i)) back = true;
+        if (!back) {
+          most = deep;
+          out.set(0, 0, 0).addScaledVector(ax, a).addScaledVector(ay, b).addScaledVector(az, c).multiplyScalar(deep / far);
+          continue;
+        }
+      }
+      // In it: by the nearest of the sides he was on.
+      let least = Infinity,
+        by = 0;
+      for (let k = 0; k < w.sides.length; k += 2) {
+        const i = w.sides[k],
+          d = w.h[i] + r - (i === 0 ? u : i === 1 ? v : t) * w.sides[k + 1];
+        if (d < least) (least = d), (by = k);
+      }
+      if (least <= most) continue;
+      most = least;
+      out.copy(w.ax[w.sides[by]]).multiplyScalar(w.sides[by + 1] * least);
+    }
+    for (const m of this.men)
+      for (const z of m.zones) {
+        const lx = z.bx - z.ax,
+          ly = z.by - z.ay,
+          lz = z.bz - z.az;
+        const k = Math.min(1, Math.max(0, ((p.x - z.ax) * lx + (p.y - z.ay) * ly + (p.z - z.az) * lz) / (lx * lx + ly * ly + lz * lz || 1)));
+        const x = p.x - z.ax - k * lx,
+          y = p.y - z.ay - k * ly,
+          t = p.z - z.az - k * lz,
+          d = Math.hypot(x, y, t),
+          deep = r + z.r - d;
+        if (deep <= most) continue;
+        most = deep;
+        // (Over him, not under him.)
+        const up = Math.max(y, 0.3 * d) + 1e-4,
+          l = Math.hypot(x, up, t);
+        out.set((x / l) * deep, (up / l) * deep, (t / l) * deep);
+      }
+    return most > 0;
+  }
+
+  // Out of what is round him.
+  _keepOut() {
+    const { x, o } = this,
+      out = _d;
+    for (const [i, j, k, r] of TOUCH) {
+      const p = i === j ? x[i] : _c.copy(x[i]).lerp(x[j], k);
+      if (!this._outOf(p, r, out)) continue;
+      const deep = out.length();
+      if (deep > GIVES) out.multiplyScalar(GIVES / deep);
+      const s = 1 / ((1 - k) ** 2 + k * k);
+      for (const [n, w] of i === j ? [[i, 1]] : [[i, (1 - k) * s], [j, k * s]]) {
+        x[n].addScaledVector(out, w);
+        o[n].lerp(x[n], RUB * w);
+      }
+    }
+  }
+
+  // Shot toward a wall or a tree close by, he goes down along it: which way he
+  // is pushed (push, changed).
+  _along(push, own) {
+    let near = AWAY,
+      by = null;
+    const from = this.x[I.chest];
+    for (const w of this.walls) {
+      for (let f = 0.2; f < near; f += 0.1) {
+        const p = _a.copy(from).addScaledVector(push, f).sub(w.c);
+        if (w.ax.every((a, i) => Math.abs(p.dot(a)) < w.h[i] + 0.12)) {
+          near = f;
+          by = w;
+        }
+      }
+    }
+    if (!by) return push;
+    // The way that side faces; a post's, from its middle to him.
+    const n = _b;
+    if (by.h[0] < POST && by.h[2] < POST) n.copy(from).sub(by.c);
+    else {
+      let far = -Infinity;
+      for (let k = 0; k < by.sides.length; k += 2) {
+        const i = by.sides[k];
+        if (i === 1) continue;
+        const d = _a.copy(from).sub(by.c).dot(by.ax[i]) * by.sides[k + 1] - by.h[i];
+        if (d > far) (far = d), n.copy(by.ax[i]).multiplyScalar(by.sides[k + 1]);
+      }
+      if (far === -Infinity) return push;
+    }
+    n.y = 0;
+    if (n.lengthSq() < 1e-6) return push;
+    n.normalize();
+    const into = -push.dot(n);
+    if (into <= 0) return push;
+    const long = push.length();
+    // (Straight at it: to one side or the other, each man his own.)
+    const side = _c.set(-n.z, 0, n.x);
+    let to = push.dot(side);
+    if (Math.abs(to) < 0.15 * long) to = (Math.sin(own * 91.7) < 0 ? -1 : 1) * 0.15 * long;
+    return push.copy(side).multiplyScalar(Math.sign(to) * Math.max(Math.abs(to), 0.85 * long)).addScaledVector(n, 0.25 * into);
   }
 
   // Start from the current model pose. vel: model-space velocity of the body,
@@ -201,6 +370,7 @@ export class Ragdoll {
       const r = Math.sin((own + 0.31) * (12.9 + 7.7 * part)) * 437.5;
       this.hi1[k] = P[C[k][0]].bind.distanceTo(P[C[k][1]].bind) * (least + (most - least) * (r - Math.floor(r)));
     }
+    if (push && this.walls.length) push = this._along(push, own);
     this.speed = vel.length() + (push ? 2.6 : 1);
     // Knees give way, the upper body goes with the hit.
     const kick = (name, v) => this.o[I[name]].addScaledVector(v, -STEP);
@@ -347,6 +517,9 @@ export class Ragdoll {
     // the slope, not that far above it.
     const mid = x[I.pelvis];
     const steep = Math.min(1.6, Math.hypot(1, (ground(mid.x + 0.3, mid.z) - ground(mid.x - 0.3, mid.z)) / 0.6, (ground(mid.x, mid.z + 0.3) - ground(mid.x, mid.z - 0.3)) / 0.6));
+    this.by.length = 0;
+    for (const w of this.walls) if (w.box.enabled !== false && mid.distanceToSquared(w.c) < (w.far + REACH) ** 2) this.by.push(w);
+    const solid = this.by.length > 0 || this.men.length > 0;
     let moved = 0;
     for (let i = 0; i < N; i++) {
       const p = x[i],
@@ -393,6 +566,7 @@ export class Ragdoll {
         }
       }
       this._armsOut();
+      if (solid) this._keepOut();
       // Ground with friction.
       for (let i = 0; i < N; i++) {
         const p = x[i];

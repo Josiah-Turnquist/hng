@@ -286,6 +286,18 @@ export function stepLag(v, b, dt, on) {
   return (v.lag = Math.max(-STEP_MOST, Math.min(STEP_MOST, v.lag)));
 }
 
+// The dead men lying where one more falls (their models).
+const _fallen = [];
+function fallenBy(game, s, at) {
+  _fallen.length = 0;
+  for (const o of game.soldiers) {
+    if (o === s || o.alive || !o.model?.ragdoll?.active || !o.model.root.visible || !(o.deathTime > s.deathTime || (o.deathTime === s.deathTime && o.id < s.id))) continue;
+    const p = o.model.root.position;
+    if ((p.x - at.x) ** 2 + (p.z - at.z) ** 2 < 12 && Math.abs(p.y - at.y) < 2) _fallen.push(o.model);
+  }
+  return _fallen;
+}
+
 // Per rendered frame.
 export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   const m = s.model;
@@ -459,6 +471,12 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   // his hips; a car or a tank counts only for a man on his feet, who may be on it).
   const at = m.root.position;
   if (!st.sit) s.view.under?.near(at.x, onFoot ? b.y : at.y - (st.ride ? 0.9 : 0), at.z, !alive, alive && !v && !clear && !(mount.t < mount.T));
+  // (And what he falls against: walls and trees, and the dead who lay there before him.)
+  st.walls = st.fallen = null;
+  if (!alive && !(m.ragdoll?.active && m.ragdoll.asleep)) {
+    st.walls = s.view.under?.walls;
+    st.fallen = fallenBy(game, s, at);
+  }
   m.anim.steps = onFoot && !s.isPlayer && !!s.view.under?.boxes.length;
   if (m.arms) m.arms.near = lod === 0; // (the clip or round in his hand is only shown that near)
   m.update(dt, st);

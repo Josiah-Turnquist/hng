@@ -71,6 +71,18 @@ test('lying and aiming on a slope, his left hand is not in the ground under the 
     }
 });
 
+test('behind a drum gun on a steep rise his left hand goes round the side of the butt, not into the ground', () => {
+  for (const gun of ['mg42', 'mg34']) {
+    const { m } = man(gun, 0, { surface: false });
+    const ground = hill(16);
+    m.setGround(ground);
+    run(m, { ...down(2), aiming: true }, 240);
+    const p = m.mp.p[B.handL];
+    const over = 100 * (p.y - ground(p.x, p.z));
+    assert.ok(over > 0.2, `${gun}: wrist ${over.toFixed(1)} cm over the ground`); // (2.5 cm in it)
+  }
+});
+
 test('a launcher aimed does not bend his right wrist double', () => {
   for (const gun of ['bazooka_m1a1', 'panzerschreck'])
     for (const state of [{}, down(1), down(2), { aimPitch: -0.3 }]) {

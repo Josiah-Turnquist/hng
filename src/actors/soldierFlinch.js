@@ -17,6 +17,8 @@ import { B, BIND, PARENT, BODY_BONES, Pose, ModelPose, setModelRotation, frameRo
 
 export const FLINCH_TIME = 0.28; // s: the whole of it
 const GIVE = 0.07; // s: of it, until he has given all the way
+const GIVE_MOVING = 0.11; // (and as he gets in or out, when his arms are already on their way somewhere)
+const SEAT = 0.12; // s: getting in or out in the middle of it, how long his hands take to stay behind or go with him
 
 const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 const AX = new THREE.Vector3(1, 0, 0),
@@ -68,10 +70,14 @@ export function flinch(model, hit) {
   // The way the shot went, as he faces.
   _v.set(hit.x, 0, hit.z).applyQuaternion(_q.copy(model.root.quaternion).invert());
   const l = Math.hypot(_v.x, _v.z) || 1;
-  const f = (model.flinch ||= new Flinch());
+  const was = model.flinch,
+    f = (model.flinch ||= new Flinch());
   f.from.set(f.now);
+  if (!was) f.sits = -1;
   f.t = 0;
   f.reach = 1;
+  const mount = model.anim?.mount;
+  f.give = mount && mount.t < mount.T ? GIVE_MOVING : GIVE;
   give(hit, _v.x / l, _v.z / l, f.to);
 }
 
@@ -83,6 +89,8 @@ class Flinch {
   constructor() {
     this.t = 0;
     this.reach = 1; // how much of it his arms let him do
+    this.give = GIVE;
+    this.sits = -1; // how far he counts as sitting (0..1; -1: not known yet)
     this.from = new Float64Array(N);
     this.to = new Float64Array(N);
     this.now = new Float64Array(N);
@@ -91,8 +99,8 @@ class Flinch {
   lay(m, dt, s) {
     this.t += Math.max(0, dt);
     if (this.t >= FLINCH_TIME || s.alive === false) return void (m.flinch = null);
-    const up = smooth(this.t / GIVE),
-      back = 1 - smooth((this.t - GIVE) / (FLINCH_TIME - GIVE)),
+    const up = smooth(this.t / this.give),
+      back = 1 - smooth((this.t - this.give) / (FLINCH_TIME - this.give)),
       k = this.now;
     for (let i = 0; i < N; i++) k[i] = (this.from[i] + (this.to[i] - this.from[i]) * up) * back;
     // (Too far off to be seen.)
@@ -100,9 +108,12 @@ class Flinch {
 
     const O = m.mp, // as he is posed
       info = m.anim.info,
-      sits = !!(s.seated || s.ride),
-      lying = sits ? 0 : info.prone,
-      feet = sits ? 0 : 1 - lying,
+      sat = s.seated || s.ride ? 1 : 0,
+      step = Math.max(0, dt) / SEAT,
+      // (Not at once: his hands leapt after his shoulders as he got off.)
+      sits = (this.sits = this.sits < 0 ? sat : Math.min(this.sits + step, Math.max(this.sits - step, sat))),
+      lying = (1 - sits) * info.prone,
+      feet = 1 - sits - lying,
       weld = m.arms.weld || 0;
     for (let i = 0; i < BODY_BONES; i++) P.q[i].copy(m.pose.q[i]);
     P.hips.copy(m.pose.hips);
@@ -115,15 +126,15 @@ class Flinch {
     P.q[B.hips].copy(O.q[B.hips]).premultiply(_q.setFromAxisAngle(AZ, -k[ROLL] * low));
     M.fk(P, B.hips, B.hips);
     // The chest: over and round, four tenths of it in the small of his back.
-    const over = feet + (sits ? 0.6 : 0),
+    const over = feet + 0.6 * sits,
       // His hands stay where they are when he lies or sits,
-      held = sits ? 1 : lying;
+      held = sits + lying;
     for (let again = 0; ; again++) {
       // (Lying, up off the ground only: there is nowhere else for it to go.)
       const g = this.reach,
         tx = k[TILT_X] * over * g,
         tz = (k[TILT_Z] * over - k[DROP] * (feet - hips) + 0.27 * lying * Math.hypot(k[TILT_X], k[TILT_Z])) * g,
-        turn = k[YAW] * (1 - 0.7 * lying - (sits ? 0.15 : 0)) * g;
+        turn = k[YAW] * (1 - 0.7 * lying - 0.15 * sits) * g;
       for (const [bone, part] of TORSO) {
         _q1.setFromAxisAngle(AY, turn * part).multiply(_q.setFromAxisAngle(AX, tz * part)).multiply(_q.setFromAxisAngle(AZ, -tx * part));
         setModelRotation(P, M, bone, _q1.multiply(O.q[bone]));
