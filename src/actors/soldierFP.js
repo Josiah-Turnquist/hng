@@ -38,7 +38,8 @@ const _v = new THREE.Vector3(),
 const _hs = new THREE.Vector3(),
   _he = new THREE.Vector3(),
   _ik = new THREE.Vector3(),
-  _ik2 = new THREE.Vector3();
+  _ik2 = new THREE.Vector3(),
+  _ikQ = new THREE.Quaternion();
 // How the support hand cups a round part (soldierArms.js), and what it likes in
 // first person: rolled a little onto the part's near side and turned across it,
 // so the shooter sees the knuckles along it and the thumb on its left flank.
@@ -91,6 +92,33 @@ export function armIK(S, W, pole, outS, outE) {
   if (p.lengthSq() < 1e-10) p.set(0, -1, 0).addScaledVector(d, d.y);
   p.normalize();
   return outE.copy(outS).addScaledVector(d, a).addScaledVector(p, h);
+}
+
+// How far a wrist bends (rad): to the palm or the back of the hand, to the side
+// of the little finger (a fist round a grip lies that way by itself), and to the
+// thumb's side.
+const WRIST = [60, 52, 28].map((a) => a * (Math.PI / 180));
+
+// No wrist bends further than a man's: when the forearm comes in on a hand
+// (wrist W, turned q) at more than that, it is swung round the wrist until it does
+// not, and the elbow outE and the unseen shoulder outS go with it.
+// (much: 0..1, how much of the way.)
+export function easeWrist(W, q, S, outS, outE, much = 1) {
+  const d = _ik.copy(W).sub(outE).normalize().applyQuaternion(_ikQ.copy(q).invert());
+  const a = Math.acos(Math.max(-1, Math.min(1, -d.y)));
+  const h = Math.hypot(d.x, d.z);
+  if (h < 1e-6) return;
+  const cx = d.x / h,
+    cz = d.z / h;
+  const most = 1 / Math.hypot(cx / WRIST[0], cz / WRIST[cz < 0 ? 1 : 2]);
+  if (a <= most) return;
+  const to = a + (most - a) * much;
+  d.set(cx * Math.sin(to), -Math.cos(to), cz * Math.sin(to)).applyQuaternion(q);
+  outE.copy(W).addScaledVector(d, -LEN.forearm);
+  // (The upper arm from where the shoulder is, as near as it reaches.)
+  _ik2.copy(S).sub(outE);
+  if (_ik2.lengthSq() < 1e-8) _ik2.set(0, 1, 0);
+  outS.copy(outE).addScaledVector(_ik2.normalize(), LEN.upperArm);
 }
 
 // Copy the triangles of a builder that belong to the arms (by their dominant
@@ -463,6 +491,11 @@ export class FirstPersonArms {
     const S = (this._s ||= new THREE.Vector3());
     const E = (this._e ||= new THREE.Vector3());
     armIK(shoulder, W, target.pole, S, E);
+    // (A hand right under the eye, on the grip of a gun at the shoulder, is not
+    // seen: that arm stays down out of the picture.)
+    const ahead = this.eye ? -_v.copy(W).sub(this.eye.position).applyQuaternion(_q2.copy(this.eye.quaternion).invert()).z : 1;
+    const seen = Math.max(0, Math.min(1, (ahead - 0.1) / 0.12));
+    if (seen > 0) easeWrist(W, H.q, shoulder, S, E, seen);
     // How far the shoulder had to give (m; tests and tuning).
     (this.shoulderShift ||= { [1]: 0, [-1]: 0 })[side] = S.distanceTo(shoulder);
     const set = (bone, pos, q) => {

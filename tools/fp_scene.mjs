@@ -148,6 +148,9 @@ export async function ownArms() {
     for (const act of acts) {
       vm.stopAction();
       vm.setWeapon(def, atm);
+      // (As player.js does: the sight's line for his range. Without it the aimed
+      // gun is drawn at the eye itself.)
+      if (own.zeroed) vm.setZero(new Weapon(def).zeroIndex || 0);
       const run = (ctx, seconds, what, look = true, step = null) => {
         const n = Math.max(1, Math.round(seconds / DT));
         for (let i = 0; i < n; i++) {
@@ -159,5 +162,5 @@ export async function ownArms() {
       ACTS[act](run, def);
     }
   }
-  return (own = { vm, cam, atm, play, still });
+  return (own = { vm, cam, atm, play, still, zeroed: false });
 }

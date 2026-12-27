@@ -12,7 +12,7 @@ import { man } from '../tools/pose_check.mjs';
 // All the faults of a test added up (before this was looked after: 368 and 171).
 const SUMS = { load: 50, rest: 28 };
 // The most of each kind of fault, past what the tool lets go (cm, wrists in degrees).
-const MOST = { gun: 3.5, ground: 3, hand: 3.5, arm: 3.5, grip: 4.5, off: 3.5, joint: 20, leap: 2 };
+const MOST = { gun: 3.5, ground: 3, hand: 3.5, arm: 3.5, grip: 4.5, held: 0, off: 3.5, joint: 20, leap: 2 };
 const men = new Map();
 const manWith = (id) => {
   if (!men.has(id)) men.set(id, Object.assign(man(id, 0), {}));
@@ -49,6 +49,20 @@ test('loading: every kind of feed by a hand that is on it, nothing through him',
     ['bazooka_m1a1', 'reload', 'standing'],
   ]);
   assert.ok(sum < SUMS.load, `all of it together ${sum.toFixed(0)}`);
+});
+
+test('a magazine is held by its sides: no finger goes into it', () => {
+  // (Before they were laid on each gun's own: 0.9 to 2 cm deep in all of these.)
+  for (const id of ['avs36', 'pps43', 'thompson_m1a1', 'stg44', 'bar_m1918a2', 'fg42', 'dp28', 'm1919a6'])
+    assert.equal(checkAction(id, 'reload', 'standing', { M: manWith(id), kinds: ['held'] }).bad.held, undefined, id);
+});
+
+test('loading on one knee with the sights still up, a long magazine goes to the pouch clear of that knee', () => {
+  // (Up to 4.3 cm in his thigh before.)
+  for (const aimYawOffset of [0, 0.3]) {
+    const b = checkAction('mp34', 'reload', 'crouched', { M: manWith('mp34'), kinds: ['gun'], more: { aiming: true, aimYawOffset } }).bad.gun;
+    assert.ok(!b || b.over < 1.5, `${b?.what}, ${b?.over.toFixed(1)}`);
+  }
 });
 
 test('the clip or the rounds he loads are seen in his hand, for two more draws at most', () => {

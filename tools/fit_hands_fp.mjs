@@ -21,6 +21,9 @@ import { HAND_JOINTS, THUMB, thumbRotations } from '../src/actors/soldierRig.js'
 import { handAngles, handFaults } from './hand_check.mjs';
 import { armIK, FITTED } from '../src/actors/soldierFP.js';
 import { ARMS, jobOf, workPoint, workPose } from '../src/weapons/viewmodel.js';
+import { weaponInfo } from '../src/actors/soldierArms.js';
+import { loadOf } from '../src/actors/soldierReload.js';
+import { kindOf } from './pose_check.mjs';
 import { HOLDS_FP } from '../src/actors/handHoldsFP.js';
 import { CRANE } from '../src/weapons/models/rounds.js';
 
@@ -194,12 +197,17 @@ function climb(p, steps, cost, rounds = 5) {
 const near2 = (gap) => Math.min(gap, 14) ** 2;
 // A finger's cost: deep in anything much, off the part as much as it matters
 // (w), and else relaxed: a little bent.
+let now0 = null; // (the fingers as they are being fitted)
 function fingerCost(f, [a1, a2], X, J) {
   if (a1 < -0.1 || a1 > 1.6 || a2 < 0.1 || a2 > 1.9) return 1e6;
   const t = lay(f, fingerMats(a1, a2), X, J);
   const w = J.hold[f];
   const claw = a2 - (0.35 + 1.0 * a1);
-  return 6 * over(t.deep, 1.2) + w * (1.3 * near2(t.gap) + 1.5 * t.off) + 6 * claw * claw + (1 - w) * 25 * (a1 - 0.45) ** 2;
+  // (Seen from outside: no finger stretched out beside bent ones, nor hooked up
+  // tight, which the thumb would have to go through on the way there.)
+  const by = J.seen && f !== 'index' ? now0[FOUR[FOUR.indexOf(f) - 1]] : null;
+  const even = J.seen ? 60 * over(a2, 1.35) + (by ? 40 * over(Math.abs(a1 + a2 - by[0] - by[1]), 0.35) : 0) : 0;
+  return even + 6 * over(t.deep, 1.2) + w * (1.3 * near2(t.gap) + 1.5 * t.off) + 6 * claw * claw + (1 - w) * 25 * (a1 - 0.45) ** 2;
 }
 function line(name, [R1, R2]) {
   const J = HAND_JOINTS[name];
@@ -222,6 +230,7 @@ function thumbIn(p) {
 }
 const BOX = [THUMB.off, THUMB.across, THUMB.bend];
 function thumbCost(p, X, J, lines) {
+  if (J.seen && p[1] > 0.12) return 1e6;
   for (let i = 0; i < 3; i++) if (p[i] < BOX[i][0] || p[i] > BOX[i][1]) return 1e6;
   const m = thumbMats(p);
   const t = lay('thumb', m, X, J);
@@ -247,6 +256,9 @@ function placed(W, s) {
 const _S = V(0, 0, 0),
   _E = V(0, 0, 0);
 function armCost(H, W, J) {
+  // (Another man's: his arm comes to it as soldierReload.js has it, so his hand
+  // stays turned much as that puts it.)
+  if (J.seen) return { c: J.seen * W.q.angleTo(H.q) ** 2, wrist: 0 };
   const w = H.p.clone().applyQuaternion(J.G.q).add(J.G.p);
   armIK(J.shoulder, w, J.pole, _S, _E);
   const arm = w.clone().sub(_E).normalize();
@@ -273,6 +285,7 @@ function fit(W, J) {
   const fingersOf = (X, rounds, wide) => {
     let c = 0;
     const lines = [];
+    now0 = now;
     for (const f of FOUR) {
       let best = climb(now[f], [0.15, 0.15], (q) => fingerCost(f, q, X, J), rounds);
       if (wide) for (const a of [[0.1, 0.3], [0.4, 1.2], [0.9, 0.6], [1.2, 1.4]]) {
@@ -296,7 +309,7 @@ function fit(W, J) {
     const H = placed(W, s);
     const p = lay('palm', null, H.X, J);
     let c = 6 * over(p.deep, 1.5) + J.hold.palm * (near2(p.gap) + 1.5 * p.off) + armCost(H, W, J).c;
-    c += 0.002 * (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]) + 4 * (s[3] ** 2 + s[4] ** 2 + s[5] ** 2);
+    c += (J.seen ? 0.03 : 0.002) * (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]) + 4 * (s[3] ** 2 + s[4] ** 2 + s[5] ** 2);
     return c + fingersOf(H.X, 1, false);
   };
   // (First out along the way the palm faces, until it is clear.)
@@ -369,6 +382,11 @@ function trianglesOf(o) {
 // Weapons whose plain holds (handHolds.js) do not fit them in his own view: 1 the right hand, -1 the left.
 // (And the binoculars, grenades, kits and the wrench, below.)
 const HELD = { panzerfaust60: [1, -1], m3_greasegun: [-1], pps43: [-1], ppsh41: [-1], mp34: [-1] };
+// How dear it is to turn another man's hand on the magazine (magSeen) from how his
+// arm comes to it, or less where the hand finds no hold that way.
+const TURNED = { m1_carbine: 250, m1a1_carbine: 500, m2_carbine: 250, ppsh41: 6000, ppd40: 6000, korovin_tk: 6000 };
+// And from where on it (m, gun space) the fit starts.
+const SHIFT = { ppsh41: [0, -0.006, 0.015], ppd40: [0, -0.006, 0.015] };
 function fitWeapon(id) {
   const { vm } = own;
   // The gun as it is held, for the shooting hand, then set at the origin with its parts at rest.
@@ -410,6 +428,7 @@ function fitWeapon(id) {
   if (kit) jobs.add('touch');
   if (def.type === 'grenade' && A.pin) jobs.add('pin');
   if (def.scopeReturn) jobs.add('scope');
+  if (P.mag && jobs.size) jobs.add('magSeen');
   const only = process.env.JOBS?.split(',');
   for (const job of jobs) {
     const key = FITTED[job] || job;
@@ -421,7 +440,7 @@ function fitWeapon(id) {
       ways = [];
     const throwD = meta.boltThrow ?? 0.06;
     const holds = key === 'hold' || key === 'holdL' || key === 'touch';
-    const c = holds || key === 'pin' ? V(0, 0, 0) : workPoint(job, gun, def, V(0, 0, 0));
+    const c = holds || key === 'pin' || key === 'magSeen' ? V(0, 0, 0) : workPoint(job, gun, def, V(0, 0, 0));
     let lifts = [0];
     if (key === 'touch') {
       // The fingertips on the face of the kit, from the lower left.
@@ -489,6 +508,20 @@ function fitWeapon(id) {
       J.near = top;
       J.reach = 34;
       ways = [way('over the top', -1, [0.1, -1, 0], [1, 0, -0.25], [-0.03, -0.1, -0.01], top), way('over the top, slanting', -1, [0.1, -1, 0], [0.8, 0, -0.7], [-0.03, -0.1, -0.01], top), way('from the side', -1, [0.7, -0.7, 0], [0.5, 0.2, -0.8], [-0.03, -0.11, -0.02], top)];
+    } else if (key === 'magSeen') {
+      // The magazine in another soldier's hand, as others see him change it.
+      const L = loadOf(weaponInfo(gun, kindOf(id)));
+      const H = L?.carry?.find((k) => k[0] === 'mag')?.[3];
+      if (!H) continue;
+      part = 'mag';
+      const w = H.plain || H;
+      J.seen = TURNED[id] || 1200;
+      // (A pistol's is short: by its foot, in front of the fingers that hold the grip.)
+      J.hold = def.type === 'pistol' ? { index: 0.8, middle: 0.8, ring: 0.3, pinky: 0, thumb: 0.8, palm: 0.6 } : { index: 1, middle: 1, ring: 1, pinky: 0.8, thumb: 0.9, palm: 0.8 };
+      const ax = V(...(meta.magAxis || [0, -1, 0]));
+      if (meta.belt) ax.set(-1, -0.2, 0).normalize();
+      J.moves = [0, 0.03, 0.08].map((d) => ax.clone().multiplyScalar(d).toArray());
+      ways = [{ name: 'as it was', side: -1, q: w.q.clone(), at: PALM, c: V(-PALM[0], PALM[1], PALM[2]).applyQuaternion(w.q).add(w.p).add(V(...(SHIFT[id] || [0, 0, 0]))) }];
     } else if (key === 'mag') {
       part = 'mag';
       const b = boxOf(P.mag),

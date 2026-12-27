@@ -150,6 +150,12 @@ const REACH = 1.7, // m: nothing of him is further than this from his hips
   POST = 0.45, // m: what is no thicker than this either way he may go round
   AWAY = 1.1; // m: falling at something nearer than this he goes down along it
 
+// Left sitting up against what he fell on he slumps over to one side: from when
+// (s), as long as his head is higher over his hips than this share of his trunk,
+// pushed so hard (m/s2), for so long at most (s).
+const SLUMP = { from: 0.9, up: 0.3, by: 5, till: 6 },
+  UPPER = ['head', 'face', 'neck', 'chest', 'sternum', 'shoulder-1', 'shoulder1'].map((n) => I[n]);
+
 const G = -9.81;
 const STEP = 1 / 60;
 const _a = new THREE.Vector3(),
@@ -407,7 +413,7 @@ export class Ragdoll {
     this.active = true;
     this.soles.fill(0);
     this.asleep = false;
-    this.still = this.quiet = 0;
+    this.still = this.quiet = this.slumps = 0;
     this.time = 0;
     this.acc = 0;
   }
@@ -520,6 +526,7 @@ export class Ragdoll {
     this.by.length = 0;
     for (const w of this.walls) if (w.box.enabled !== false && mid.distanceToSquared(w.c) < (w.far + REACH) ** 2) this.by.push(w);
     const solid = this.by.length > 0 || this.men.length > 0;
+    if (this.time > SLUMP.from && this.time < SLUMP.till) this._slump();
     let moved = 0;
     for (let i = 0; i < N; i++) {
       const p = x[i],
@@ -609,6 +616,31 @@ export class Ragdoll {
     if ((moved < 1e-7 || !live) && this.time > 1.2) {
       if (++this.still > 45) this.asleep = true;
     } else this.still = 0;
+  }
+
+  // He does not stay sitting against a wall, a step or another man: over to the
+  // side that is free, or that he leans to already.
+  _slump() {
+    const { x, o } = this;
+    const up = _a.subVectors(x[I.neck], x[I.pelvis]);
+    if (up.y < SLUMP.up * up.length()) return void (this.slumps = 0);
+    const side = _b.subVectors(x[I.shoulder1], x[I['shoulder-1']]).setY(0);
+    if (side.lengthSq() < 1e-4) side.set(1, 0, 0);
+    side.normalize();
+    if (!this.slumps) {
+      const lean = up.dot(side);
+      let to = lean < 0 ? -1 : 1;
+      const free = (s) => !this._outOf(_c.copy(x[I.neck]).addScaledVector(side, 0.35 * s).setY(x[I.neck].y - 0.1), 0.12, _d);
+      if ((this.by.length || this.men.length) && !free(to) && free(-to)) to = -to;
+      this.slumps = to;
+    }
+    this.quiet = 0;
+    // (Every other second the way his trunk leans, if he sits on over an arm.)
+    if (this.time % 2 > 1.4) {
+      side.subVectors(x[I.neck], x[I.pelvis]).setY(0).multiplyScalar(this.slumps);
+      if (side.lengthSq() > 1e-4) side.normalize();
+    }
+    for (const i of UPPER) o[i].addScaledVector(side, -this.slumps * SLUMP.by * STEP * STEP);
   }
 
   // His arms outside his trunk.

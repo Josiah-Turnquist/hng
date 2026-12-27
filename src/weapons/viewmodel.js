@@ -160,12 +160,12 @@ const PUT_AWAY = 0.36; // the share of a weapon change in which the old one goes
 // moment it lands) and followed through low to the left (follow), out of view.
 const MELEE = {
   stab: {
-    cock: [0.18, -0.17, -0.22, 0.55, 0.2, -0.25],
-    out: [0.13, -0.14, -0.5, 0.35, 0.15, -0.1],
+    cock: [0.18, -0.19, -0.24, 0.85, 0.2, -0.25],
+    out: [0.12, -0.16, -0.5, 0.8, 0.12, -0.1],
   },
   swing: {
     raise: [0.21, 0.02, -0.28, 1.75, -0.3, -0.5],
-    strike: [0.12, -0.15, -0.5, 0.25, 0.65, 0.3],
+    strike: [0.12, -0.17, -0.5, 0.6, 0.6, 0.35],
     follow: [-0.08, -0.45, -0.38, -0.6, 0.8, 0.4],
   },
 };

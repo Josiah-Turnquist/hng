@@ -977,7 +977,9 @@ export class SoldierArms {
   // The working hand's fingers in a reload: plain curls, or a row fitted to the clip or round.
   _loadGrip3(side, g) {
     if (g.length <= 4) return this.grip(side, ...g);
-    this.grip(side, 0.6, 0.5, 0.5);
+    // (Round a magazine it opens on the way there, and closes on it from outside.)
+    if (side < 0) this.grip(side, 0.25, 0.2, 0.2);
+    else this.grip(side, 0.6, 0.5, 0.5);
     this.workRow[handOf(side)] = g;
     this.workT[handOf(side)] = 1;
   }

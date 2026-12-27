@@ -112,9 +112,11 @@ export const HOLDS = {
 // Where the hands find what they load: on his feet and crouched, off the hips;
 // lying, off his chest the way he faces (m, the right side's).
 export const POUCH = {
-  belt: [V(0.14, 0.075, -0.186), V(0.175, 0.123, -0.176), V(0.42, -0.073, -0.293)],
+  belt: [V(0.14, 0.075, -0.186), V(0.175, 0.16, -0.176), V(0.42, -0.073, -0.293)],
+  // (One that lies across the hand, long: higher, clear of a knee that is up.)
+  side: [V(0.14, 0.075, -0.186), V(0.22, 0.2, -0.176), V(0.42, -0.073, -0.293)],
   // (A drum, a pan or a box of belt out of the bag at his side.)
-  bag: [V(0.434, 0.024, -0.234), V(0.434, 0.028, -0.017), V(0.47, -0.03, -0.142)],
+  bag: [V(0.434, 0.024, -0.234), V(0.5, 0.2, -0.1), V(0.47, 0.008, -0.142)],
   // (A rocket out of it: lying, held higher, for its length.)
   rocket: [V(0.434, 0.024, -0.234), V(0.434, 0.028, -0.017), V(0.47, 0.045, -0.142)],
 };
@@ -163,6 +165,15 @@ function fittedHand(info, job) {
   return fitted.get(key);
 }
 
+// The hand round a magazine, a drum or a box of belt that he takes out and puts
+// in: at H, moved and turned a little and its fingers laid on it as fitted to it
+// (row), or, where there is no fit, just closed (grip). (plain: H as given, that
+// the fit starts from.)
+function onMag(info, H, grip) {
+  const F = fittedHand(info, 'magSeen');
+  return F ? { q: F.q, p: F.p, row: F.row, plain: H } : { ...H, row: grip, plain: H };
+}
+
 const DEEPER = 0.014; // (rounds pushed in go this much deeper than the thumb)
 // The empty strip of a clip, thrown up and out to the right from t0 on.
 const thrown = (t0) => (o, t) => {
@@ -172,6 +183,7 @@ const thrown = (t0) => (o, t) => {
 };
 
 const OPEN = [0.25, 0.2, 0.3],
+  HALF = [0.45, 0.4, 0.4],
   ROUND = [0.55, 0.5, 0.6],
   PINCH = [0.7, 0.55, 0.62],
   HOOK = [0.75, 0.62, 0.55],
@@ -361,14 +373,15 @@ const LOADS = {
     const at = Math.max(shown - 0.055, shown * 0.55);
     const p = well.clone().addScaledVector(ax, at);
     p.z = m.z + (p.z - m.z) * 0.6;
-    const H = hand(-1, p, V(0.1, 0.35, -0.94), V(1, 0, 0.12), Math.max(0.012, (box.max.x - box.min.x) / 2));
+    const H = onMag(info, hand(-1, p, V(0.1, 0.35, -0.94), V(1, 0, 0.12), Math.max(0.012, (box.max.x - box.min.x) / 2)), ROUND);
     const pull = well.dot(ax) - (m.dot(ax) - far) + 0.035;
     const out = moved(H, V(0, 0, 0.01).addScaledVector(ax, pull)),
       clear = moved(H, V(-0.02, 0, 0.02).addScaledVector(ax, pull + 0.05));
     const slap = moved(H, V(0, 0, 0).addScaledVector(ax, 0.02));
     const L = { keep: 1, hold: 'box', pouch: 'belt' };
-    L.path = [[0, 'grip', null], [0.12, H, ROUND], [0.17, H, ROUND], [0.26, out, ROUND, 1], [0.41, 'pouch', ROUND], [0.49, 'pouch', ROUND], [0.62, clear, ROUND, 1], [0.68, out, ROUND, 1], [0.76, H, ROUND], [0.79, H, ROUND]];
-    L.carry = [['mag', 0.17, 0.77, H]];
+    L.path = [[0, 'grip', null], [0.12, H, H.row], [0.17, H, H.row], [0.26, out, H.row, 1], [0.41, 'pouch', H.row], [0.49, 'pouch', H.row], [0.62, clear, H.row, 1], [0.68, out, H.row, 1], [0.76, H, H.row], [0.79, H, H.row]];
+    // (Home in the gun by the last of it, however far his arm got.)
+    L.carry = [['mag', 0.17, 0.77, H, 0.71, 0.77]];
     L.gone = [['mag', 0.37, 0.46]];
     const c = a.boltHandle;
     if (c && c.x < -0.01 && info.straightPull && info.boltRest) {
@@ -385,11 +398,11 @@ const LOADS = {
   drum(info) {
     const box = info.magBox;
     const m = box.getCenter(V(0, 0, 0));
-    const H = hand(-1, V(m.x - 0.005, box.min.y + 0.02, m.z + 0.01), V(0.35, 0.15, -0.93), V(0.12, 1, 0.1), 0.02);
+    const H = onMag(info, hand(-1, V(m.x - 0.005, box.min.y + 0.02, m.z + 0.01), V(0.35, 0.15, -0.93), V(0.12, 1, 0.1), 0.02), OPEN);
     const out = moved(H, V(0, -0.1, 0)),
       clear = moved(H, V(-0.05, -0.14, 0.02));
     const L = { keep: 1, hold: 'drum', pouch: 'bag' };
-    L.path = [[0, 'grip', null], [0.13, H, OPEN], [0.17, H, OPEN], [0.27, out, OPEN, 1], [0.41, 'pouch', OPEN], [0.49, 'pouch', OPEN], [0.63, clear, OPEN, 1], [0.69, out, OPEN, 1], [0.78, H, OPEN], [0.83, H, OPEN], [0.98, 'grip', null], [1, 'grip', null]];
+    L.path = [[0, 'grip', null], [0.13, H, H.row], [0.17, H, H.row], [0.27, out, H.row, 1], [0.41, 'pouch', H.row], [0.49, 'pouch', H.row], [0.63, clear, H.row, 1], [0.69, out, H.row, 1], [0.78, H, H.row], [0.83, H, H.row], [0.98, 'grip', null], [1, 'grip', null]];
     L.carry = [['mag', 0.17, 0.8, H]];
     L.gone = [['mag', 0.39, 0.47]];
     return L;
@@ -401,12 +414,12 @@ const LOADS = {
       box = info.magBox;
     const m = box.getCenter(V(0, 0, 0));
     const x = lerp(a.magWell.x, box.min.x, 0.62);
-    const H = hand(-1, V(x, m.y, m.z), V(0.3, -0.1, -0.95), V(0, 1, 0), Math.max(0.012, (box.max.y - box.min.y) / 2));
+    const H = onMag(info, hand(-1, V(x, m.y, m.z), V(0.3, -0.1, -0.95), V(0, 1, 0), Math.max(0.012, (box.max.y - box.min.y) / 2)), ROUND);
     const pull = box.max.x - a.magWell.x + 0.04;
     const out = moved(H, V(-pull - 0.02, 0, 0)),
       clear = moved(H, V(-pull - 0.08, -0.03, 0.03));
-    const L = { keep: 1, hold: 'side', pouch: 'belt' };
-    L.path = [[0, 'grip', null], [0.12, H, ROUND], [0.17, H, ROUND], [0.25, out, ROUND, 1], [0.41, 'pouch', ROUND], [0.49, 'pouch', ROUND], [0.63, clear, ROUND, 1], [0.69, out, ROUND, 1], [0.77, H, ROUND], [0.83, H, ROUND], [0.98, 'grip', null], [1, 'grip', null]];
+    const L = { keep: 1, hold: 'side', pouch: 'side', wide: 0.32 };
+    L.path = [[0, 'grip', null], [0.12, H, H.row], [0.17, H, H.row], [0.25, out, H.row, 1], [0.41, 'pouch', H.row], [0.49, 'pouch', H.row], [0.63, clear, H.row, 1], [0.69, out, H.row, 1], [0.77, H, H.row], [0.83, H, H.row], [0.98, 'grip', null], [1, 'grip', null]];
     L.carry = [['mag', 0.17, 0.79, H]];
     L.gone = [['mag', 0.36, 0.47]];
     return L;
@@ -416,11 +429,11 @@ const LOADS = {
   pan(info) {
     const box = info.magBox;
     const m = box.getCenter(V(0, 0, 0));
-    const H = hand(-1, V(box.min.x + 0.03, m.y, m.z + 0.03), V(0.85, 0.05, -0.5), V(0.1, 1, 0.1), (box.max.y - box.min.y) / 2);
+    const H = onMag(info, hand(-1, V(box.min.x + 0.03, m.y, m.z + 0.03), V(0.85, 0.05, -0.5), V(0.1, 1, 0.1), (box.max.y - box.min.y) / 2), ROUND);
     const out = moved(H, V(-0.02, 0.09, 0)),
       clear = moved(H, V(-0.14, 0.08, 0.02));
     const L = { keep: 1, hold: 'pan', pouch: 'bag' };
-    L.path = [[0, 'grip', null], [0.13, H, ROUND], [0.17, H, ROUND], [0.24, out, ROUND, 1], [0.29, clear, ROUND, 1], [0.42, 'pouch', ROUND], [0.5, 'pouch', ROUND], [0.63, clear, ROUND, 1], [0.69, out, ROUND, 1], [0.78, H, ROUND], [0.83, H, ROUND], [0.98, 'grip', null], [1, 'grip', null]];
+    L.path = [[0, 'grip', null], [0.13, H, H.row], [0.17, H, H.row], [0.24, out, H.row, 1], [0.29, clear, H.row, 1], [0.42, 'pouch', H.row], [0.5, 'pouch', H.row], [0.63, clear, H.row, 1], [0.69, out, H.row, 1], [0.78, H, H.row], [0.83, H, H.row], [0.98, 'grip', null], [1, 'grip', null]];
     L.carry = [['mag', 0.17, 0.8, H]];
     L.gone = [['mag', 0.39, 0.5]];
     return L;
@@ -443,10 +456,10 @@ const LOADS = {
       lid = xf();
     const at = (t) => turned(K, c, AX, -COVER * L.openAt(t), lid);
     const m = box.getCenter(V(0, 0, 0));
-    const H = hand(-1, V(box.min.x + 0.03, Math.max(box.min.y + 0.03, m.y - 0.04), m.z), V(0.25, 0.1, -0.96), V(0.9, 0.35, 0), 0.03);
+    const H = onMag(info, hand(-1, V(box.min.x + 0.03, Math.max(box.min.y + 0.03, m.y - 0.04), m.z), V(0.25, 0.1, -0.96), V(0.9, 0.35, 0), 0.03), ROUND);
     const out = moved(H, V(-0.07, -0.02, 0)),
       clear = moved(H, V(-0.12, -0.03, 0.03));
-    L.path = [[0, 'grip', null], [0.09, at, ROUND], [0.21, at, ROUND], [0.28, H, OPEN], [0.3, H, ROUND], [0.35, out, ROUND, 1], [0.45, 'pouch', ROUND], [0.5, 'pouch', ROUND], [0.59, clear, ROUND, 1], [0.66, H, ROUND], [0.675, H, ROUND], [0.725, at, FLAT], [0.83, at, FLAT], [0.97, 'grip', null], [1, 'grip', null]];
+    L.path = [[0, 'grip', null], [0.09, at, ROUND], [0.21, at, ROUND], [0.28, H, H.row], [0.3, H, H.row], [0.35, out, H.row, 1], [0.45, 'pouch', H.row], [0.5, 'pouch', H.row], [0.59, clear, H.row, 1], [0.66, H, H.row], [0.675, H, H.row], [0.725, at, FLAT], [0.83, at, FLAT], [0.97, 'grip', null], [1, 'grip', null]];
     L.carry = [['mag', 0.295, 0.668, H]];
     L.gone = [['mag', 0.42, 0.48]];
     return L;
@@ -460,12 +473,12 @@ const LOADS = {
     const w = info.anchors.magWell;
     const p = w.clone().addScaledVector(ax, (box.min.y - w.y) / ax.y);
     const n = ax.clone().negate();
-    const H = hand(-1, p.clone().addScaledVector(ax, -0.008), V(0.75, 0.1, -0.65), n, 0.008);
+    const H = onMag(info, hand(-1, p.clone().addScaledVector(ax, -0.008), V(0.75, 0.1, -0.65), n, 0.008), PINCH);
     const L = { keep: 1, hold: 'pistol', pouch: 'belt' };
     const out = moved(H, ax.clone().multiplyScalar(0.13)),
       clear = moved(H, ax.clone().multiplyScalar(0.16).add(V(-0.03, 0, 0.02)));
-    L.path = [[0, 'grip', null], [0.12, H, OPEN], [0.16, H, PINCH], [0.26, out, PINCH, 1], [0.4, 'pouch', PINCH], [0.49, 'pouch', PINCH], [0.62, clear, PINCH, 1], [0.68, out, PINCH, 1], [0.77, H, PINCH], [0.83, H, OPEN], [0.98, 'grip', null], [1, 'grip', null]];
-    L.carry = [['mag', 0.16, 0.79, H]];
+    L.path = [[0, 'grip', null], [0.12, H, OPEN], [0.16, H, H.row], [0.26, out, H.row, 1], [0.4, 'pouch', H.row], [0.49, 'pouch', H.row], [0.62, clear, H.row, 1], [0.68, out, H.row, 1], [0.77, H, H.row], [0.83, H, OPEN], [0.98, 'grip', null], [1, 'grip', null]];
+    L.carry = [['mag', 0.16, 0.79, H, 0.73, 0.79]];
     L.gone = [['mag', 0.36, 0.46]];
     return L;
   },
@@ -528,7 +541,7 @@ const LOADS = {
     const T = turned(F, at0, AZ, by, xf());
     const in_ = moved(T, V(0, 0, 0.002)),
       back = moved(T, V(-0.012, 0.004, 0.06));
-    L.path = [[0, 'grip', null], [0.11, at, OPEN], [0.21, at, OPEN], [0.38, 'pouch', GRAB], [0.45, 'pouch', row], [0.55, back, row], [0.62, in_, row], [0.65, back, row], [0.71, in_, row], [0.74, back, OPEN, 1], [0.8, at, OPEN], [0.88, at, OPEN], [0.98, 'grip', null], [1, 'grip', null]];
+    L.path = [[0, 'grip', null], [0.11, at, HALF], [0.21, at, HALF], [0.38, 'pouch', GRAB], [0.45, 'pouch', row], [0.55, back, row], [0.62, in_, row], [0.65, back, row], [0.71, in_, row], [0.74, back, OPEN, 1], [0.8, at, HALF], [0.88, at, HALF], [0.98, 'grip', null], [1, 'grip', null]];
     // (They go in with the cylinder as it is shut.)
     const shut = (o, t) => o.position.addScaledVector(CRANE, L.outAt(t) - 1);
     L.play = [
@@ -643,6 +656,17 @@ function placeAt(arms, L, side, place, t, G, out) {
     _v2.lerpVectors(P[0], P[1], crouch);
     _v2.x *= side;
     _v2.applyQuaternion(mp.q[B.hips]).add(mp.p[B.hips]);
+    // (Clear of a knee that is up, what he holds and all.)
+    if (crouch > 0 && L.wide) {
+      const a = mp.p[side > 0 ? B.thighR : B.thighL],
+        d = _p0.copy(mp.p[side > 0 ? B.shinR : B.shinL]).sub(a);
+      const k = clamp(_p1.copy(_v2).sub(a).dot(d) / d.lengthSq(), 0, 1);
+      _p1.copy(_v2).sub(a).addScaledVector(d, -k);
+      // (Up and out, never down past it.)
+      _p1.y = Math.max(_p1.y, 0.02);
+      const far = _p1.length();
+      if (far < L.wide) _v2.addScaledVector(_p1, ((L.wide / far - 1) * crouch));
+    }
     if (prone > 0) _v2.lerp(_v.copy(P[2]).setX(side * P[2].x).applyQuaternion(F.q).add(F.p), prone);
     out.q.copy(mp.q[side > 0 ? B.handR : B.handL]);
     out.p.copy(_v2).sub(_v.copy(PALM[side]).applyQuaternion(out.q));

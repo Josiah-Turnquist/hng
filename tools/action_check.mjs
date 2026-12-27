@@ -7,6 +7,7 @@
 //   hand     a hand inside his body, head, legs or the other arm (cm)
 //   arm      an elbow or a forearm inside his body, head or the other arm (cm)
 //   grip     a working hand sunk into the weapon (cm)
+//   held     the skin of his fingers or palm in the magazine he carries (cm)
 //   off      a part of the weapon that moves with no hand on it, a magazine that
 //            comes or goes with no hand on it, a reload in which no hand ever
 //            gets to where the rounds go in, or a weapon nobody holds (cm)
@@ -26,8 +27,8 @@ import * as THREE from 'three';
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { ALL, man, gunPoints, wrist, kindOf } from './pose_check.mjs';
-import { gunShape } from './gunShape.mjs';
-import { B, BIND, FINGER_BONES, FINGER_NAMES, HAND_JOINTS, handPoint } from '../src/actors/soldierRig.js';
+import { gunShape, handSkinPoints } from './gunShape.mjs';
+import { B, BIND, FINGER_BONES, FINGER_NAMES, HAND_JOINTS, OFFSET, handPoint } from '../src/actors/soldierRig.js';
 import { WEAPONS } from '../src/weapons/defs.js';
 import { RELOAD_SPEED } from '../src/weapons/weapon.js';
 import { buildGun, MODELS } from '../src/weapons/models/index.js';
@@ -35,7 +36,7 @@ import { throwActionT, WINDUP, SWING, FOLLOW } from '../src/game/throwing.js';
 
 export { ALL };
 const DEG = 180 / Math.PI;
-export const LET = { gun: 1, ground: 1, hand: 1, arm: 2, grip: 0.8, off: 2, joint: 0, leap: 0 };
+export const LET = { gun: 1, ground: 1, hand: 1, arm: 2, grip: 0.8, held: 0.4, off: 2, joint: 0, leap: 0 };
 const UNIT = { joint: ' deg', leap: ' cm a frame past the limit' };
 const WRIST = 75,
   ELBOW = 152,
@@ -171,6 +172,52 @@ function shapeOf(gun) {
   }
   return S;
 }
+// The magazine by itself, where it sits in the gun, once for each gun.
+const mags = new Map();
+function magOf(gun) {
+  let S = mags.get(gun.name);
+  if (!S) {
+    const only = new THREE.Group(),
+      spare = buildGun(gun.userData.id0, PLAIN, { lod: 1 });
+    const o = (spare.root || spare).userData.parts.mag;
+    o.position.set(0, 0, 0);
+    o.quaternion.identity();
+    only.add(o);
+    const box = new THREE.Box3().setFromObject(only).expandByScalar(0.006),
+      lo = box.min.toArray(),
+      hi = box.max.toArray();
+    S = { lo, hi, at: gunShape({ root: only, parts: {} }, lo, hi, 0.0025, { skip: [] }).at };
+    mags.set(gun.name, S);
+  }
+  return S;
+}
+// How deep (m) the skin of a hand is in the magazine as it is now.
+const skinBones = [];
+function handInMag(m, G, side) {
+  const S = magOf(m.gun),
+    o = m.gun.userData.parts.mag;
+  const put = (b, p, q) => (skinBones[b] = { p, q, matrixWorld: new THREE.Matrix4().compose(p, q, ONE) });
+  const h = side > 0 ? B.handR : B.handL,
+    fore = side > 0 ? B.forearmR : B.forearmL;
+  put(h, m.mp.p[h], m.mp.q[h]);
+  put(fore, m.mp.p[fore], m.mp.q[fore]);
+  for (const f of FINGER_NAMES) {
+    let a = skinBones[h];
+    for (const b of FINGER_BONES[side][f]) {
+      put(b, OFFSET[b].clone().applyQuaternion(a.q).add(a.p), a.q.clone().multiply(m.pose.q[b]));
+      a = skinBones[b];
+    }
+  }
+  _M.compose(G.p, G.q, ONE).multiply(_G.compose(o.position, o.quaternion, ONE)).invert();
+  const K = handSkinPoints(skinBones, side);
+  let deep = 0;
+  for (let i = 0; i < K.count; i++) {
+    _v.set(K.p[i * 3], K.p[i * 3 + 1], K.p[i * 3 + 2]).applyMatrix4(_M);
+    if (_v.x < S.lo[0] || _v.y < S.lo[1] || _v.z < S.lo[2] || _v.x > S.hi[0] || _v.y > S.hi[1] || _v.z > S.hi[2]) continue;
+    deep = Math.max(deep, -S.at(_v.x, _v.y, _v.z));
+  }
+  return deep;
+}
 const PLAIN = new Proxy({}, { get: (t, k) => (t[k] ??= new THREE.MeshStandardMaterial()) });
 const cloudOf = (gun, name) => gunPoints(gun).filter((C) => C.name === name);
 
@@ -209,7 +256,7 @@ const NEXT = { pistol: 'kar98k', other: 'm1911a1' };
 const JOINTS = [['head', B.head], ['right elbow', B.forearmR], ['left elbow', B.forearmL], ['right hand', B.handR], ['left hand', B.handL], ['hips', B.hips], ['right knee', B.shinR], ['left knee', B.shinL], ['right foot', B.footR], ['left foot', B.footL]];
 
 // One case: { id, act, stance, bad: { kind: { over, what, at } } }.
-export function checkAction(id, act, stance, { who = 0, M = null, kinds = null, every = 2, trace = null } = {}) {
+export function checkAction(id, act, stance, { who = 0, M = null, kinds = null, every = 2, trace = null, more = null } = {}) {
   M ||= man(id, who);
   const { m, S } = M,
     { mp } = m;
@@ -246,7 +293,7 @@ export function checkAction(id, act, stance, { who = 0, M = null, kinds = null, 
   for (let i = 1; i <= n; i++) {
     t = i * dt;
     T = t / A.secs;
-    m.update(dt, { ...base, ...A.state(t) });
+    m.update(dt, { ...base, ...A.state(t), ...more }); // (more: whatever else he does at it)
     const G = m.arms.G;
     for (const [s, side] of SIDES) handBalls(m, side, hands[s]);
     const both = [hands.R, hands.L];
@@ -276,6 +323,11 @@ export function checkAction(id, act, stance, { who = 0, M = null, kinds = null, 
         now.last = was.p;
         now.lv = was.v;
       }
+    // The magazine in his hand, on its way out of the gun and in again.
+    if (act.startsWith('reload') && doing && i % 5 === 0 && P.mag?.visible && m.gun.visible) {
+      const rest = m.arms.info?.rest?.mag;
+      if (rest && P.mag.position.distanceTo(rest.p) > 0.02) say('held', 100 * Math.max(...SIDES.map(([, side]) => handInMag(m, G, side))), 'his fingers in the magazine he holds');
+    }
     // The clip or round he puts in: it comes in his hand, and is gone when he is done.
     const loose = m.gun?.children.find((o) => o.name === 'loose');
     if (act.startsWith('reload') && loose) {

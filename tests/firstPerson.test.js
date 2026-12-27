@@ -126,3 +126,9 @@ test('the folds of his own sleeves are small and close together, not lumps', () 
       assert.ok(folds / 32 > 3, `seed ${seed}: ${(folds / 32).toFixed(1)} folds down the arm`);
     }
 });
+
+test('no wrist of his own that he sees is bent further than a wrist goes', () => {
+  own.zeroed = true;
+  for (const [id, acts] of [['mg42', ['reload']], ['knife_m3', ['hold', 'melee', 'sprint']], ['spade_ge', ['melee']], ['bazooka_m1a1', ['reload']], ['p38', ['aim']], ['mk2_grenade', ['throw']]]) within(faults(id, acts), { wrist: [12, 0.1] });
+  own.zeroed = false;
+});

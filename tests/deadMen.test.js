@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { B } from '../src/actors/soldierRig.js';
 import { SoldierModel } from '../src/actors/soldierModel.js';
 import { Box, CollisionWorld } from '../src/physics/collision.js';
 import { Underfoot } from '../src/game/underfoot.js';
@@ -24,7 +25,7 @@ const PLACES = {
 
 // (Each man stands a little his own way, by chance; here each way in its turn.)
 const stands = (m, own) => (m.anim.habit = own, m.anim.time = 10 * own, m);
-function killed(place, i, own = 0.5) {
+function killed(place, i, own = 0.5, sits = false) {
   const collision = new CollisionWorld(hf);
   for (const b of PLACES[place]) collision.add(new Box(...b));
   const under = new Underfoot({ hf, collision });
@@ -45,6 +46,7 @@ function killed(place, i, own = 0.5) {
     m.update(1 / 60, { ...base, yaw, alive: false, deathT: k / 60, hitDir: { x: Math.sin(i * 2.4) * 0.7, z: -0.7 }, walls: under.walls, fallen: first ? [first] : [] });
   }
   assert.ok(m.root.position.equals(at), 'he stays where he died');
+  if (sits) return (Math.asin((m.mp.p[B.head].y - m.mp.p[B.hips].y) / m.mp.p[B.head].distanceTo(m.mp.p[B.hips])) * 180) / Math.PI;
   const Z = m.getHitboxes([]);
   // (He lies down all the same, he does not lean there like a plank.)
   const chest = Z.find((z) => z.part === 'chest');
@@ -59,6 +61,16 @@ test('a dead man lies in no tree, no wall and no other dead man', () => {
       for (const own of place === 'dead man' ? [0.1, 0.3, 0.5, 0.7, 0.9] : [0.5]) {
         const cm = killed(place, i, own);
         assert.ok(cm < WALL + 2, `${place}, ${i}, ${own}: ${cm.toFixed(1)} cm in it`);
+      }
+});
+
+test('he does not stay sitting up against what he fell on', () => {
+  // (Three of these 32 did, up to 48 degrees.)
+  for (const place of ['corner', 'low wall'])
+    for (let i = 0; i < 8; i++)
+      for (const own of [0.3, 0.7]) {
+        const up = killed(place, i, own, true);
+        assert.ok(up < 25, `${place}, ${i}, ${own}: his trunk leans up ${up.toFixed(0)} degrees`);
       }
 });
 

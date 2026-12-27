@@ -14,6 +14,8 @@
 //   nothing    a step in which something is put into the gun by hand, and nothing
 //              is seen in the hand (counted once a step)
 //   picture    a gun that has left the picture, or gun and arms that fill it (%)
+//   wrist      how far a wrist that is seen is bent (degrees): the forearm and
+//              the hand it comes to
 //   at a wall  how far ahead of the eye the gun still reaches at a wall (cm)
 //   leap       the gun, a hand or a part moving faster than hands can (cm or
 //              degrees in one 60th of a second)
@@ -26,6 +28,7 @@ import { ownArms, WEAPON_IDS } from './fp_scene.mjs';
 export const LIMITS = {
   inside: 4, // mm
   part: 6, // mm
+  wrist: 62, // degrees
   least: 0.4, // % of the picture the gun must fill
   most: 50, // % gun and arms may fill together; working a bolt while aiming:
   mostAimedBolt: 28,
@@ -232,6 +235,16 @@ export function lookAtWeapon(own, id, say, { acts, picture = 6 } = {}) {
           }
           for (const k of Object.keys(now.parts)) if (was.parts[k]) over('leap', `the ${k} moved`, now.parts[k].distanceTo(was.parts[k]) * 100 - LIMITS.partStep);
         }
+        // Wrists, those in the picture.
+        if (shown)
+          for (const side of [1, -1]) {
+            const h = bones[side > 0 ? 12 : 8],
+              fa = bones[side > 0 ? 11 : 7];
+            _p.copy(h.position).project(vm.camera);
+            if (Math.abs(_p.x) > 1.05 || Math.abs(_p.y) > 1.05 || _p.z > 1) continue;
+            const b = _p.copy(h.position).sub(fa.position).angleTo(new THREE.Vector3(0, -1, 0).applyQuaternion(h.quaternion));
+            over('wrist', `the ${side > 0 ? 'right' : 'left'} wrist bent`, b * 57.3 - LIMITS.wrist);
+          }
         // Hands in the gun, and at the part being worked.
         const type = def.type;
         const part = workedAt(gun, f.step, f.u);
@@ -306,6 +319,7 @@ export function lookAtWeapon(own, id, say, { acts, picture = 6 } = {}) {
 
 if (process.argv[1]?.endsWith('fp_check.mjs')) {
   const own = await ownArms();
+  own.zeroed = true;
   const ids = process.argv.slice(2);
   const all = ids.length ? ids : WEAPON_IDS;
   const acts = process.env.ACTS ? process.env.ACTS.split(',') : undefined;
@@ -336,7 +350,7 @@ if (process.argv[1]?.endsWith('fp_check.mjs')) {
     shapes.clear();
   }
   const by = process.env.KIND;
-  const unit = { inside: 'mm', 'off part': 'mm', picture: '%', 'at a wall': 'cm', leap: 'cm', nothing: '' };
+  const unit = { inside: 'mm', 'off part': 'mm', wrist: 'degrees', picture: '%', 'at a wall': 'cm', leap: 'cm', nothing: '' };
   // (Worst first, no more than a few lines of one kind when all are asked for.)
   for (const w of [...worst.values()].filter((w) => !by || w.line.startsWith(by)).sort((a, b) => b.x - a.x).slice(0, Number(process.env.WORST || 30))) console.log(`${w.line}, ${w.x.toFixed(1)} ${unit[w.line.slice(0, 9).trim()]} over (${w.n} moments)`);
   console.log('');
