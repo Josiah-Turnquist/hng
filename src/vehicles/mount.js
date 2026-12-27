@@ -87,6 +87,7 @@ const SWINGS = [...LEGS, B.upperArmL, B.upperArmL + 1, B.upperArmR, B.upperArmR 
 const HANDS = [[B.upperArmL, 0], [B.upperArmR, 1]],
   ON_IT = 0.08, // a wrist nearer the gun than this has hold of it, and at twice this it has not (m)
   REACH = 0.96 * (LEN.upperArm + LEN.forearm), // as far as he gets to it (m)
+  LATE_ARM = 0.22, // (s)
   EARLY = 0.3, // (of the way)
   GRABS = 14, // how fast it takes hold or lets go (1/s)
   ELBOW_FAST = 12, // (rad/s round the line from his shoulder to his hand)
@@ -268,7 +269,10 @@ export class Mount {
   _lands(v, out = null) {
     const C = this.clear,
       hip = v.seatPos(this.seat, new THREE.Vector3(), 'hip');
-    landing(v, this.seat, hip, C.at, out?.side, out?.outside(new THREE.Vector3()));
+    // (Not where another of them comes down.)
+    const all = (v.cleared ??= []).filter((o) => o !== this && o.clear && o.v === v);
+    v.cleared = [...all, this];
+    landing(v, this.seat, hip, C.at, out?.side, out?.outside(new THREE.Vector3()), all.map((o) => o.clear.at));
     C.yaw = Math.atan2(hip.x - C.at.x, hip.z - C.at.z) + 0.5 * Math.sin(this.seat * 2.4);
   }
 
@@ -368,7 +372,7 @@ export class Mount {
     const v = this.v;
     const out = this.clear;
     this.put.on = false;
-    this.clear = null;
+    this.clear = this.late = null;
     if (!v && !this.T) return; // (on his feet: he falls where he stands)
     this.push.set(s.body.vx, 0, s.body.vz);
     if (out) {
@@ -454,7 +458,7 @@ export class Mount {
     const m = this.m,
       root = m.root;
     if (this.put.on) this._steady(root);
-    if (!(this.t < this.T)) return;
+    if (!(this.t < this.T)) return this._lateArm(pose);
     const F = this.from,
       k = smooth(this.t / this.T);
     const r = this.base?.model.root;
@@ -858,6 +862,31 @@ export class Mount {
     F.held.dt = dt;
     F.held.n++;
     mp.fk(pose);
+    HANDS.forEach(([a, i]) => {
+      const L = ((this.late ??= [])[i] ??= { q: [0, 1, 2].map(() => new THREE.Quaternion()), by: [0, 1, 2].map(() => new THREE.Quaternion()), left: 0, fresh: true });
+      L.q.forEach((q, j) => q.copy(pose.q[a + j]));
+      L.left = F.held[i].takes < 0.5 && F.held[i].w > 0.05 ? LATE_ARM : 0;
+      L.fresh = true;
+    });
+  }
+
+  // A hand he took off his gun just as he was there (off at a run, the gun in the
+  // other hand): it comes to where it swings from where it was, not at once.
+  _lateArm(pose) {
+    if (!this.late?.some((L) => L.left > 0)) return;
+    for (const [a, i] of HANDS) {
+      const L = this.late[i];
+      if (!(L.left > 0)) continue;
+      L.left -= this.was.dt || 0;
+      const k = smooth(clamp01(L.left / LATE_ARM));
+      for (let j = 0; j < 3; j++) {
+        const q = pose.q[a + j];
+        if (L.fresh) L.by[j].copy(q).invert().multiply(L.q[j]);
+        q.multiply(_q.copy(NONE).slerp(L.by[j], k));
+      }
+      L.fresh = false;
+    }
+    this.m.mp.fk(pose);
   }
 
   // On its way to his gun or from it his hand goes past it, not through it: to is
@@ -1092,6 +1121,14 @@ export class Mount {
         }
       }
     } else if (u > 0 && !D.v.isBike && arms.info && (arms.gunVisible ?? true)) this._gunOver(u);
+    // (His gun beside him, not through him, as he sinks down on it and as he goes
+    // over the side: moved off him no faster than so much.)
+    if (arms.info && m.gun && (arms.gunVisible ?? true)) {
+      const by = (D.by ??= new THREE.Vector3());
+      outOfHim(arms.info, m.gun, arms.G, mp, _g.copy(by).multiplyScalar(0.96)).clampLength(0, 0.45);
+      by.add(_g.sub(by).clampLength(0, 0.08));
+      arms.G.p.add(by);
+    }
     root.updateMatrixWorld(true);
     if (!(u > 0)) return;
     // (No part of him goes into the ground.)
@@ -1137,11 +1174,6 @@ export class Mount {
     _gm.copy(root.matrixWorld).invert().multiply(car.matrixWorld);
     G.q.setFromRotationMatrix(_gm).multiply(_gq);
     G.p.copy(_p.applyMatrix4(_gm)).sub(mid.applyQuaternion(G.q));
-    // (Beside him, not through him: moved off him no faster than so much.)
-    const by = (D.by ??= new THREE.Vector3());
-    outOfHim(arms.info, this.m.gun, G, this.m.mp, _g.copy(by).multiplyScalar(0.9)).clampLength(0, 0.4);
-    by.add(_g.sub(by).clampLength(0, 0.05));
-    G.p.add(by);
   }
 }
 const LEVEL = 0.35, // (how steep it lies at the most as it is let go: the sine)

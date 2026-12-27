@@ -3,7 +3,10 @@
 // length when he lies down). It is what makes a man stand on the ground rather
 // than in front of it, in the shade, beyond the reach of the sun's shadows and
 // at graphics levels without contact shadows. All the soldiers' patches are one
-// draw call: a small flat piece each, laid along the slope.
+// draw call: a small flat piece each, laid along the slope of what is under him.
+// It goes as he leaves that: jumping, climbing down from a lorry, thrown from a
+// saddle or lying dead across a bonnet, he has none. (It once stayed at the
+// height of his feet or his seat, a dark disc through his hips.)
 //
 //   shade.add(s, dist);   // each soldier, each frame, once he is posed
 //   shade.add(null);      // (a man who is not to be seen)
@@ -11,6 +14,7 @@ import * as THREE from 'three';
 import { B, BIND } from '../actors/soldierRig.js';
 
 const MAX = 160; // soldiers
+const CLEAR = 0.4; // m: this far off the ground he shades it no more
 const FAR = 140; // m: beyond this the patch is smaller than a pixel or two
 
 const VERT = /* glsl */ `
@@ -96,9 +100,22 @@ export class FootShade {
     if (!s || dist > FAR || i >= MAX) return;
     const m = s.model;
     const root = m.root.position;
-    const yaw = m.root.rotation.y;
+    // (Which way he faces, from his turn as a whole: tilted with a machine he gets
+    // off, rotation.y alone can be the wrong way round.)
+    const q = m.root.quaternion;
+    const yaw = Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.x * q.x + q.y * q.y));
     const c = Math.cos(yaw),
       n = Math.sin(yaw);
+    const x = root.x + m.mp.p[B.hips].x * c + m.mp.p[B.hips].z * n,
+      z = root.z - m.mp.p[B.hips].x * n + m.mp.p[B.hips].z * c;
+    // The height and the slope under his middle; a floor or a bridge is level.
+    const hf = this.world.hf;
+    const h = hf.getHeight(x, z);
+    const under = s.view?.under ? s.view.under.at(x, z) : Math.abs(h - root.y) < 0.35 ? h : root.y;
+    const ground = Math.abs(h - under) < 0.05;
+    const sx = ground ? (hf.getHeight(x + 0.4, z) - hf.getHeight(x - 0.4, z)) / 0.8 : 0,
+      sz = ground ? (hf.getHeight(x, z + 0.4) - hf.getHeight(x, z - 0.4)) / 0.8 : 0;
+    const over = root.y - under;
     // A point of the body, as the pose has it now: across and along the ground
     // from his root, and its height over the root.
     const at = (bone) => {
@@ -113,7 +130,8 @@ export class FootShade {
     const mx = mid.x,
       mz = mid.z,
       hipY = mid.y;
-    let size = 0.85;
+    let size = 0.85,
+      off; // how far the lowest of him is off the ground (m)
     if (lying) {
       size = 1.5;
       const h = at(B.head);
@@ -123,14 +141,19 @@ export class FootShade {
         lz = l.z,
         r = at(B.footR);
       iB.setXYZW(i, 0, 0, (lx + r.x) / 2 - mx, (lz + r.z) / 2 - mz);
-      iLook.setXYZW(i, 0.24, 0.66, 0.6, 0.3);
+      const { p } = m.mp;
+      off = over + Math.min(p[B.hips].y - 0.14, p[B.head].y - 0.12, p[B.footL].y - 0.1, p[B.footR].y - 0.1);
+      iLook.setXYZW(i, 0.24, 0.6, 0.54, 0.3);
     } else {
+      off = Infinity;
       // The boots: from the heel to the toe, fainter as a foot leaves the ground.
       const foot = (bone, out) => {
         const p = at(bone);
         const x = p.x - mx,
           z = p.z - mz,
           up = p.y - BIND[bone].y;
+        // (On a slope one foot stands lower than the other.)
+        off = Math.min(off, up + over - x * sx - z * sz);
         const f = _f.set(0, 0, -1).applyQuaternion(m.mp.q[bone]);
         const fx = f.x * c + f.z * n,
           fz = -f.x * n + f.z * c;
@@ -141,21 +164,14 @@ export class FootShade {
         r = foot(B.footR, iB);
       // (Crouched, he keeps more of the sky off.)
       const low = THREE.MathUtils.clamp((0.95 - hipY) / 0.5, 0, 1);
-      iLook.setXYZW(i, 0.09, 0.74 * l, 0.74 * r, 0.36 + 0.12 * low);
+      iLook.setXYZW(i, 0.105, 0.6 * l, 0.6 * r, 0.3 + 0.12 * low);
     }
-    const x = root.x + mx,
-      z = root.z + mz;
-    // The slope and the height under his middle; on a floor or a bridge, level
-    // with his feet.
-    const hf = this.world.hf;
-    const h = hf.getHeight(x, z);
-    const ground = Math.abs(h - root.y) < 0.35;
-    const sx = ground ? (hf.getHeight(x + 0.4, z) - hf.getHeight(x - 0.4, z)) / 0.8 : 0,
-      sz = ground ? (hf.getHeight(x, z + 0.4) - hf.getHeight(x, z - 0.4)) / 0.8 : 0;
-    iAt.setXYZW(i, x, ground ? h : root.y, z, size);
+    const near = 1 - THREE.MathUtils.smoothstep(off, 0.1, CLEAR);
+    if (near <= 0) return;
+    iAt.setXYZW(i, x, under, z, size);
     iSlope.setXY(i, sx, sz);
     // Fainter far off, and where the picture gets contact shadows of its own.
-    const k = (1 - THREE.MathUtils.smoothstep(dist, FAR * 0.6, FAR)) * (this.world.quality?.ssao ? 0.85 : 1);
+    const k = near * (1 - THREE.MathUtils.smoothstep(dist, FAR * 0.6, FAR)) * (this.world.quality?.ssao ? 0.85 : 1);
     iLook.setY(i, iLook.getY(i) * k);
     iLook.setZ(i, iLook.getZ(i) * k);
     iLook.setW(i, iLook.getW(i) * k);

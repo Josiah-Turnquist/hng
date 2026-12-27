@@ -279,7 +279,9 @@ export class Frame {
   // opts: rot {yaw,pitch,roll}, uv: 'frame' | 'box', color [r,g,b] (linear),
   // faces: { px: matKey|null, ... } overrides (null skips a face), skip: ['ny', ...],
   // col: collider material name (adds a matching collider), colFlags, colThick,
-  // nav: false to keep it out of the nav blockers.
+  // nav: false to keep it out of the nav blockers. broken: a lump knocked off
+  // something (its corners broken away, each by its own amount up to so much, and
+  // dirty towards the ground); how it looks only.
   obox(mat, cx, cy, cz, hx, hy, hz, opts = {}) {
     const r = opts.rot;
     const R = r ? rotMatrix(r.yaw || 0, r.pitch || 0, r.roll || 0) : IDENT;
@@ -287,6 +289,7 @@ export class Frame {
     const color = opts.color || WHITE;
     const faces = opts.faces;
     const skip = opts.skip;
+    const broken = opts.broken || 0;
     const c = this.c,
       s = this.s;
     const uo = this.uvOff;
@@ -311,11 +314,22 @@ export class Frame {
       const wnx = c * fnx + s * fnz;
       const wnz = -s * fnx + c * fnz;
       const base = bk.count;
+      const at = bk.nor.length;
       for (let k = 0; k < 4; k++) {
         const sg = fd.c[k];
-        const lx = sg[0] * hx,
+        let lx = sg[0] * hx,
           ly = sg[1] * hy,
-          lz = sg[2] * hz;
+          lz = sg[2] * hz,
+          dirt = 1;
+        if (broken) {
+          // (The same corner breaks the same way on all three faces that meet there.)
+          const id = (sg[0] > 0 ? 1 : 0) + (sg[1] > 0 ? 2 : 0) + (sg[2] > 0 ? 4 : 0);
+          const h = Math.abs(Math.sin(cx * 12.9898 + cz * 78.233 + id * 37.719) * 43758.5453);
+          lx *= 1 - broken * (h % 1);
+          ly *= 1 - broken * ((h * 7.31) % 1);
+          lz *= 1 - broken * ((h * 13.7) % 1);
+          dirt = 0.92 + 0.12 * ((h * 3.7) % 1) - (R[3] * lx + R[4] * ly + R[5] * lz < 0 ? 0.38 : 0);
+        }
         const px = cx + R[0] * lx + R[1] * ly + R[2] * lz;
         const py = cy + R[3] * lx + R[4] * ly + R[5] * lz;
         const pz = cz + R[6] * lx + R[7] * ly + R[8] * lz;
@@ -331,7 +345,23 @@ export class Frame {
           planarUV(px + uo[0], py + uo[1], pz + uo[2], fnx, fny, fnz, _uv);
         }
         bk.uv.push(_uv[0] * ts, _uv[1] * ts);
-        bk.col.push(color[0], color[1], color[2]);
+        bk.col.push(color[0] * dirt, color[1] * dirt, color[2] * dirt);
+      }
+      if (broken) {
+        // (Its faces are no longer square to one another.)
+        const P = bk.pos,
+          o = base * 3;
+        const ax = P[o + 6] - P[o],
+          ay = P[o + 7] - P[o + 1],
+          az = P[o + 8] - P[o + 2],
+          bx = P[o + 9] - P[o + 3],
+          by = P[o + 10] - P[o + 4],
+          bz = P[o + 11] - P[o + 5];
+        const nx = ay * bz - az * by,
+          ny = az * bx - ax * bz,
+          nz = ax * by - ay * bx,
+          l = Math.hypot(nx, ny, nz) || 1;
+        for (let k = 0; k < 4; k++) (bk.nor[at + k * 3] = nx / l), (bk.nor[at + k * 3 + 1] = ny / l), (bk.nor[at + k * 3 + 2] = nz / l);
       }
       bk.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
       bk.count += 4;

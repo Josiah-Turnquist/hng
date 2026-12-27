@@ -31,7 +31,7 @@ export const SU = {
   buckleSteel: 0x6a6a62,
   pouch: 0x4a3626,
   pouchCloth: 0x6c6448,
-  roll: 0x6a6152,
+  roll: 0x6e6350, // greatcoat cloth, grey-brown
   rollTie: 0x3e3426,
   bag: 0x887d5c,
   canteen: 0x6c684a,

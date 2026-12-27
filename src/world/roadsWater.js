@@ -54,6 +54,140 @@ function ribbon(points, width, heightAt, { across = 5, lift = 0.04, vScale = 1, 
   return g;
 }
 
+// The same strip cut along the edges of the ground's own triangles, each piece laid
+// flat on the one it is over; where a whole piece of strip lies well enough on the
+// ground, it stays whole. (Laid on the ground at its own corners only, the
+// strip ran under every bump between them, and hard-edged patches of bare ground
+// stood out of the road.)
+function drape(strip, hf, lift) {
+  const P = strip.attributes.position,
+    T = strip.attributes.uv,
+    idx = strip.index;
+  const pos = [],
+    uv = [],
+    nor = [],
+    tris = [];
+  const n = { x: 0, y: 1, z: 0 };
+  // A point: where on the ground's grid (cells), and where on the strip.
+  const corner = (i) => [(P.getX(i) + hf.half) / hf.cell, (P.getZ(i) + hf.half) / hf.cell, T.getX(i), T.getY(i)];
+  const high = (p) => hf.getHeight(p[0] * hf.cell - hf.half, p[1] * hf.cell - hf.half);
+  // (The grid's lines, across, along and corner to corner.)
+  const LINES = [(p) => p[0], (p) => p[1], (p) => p[0] + p[1]];
+  const cut = (poly, line, done) => {
+    if (line === LINES.length) return done(poly);
+    const at = poly.map(LINES[line]);
+    const lo = Math.floor(Math.min(...at) + 1e-6),
+      hi = Math.ceil(Math.max(...at) - 1e-6);
+    for (let k = lo; k < hi; k++) {
+      let part = poly;
+      if (hi - lo > 1) for (const [side, edge] of [[1, k], [-1, k + 1]]) {
+        const out = [];
+        for (let i = 0; i < part.length; i++) {
+          const a = part[i],
+            b = part[(i + 1) % part.length],
+            da = side * (LINES[line](a) - edge),
+            db = side * (LINES[line](b) - edge);
+          if (da >= 0) out.push(a);
+          if (da >= 0 !== db >= 0) out.push(a.map((v, j) => v + ((b[j] - v) * da) / (da - db)));
+        }
+        part = out;
+        if (part.length < 3) break;
+      }
+      if (part.length > 2) cut(part, line + 1, done);
+    }
+  };
+  const seen = new Map();
+  const put = (p) => {
+    const key = `${Math.round(p[0] * 500)},${Math.round(p[1] * 500)},${Math.round(p[3] * 500)}`;
+    let i = seen.get(key);
+    if (i === undefined) {
+      seen.set(key, (i = pos.length / 3));
+      const x = p[0] * hf.cell - hf.half,
+        z = p[1] * hf.cell - hf.half;
+      pos.push(x, hf.getHeight(x, z) + lift, z);
+      hf.getNormal(x, z, n);
+      nor.push(n.x, n.y, n.z);
+      uv.push(p[2], p[3]);
+    }
+    return i;
+  };
+  // Is a flat piece nowhere under the ground, nor held up off it?
+  const lies = (t) => {
+    const h = t.map(high);
+    for (let a = 0; a <= 4; a++)
+      for (let b = 0; a + b <= 4; b++) {
+        const c = 4 - a - b;
+        const d = (a * h[0] + b * h[1] + c * h[2]) / 4 - high([0, 1].map((j) => (a * t[0][j] + b * t[1][j] + c * t[2][j]) / 4));
+        if (d < 0.01 - lift || d > 0.1) return false;
+      }
+    return true;
+  };
+  const list = [];
+  const cutEdges = new Set();
+  const edge = (a, b) => (a < b ? `${a},${b}` : `${b},${a}`);
+  for (let i = 0; i < idx.count; i += 3) {
+    const ids = [0, 1, 2].map((k) => idx.getX(i + k));
+    const t = { ids, at: ids.map(corner) };
+    t.whole = lies(t.at);
+    if (!t.whole) ids.forEach((a, k) => cutEdges.add(edge(a, ids[(k + 1) % 3])));
+    list.push(t);
+  }
+  // The corners of a whole piece. (Where the next piece is cut, this one has the
+  // same points along that edge: without them a hair of bare ground showed
+  // between the two.)
+  const round = ({ ids, at }) => {
+    const all = [];
+    at.forEach((a, k) => {
+      const b = at[(k + 1) % 3];
+      all.push(a);
+      if (!cutEdges.has(edge(ids[k], ids[(k + 1) % 3]))) return;
+      const ts = [];
+      for (const line of LINES) {
+        const p = line(a),
+          q = line(b);
+        for (let n = Math.ceil(Math.min(p, q)); n <= Math.max(p, q); n++) if (p !== q) ts.push((n - p) / (q - p));
+      }
+      for (const t of ts.sort((p, q) => p - q)) if (t > 1e-5 && t < 1 - 1e-5) all.push(a.map((v, j) => v + (b[j] - v) * t));
+    });
+    return all;
+  };
+  const middle = ({ at }) => [0, 1, 2, 3].map((j) => (at[0][j] + at[1][j] + at[2][j]) / 3);
+  // (One that lies badly with those is cut too, until all of them lie well.)
+  for (let again = true; again; ) {
+    again = false;
+    for (const t of list) {
+      if (!t.whole) continue;
+      const all = round(t);
+      if (all.length === 3 || all.every((a, k) => lies([middle(t), a, all[(k + 1) % all.length]]))) continue;
+      t.whole = false;
+      t.ids.forEach((a, k) => cutEdges.add(edge(a, t.ids[(k + 1) % 3])));
+      again = true;
+    }
+  }
+  for (const t of list) {
+    if (!t.whole) {
+      cut(t.at, 0, (poly) => {
+        const v = poly.map(put).filter((a, k, l) => a !== l[(k + 1) % l.length]);
+        for (let k = 1; k < v.length - 1; k++) tris.push(v[0], v[k], v[k + 1]);
+      });
+      continue;
+    }
+    const v = round(t).map(put).filter((a, k, l) => a !== l[(k + 1) % l.length]);
+    if (v.length === 3) tris.push(...v);
+    else if (v.length > 3) {
+      const mid = put(middle(t));
+      v.forEach((a, k) => tris.push(mid, a, v[(k + 1) % v.length]));
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(tris);
+  g.computeBoundingSphere();
+  return g;
+}
+
 export function buildRoads(terrain, textures) {
   const hf = terrain.hf;
   const group = new THREE.Group();
@@ -86,11 +220,7 @@ export function buildRoads(terrain, textures) {
     }
     if (run.length > 1) runs.push(run);
     runs.forEach((r, i) => {
-      const geo = ribbon(r, width, (x, z) => hf.getHeight(x, z), {
-        across: 7,
-        lift: 0.03,
-        vScale: 1 / 12,
-      });
+      const geo = drape(ribbon(r, width, () => 0, { across: 3, vScale: 1 / 12 }), hf, 0.03);
       const mesh = new THREE.Mesh(geo, mat);
       mesh.receiveShadow = true;
       mesh.renderOrder = 1;

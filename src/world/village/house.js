@@ -448,7 +448,7 @@ export function buildHouse(B, h, ctx) {
     rubblePile(f, p.x, p.y, p.z, p.rx, p.rz, p.h, { seed: dr.int(0, 1e6), beams: p.beams, yaw: p.yaw ? p.yaw : 0, plasterColor: wallColor, onGround: p.y < -0.05, collide: p.collide });
   }
   for (const rp of ramps) rampCollider(f, rp.a[0], f.groundY(rp.a[0], rp.a[2]) - 0.02, rp.a[2], rp.b[0], 0.06, rp.b[2], rp.w, 0.3, 'stone');
-  if (dmg) scatter(f, 0, groundY + 0.02, D / 2 + 1.5, W / 2, 8, { seed: dr.int(0, 1e6), plasterColor: wallColor });
+  if (dmg) scatter(f, 0, groundY + 0.02, D / 2 + 1.5, W / 2, 8, { seed: dr.int(0, 1e6), plasterColor: wallColor, groundAt: (x, z) => f.groundY(x, z) + 0.02 });
 
   // ---- Furniture ----------------------------------------------------------------------
   // Keep a clear zone behind every door so furniture never blocks a doorway.

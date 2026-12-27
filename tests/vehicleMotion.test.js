@@ -76,6 +76,31 @@ test('thrown out of a car that goes over, they leave it over its side or by a do
   assert.deepEqual(turn(0), [0, 0]);
 });
 
+test('thrown out of a car together, they do not fly or land in one another', () => {
+  const r = new Ride('willys_mb', ['m1_garand', 'thompson_m1a1', 'm1_carbine', 'm1_garand'].map((gun) => ({ gun })));
+  r.run(1).run(0.1, 1, 0, { draw: true });
+  const { v } = r;
+  v.body.velocity.set(6.5, 2.2, 0);
+  v.body.angular.set(0, 0, -6.5);
+  let close = 0,
+    seen = 0;
+  for (let k = 0; k < 110; k++) {
+    v.driverInput(0, 0);
+    v.step(1 / 120);
+    v.step(1 / 120);
+    r.game.time += 1 / 60;
+    r.draw(1 / 60);
+    const hips = [];
+    for (const { model: m } of r.men) {
+      const M = m.anim.mount;
+      if (M.tumble?.out && M.t < M.T && M.t > M.tumble.out.time) hips.push(m.mp.p[0].clone().applyMatrix4(m.root.matrixWorld));
+    }
+    hips.forEach((a, i) => hips.slice(0, i).forEach((b) => (seen++, (close += a.distanceTo(b) < 0.4 ? 1 : 0))));
+  }
+  assert.ok(seen > 150);
+  assert.ok(close <= 10, `${close} of ${seen}`); // (it was 27)
+});
+
 test('thrown out of a car beside a tree, they go round it', () => {
   let most = 0;
   for (const x of [-1.9, -2.1, -2.3]) {

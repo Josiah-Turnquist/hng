@@ -1673,24 +1673,65 @@ function sackMouth(b, f, st) {
   b.tube([ring(-0.044, 0.034, 0.021), ring(-0.042, 0.0375, 0.0245), ring(-0.03, 0.0375, 0.0245), ring(-0.028, 0.034, 0.021)], { seg: 14 });
 }
 
-// Soviet skatka: the greatcoat rolled into a horseshoe over the left shoulder,
-// ends tied at the right hip. g: garment (to lie on).
+// Cloth rolled up, along the middles of its rings ({ c, rx, rz, side }): the
+// free edge of the cloth runs along it, a dark line over a step, with a layer
+// showing under it; it is uneven to the hand, and drawn in where it is tied
+// (ties: at which rings). At its ends the layers show as a coil.
+function clothRoll(b, rings, { seg, ties = [], lod = 0 }) {
+  if (lod) return b.tube(rings, { seg, capStart: 0.4, capEnd: 0.4 });
+  const n = rings.length;
+  const end = (at, next) => {
+    const out = at.c.clone().sub(next.c).normalize();
+    const ring = (k, up) => ({ ...at, c: at.c.clone().addScaledVector(out, up), rx: at.rx * k, rz: at.rz * k });
+    return [ring(0.86, 0.007), ring(0.56, 0.009), ring(0.5, 0.001), ring(0.004, 0.006)];
+  };
+  const all = [...end(rings[0], rings[1]).reverse(), ...rings, ...end(rings[n - 1], rings[n - 2])];
+  const drawn = (k) => {
+    let d = 0;
+    for (const t of ties) d = Math.max(d, 1 - Math.abs(k - t) / 1.6);
+    return d;
+  };
+  // How far round from the free edge a place is (-PI .. PI): it wanders a little.
+  const past = (k, a) => {
+    const d = a - 0.75 - 0.22 * Math.sin(k * 0.7);
+    return d - 2 * PI * Math.round(d / (2 * PI));
+  };
+  b.tube(all, {
+    seg,
+    disp: (i, a) => {
+      const k = i - 4;
+      if (k < 0 || k >= n) return 0;
+      const d = past(k, a);
+      return (d < 0 ? 0.0035 * Math.max(0, 1 + d / 2.4) : 0) + 0.0022 * Math.sin(k * 1.9 + a * 2) + 0.0014 * Math.sin(k * 3.7 - a * 3) - 0.007 * drawn(k);
+    },
+    shade: (i, a) => {
+      const k = i - 4;
+      if (k < 0 || k >= n) return i === 1 || i === n + 6 ? 0.4 : 0.85;
+      const d = past(k, a);
+      return (1 - 0.5 * Math.exp(-(((d - 0.2) / 0.26) ** 2)) - 0.22 * Math.exp(-(((Math.abs(d) - 2.1) / 0.25) ** 2))) * (0.93 + 0.08 * Math.sin(k * 1.9 + a * 2)) * (1 - 0.25 * drawn(k));
+    },
+  });
+}
+
+// Soviet skatka: the greatcoat rolled up and worn over the left shoulder, its
+// two ends side by side at the right hip, tied together there. g: garment (to
+// lie on).
 export function skatka(b, g, st, lod) {
   const R = 0.048;
   const cps = [
-    { t: PI, y: 1.478 },
-    { x: -0.07, y: 1.4, side: -1 },
-    { x: 0.02, y: 1.29, side: -1 },
+    { t: -0.27, y: 1.0 },
+    { t: -0.29, y: 1.08 },
     { x: 0.1, y: 1.17, side: -1 },
-    { t: -0.25, y: 1.08 },
-    { t: 0.05, y: 1.06 },
-    { t: 0.35, y: 1.08 },
-    { x: 0.1, y: 1.17, side: 1 },
-    { x: 0.02, y: 1.29, side: 1 },
+    { x: 0.02, y: 1.29, side: -1 },
+    { x: -0.07, y: 1.4, side: -1 },
+    { t: PI, y: 1.478 },
     { x: -0.07, y: 1.4, side: 1 },
-    { t: PI - 0.01, y: 1.478 },
+    { x: 0.02, y: 1.29, side: 1 },
+    { x: 0.1, y: 1.17, side: 1 },
+    { t: 0.31, y: 1.08 },
+    { t: 0.29, y: 0.99 },
   ];
-  const path = torsoPath(g, cps, R * 0.85 + 0.008, lod ? 0.12 : 0.04);
+  const path = torsoPath(g, cps, R * 0.85 + 0.008, lod ? 0.12 : 0.044);
   b.bones(torsoWeights);
   b.material(CELL.wool);
   b.paint(st.roll);
@@ -1699,35 +1740,30 @@ export function skatka(b, g, st, lod) {
     const n = torsoNormal(q.t, q.y, new THREE.Vector3());
     return { c: q.p, rx: R * 0.85, rz: R, side: [n.x, n.y, n.z] };
   });
-  b.tube(rings, {
-    seg: [12, 6, 5][lod],
-    capStart: 0.6,
-    capEnd: 0.6,
-    disp: lod
-      ? null
-      : (k, a) => {
-          // The rolled layers show as a slight spiral.
-          const ph = k * 0.9 + a / (2 * PI);
-          return 0.002 * (ph - Math.floor(ph));
-        },
-  });
+  const ties = [0.3, 0.7].map((k) => Math.floor(k * (path.length - 1)));
+  clothRoll(b, rings, { seg: [12, 6, 5][lod], ties, lod });
   if (lod) return;
   b.material(CELL.leather);
   b.paint(st.rollTie ?? 0x3e3426);
-  for (const k of [0.2, 0.5, 0.8]) {
-    const i = Math.floor(k * (path.length - 1));
+  for (const i of ties) {
     const q = path[i];
     const n = torsoNormal(q.t, q.y, new THREE.Vector3());
     const nx = path[i + 1].p.clone().sub(q.p).normalize();
     b.part();
     b.tube(
       [
-        { c: q.p.clone().addScaledVector(nx, -0.007), rx: R * 0.85 + 0.003, rz: R + 0.003, side: [n.x, n.y, n.z] },
-        { c: q.p.clone().addScaledVector(nx, 0.007), rx: R * 0.85 + 0.003, rz: R + 0.003, side: [n.x, n.y, n.z] },
+        { c: q.p.clone().addScaledVector(nx, -0.007), rx: R * 0.85 - 0.002, rz: R - 0.002, side: [n.x, n.y, n.z] },
+        { c: q.p.clone().addScaledVector(nx, 0.007), rx: R * 0.85 - 0.002, rz: R - 0.002, side: [n.x, n.y, n.z] },
       ],
       { seg: 12 },
     );
   }
+  // One strap round both ends.
+  const [p0, p1] = [1, path.length - 2].map((i) => path[i].p);
+  const c = p0.clone().add(p1).multiplyScalar(0.5),
+    n = torsoNormal(0.01, 1.04, new THREE.Vector3());
+  b.part();
+  b.tube([-0.009, 0.009].map((y) => ({ c: c.clone().add(new THREE.Vector3(0, y, 0)), rx: R * 0.85 + 0.004, rz: p0.distanceTo(p1) / 2 + R + 0.003, side: [n.x, n.y, n.z] })), { seg: 16, exp: 3 });
 }
 
 // Cloth bandolier over one shoulder (US six-pocket M1 rifle bandolier) or a
@@ -1849,26 +1885,20 @@ export function packRoll(b, f, { w, h, r = 0.045, color, cell = CELL.wool, tie =
   b.paint(color);
   b.part();
   const rings = pts.map(([x, y]) => ({ c: f.point(x, y, r * 0.9), rx: r, rz: r * 0.92, side: [side.x, side.y, side.z] }));
-  b.tube(rings, {
-    seg: lod ? 6 : 10,
-    capStart: 0.5,
-    capEnd: 0.5,
-    // (The rolled layers show as a slight spiral.)
-    disp: lod ? null : (k, a) => 0.002 * ((k * 0.9 + a / (2 * PI)) % 1),
-  });
+  const ties = [0.14, 0.5, 0.86].map((k) => Math.round(k * (rings.length - 1)));
+  clothRoll(b, rings, { seg: lod ? 6 : 10, ties, lod });
   if (lod) return;
   // Three straps round it.
   b.material(CELL.leather);
   b.paint(tie);
-  for (const k of [0.14, 0.5, 0.86]) {
-    const i = Math.round(k * (rings.length - 1));
+  for (const i of ties) {
     const q = rings[i].c;
     const along = rings[Math.min(rings.length - 1, i + 1)].c.clone().sub(rings[Math.max(0, i - 1)].c).normalize();
     b.part();
     b.tube(
       [
-        { c: q.clone().addScaledVector(along, -0.007), rx: r + 0.003, rz: r * 0.92 + 0.003, side: [side.x, side.y, side.z] },
-        { c: q.clone().addScaledVector(along, 0.007), rx: r + 0.003, rz: r * 0.92 + 0.003, side: [side.x, side.y, side.z] },
+        { c: q.clone().addScaledVector(along, -0.007), rx: r - 0.002, rz: r * 0.92 - 0.002, side: [side.x, side.y, side.z] },
+        { c: q.clone().addScaledVector(along, 0.007), rx: r - 0.002, rz: r * 0.92 - 0.002, side: [side.x, side.y, side.z] },
       ],
       { seg: 10 },
     );

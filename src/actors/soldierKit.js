@@ -931,7 +931,10 @@ export class Outfit {
       b.sphereLight(vis, [...body.slice(plain.length), ...top], 0, nu);
     }
     b.sphereLight(vis.subarray(nu), this.info.spheres, nu, n);
-    b.dim(vis, 0.62);
+    // (Less on the clothes: most of what hides the sky from the chest and the
+    // sleeves here is the arms by his sides, and he seldom holds them so.)
+    b.dim(vis, 0.45, 0, nu);
+    b.dim(vis.subarray(nu), 0.62, nu, n);
     // (Only the cloth is split for them: straps, leather and metal are fine
     // enough, or too small to show a line.)
     const cut = (cell) => cell !== CELL.webbing && cell !== CELL.leather && cell !== CELL.metal;

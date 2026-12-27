@@ -25,6 +25,7 @@ export const GE = {
   sole: 0x141210,
   leather: 0x1d1a17,
   buckle: 0x5f6258,
+  blanket: 0x6b6c62, // field grey wool
   bag: 0x6a6850,
   bagTan: 0x7e7558,
   felt: 0x5e4632,
@@ -235,8 +236,9 @@ function assaultFrame(o) {
   // The mess tin at the top, the bag for the iron ration and tent pegs below.
   messTin(b, f.sub(0, -0.008, -0.004), GE, lod);
   pouch(b, f.sub(0, -0.165, 0.012), { w: 0.19, h: 0.095, d: 0.045, flap: 0.5, color: bagC, cell: CELL.duck, fastener: 'strap', lod, r: 0.018, bulge: 0.012 });
-  // The shelter quarter (in its splinter print) rolled round them.
-  packRoll(b, f.sub(0, -0.01, 0.012), { w: 0.19, h: 0.27, r: 0.036, color: CAMO_GREY, cell: CELL.splinter, tie: GE.leather, lod, drop: 0.9 });
+  // The blanket rolled round them. (It was the shelter quarter, but on a roll
+  // no thicker than an arm its big splinter print came out as shiny stripes.)
+  packRoll(b, f.sub(0, -0.01, 0.012), { w: 0.19, h: 0.27, r: 0.036, color: GE.blanket, cell: CELL.wool, tie: GE.leather, lod, drop: 0.9 });
 }
 
 function headgear(o, st, { allowCap = true, cover = 0.15, net = 0.2 } = {}) {

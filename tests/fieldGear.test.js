@@ -1,6 +1,6 @@
 // The field kit on the soldiers (src/actors/soldierKit*.js, soldierGear.js):
 // beside belt, pouches, canteen and tool, many carry what real ones did: the
-// German assault frame with its mess tin and rolled shelter quarter, a belt of
+// German assault frame with its mess tin and rolled blanket, a belt of
 // machine gun rounds, the Soviet gas mask bag and mess pot, the US blanket
 // roll and gas mask bag. And a man's kit is the same however far off he is.
 import test from 'node:test';
@@ -38,13 +38,13 @@ test('a kit takes the same random draws at every level of detail (it does not ch
   assert.ok(n >= 150);
 });
 
-test("German infantry: some carry the assault frame with the shelter quarter rolled round it; a machine gunner's mate a belt of rounds", () => {
-  // The roll: splinter cloth standing off the upper back.
+test("German infantry: some carry the assault frame with the blanket rolled round it; a machine gunner's mate a belt of rounds", () => {
+  // The roll: wool standing off the upper back (his tunic does not reach that far).
   const behind = (x, y, z) => z > 0.13 && y > 1.15;
-  const framed = variants('GE', 'infantry').filter((v) => count(buildOutfit('GE', 'infantry', v, 0, 'rifle').b, CELL.splinter, behind) > 150);
+  const framed = variants('GE', 'infantry').filter((v) => count(buildOutfit('GE', 'infantry', v, 0, 'rifle').b, CELL.wool, behind) > 150);
   assert.ok(framed.length >= 2 && framed.length <= 6, `${framed.length} of 8 with the frame`);
   // At the middle distance it is still there, in fewer points.
-  assert.ok(count(buildOutfit('GE', 'infantry', framed[0], 1, 'rifle').b, CELL.splinter, behind) > 20);
+  assert.ok(count(buildOutfit('GE', 'infantry', framed[0], 1, 'rifle').b, CELL.wool, behind) > 20);
   // A belt of rounds round the neck (several hundred points of metal down the
   // chest): on every man whose own gun is fed by belt, and on nobody else.
   const chest = (x, y, z) => z < -0.08 && y > 1.15 && y < 1.46 && Math.abs(x) > 0.05;

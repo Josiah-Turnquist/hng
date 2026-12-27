@@ -357,6 +357,7 @@ const GOES = 8, // how fast he goes out of it (m/s, against the car)
   FLUNG = 5, // and to the side so much at most,
   PUSHED = 16, // he goes no faster than this, whatever pushes him (m/s),
   SLIM = 0.55, // (curled up, he is so big to every side: m)
+  APART = 0.75, // two men keep so far from each other (their hips, m),
   WIDE = 0.4; // and stays so far outside of it as it comes round after him (his hips, m)
 // (He is down by this share of his time, and has the rest to come up again.)
 const LANDED = 0.62;
@@ -368,6 +369,8 @@ export class WayOut {
     const root = v.model.root,
       inv = _q.copy(root.quaternion).invert();
     this.v = v;
+    this.seat = seat;
+    this.missed = 0; // (looked at by the others so often since he was last drawn)
     // His root and his hips as they go with the car (in its own space).
     this.rootAt = root.worldToLocal(at.clone());
     this.rootWay = inv.clone().multiply(way);
@@ -408,6 +411,32 @@ export class WayOut {
     this.last = { at: V(0, 0, 0), turn: new THREE.Quaternion(), root: V(0, 0, 0), way: way.clone(), now: V(0, 0, 0), on: false }; // the same in the world
     this.vel = V(0, 0, 0); // how fast he goes (m/s),
     this.push = V(0, 0, 0); // and how far the car has pushed him off that since
+  }
+  // The others thrown out with him: one too near pushes him off to his side of him
+  // (each does the same, so either gives way by half).
+  _apart(dt) {
+    const all = (this.v.thrown ??= []);
+    if (!all.includes(this)) all.push(this);
+    this.missed = 0;
+    for (let i = all.length - 1; i >= 0; i--) {
+      const o = all[i];
+      if (o === this) continue;
+      if (++o.missed > all.length * 4) {
+        all.splice(i, 1); // (on his feet by now)
+        continue;
+      }
+      if (!o.last.on) continue;
+      _n.copy(this.at).sub(o.last.now);
+      const d = _n.length();
+      if (d >= APART) continue;
+      if (d < 0.05) _n.set(this.seat < o.seat ? 1 : -1, 0, 0);
+      const by = (APART - d) * Math.min(0.5, 20 * dt);
+      _n.normalize().multiplyScalar(by);
+      // (But never back towards the car.)
+      this.at.add(_n);
+      if (sphereBox(this.at, WIDE + 0.25, boxOf(this.v), _off) > 0) this.at.sub(_n);
+      else this.push.add(_n);
+    }
   }
   // A wall or a tree in his way pushes him round it.
   _round() {
@@ -493,6 +522,7 @@ export class WayOut {
       // (And as it comes round after him it takes him along on its outside.)
       this.push.multiplyScalar(Math.exp(-3 * dt));
       this.at.add(this.push);
+      this._apart(dt);
       this._off(boxOf(this.v), WIDE);
       this._round();
       // (And in the end he is where he comes up.)
@@ -513,7 +543,8 @@ export class WayOut {
 
 // ---------------------------------------------------------------------------
 // Room
-const _boxes = [];
+const _boxes = [],
+  _off = V(0, 0, 0);
 // Is there nothing solid in the way of a ball of radius r at p? (Not counting the
 // machine `but` itself.)
 export function roomAt(world, p, r, but) {
@@ -547,8 +578,9 @@ export function riseFor(world, a, b, least, but) {
 // something there, off its front or its back, or else ahead of it.
 const KNEELS = 0.6; // the room he takes, down on one knee with his gun (m, to every side)
 // (side: the one he goes out by, if he does: there, if it points well to that side.)
-// from: where he flies there from (else his seat).
-export function landing(v, seat, hip, out, side = 0, from = hip) {
+// from: where he flies there from (else his seat). taken: where the others thrown
+// out with him come down.
+export function landing(v, seat, hip, out, side = 0, from = hip, taken = []) {
   const w = v.world,
     root = v.model.root;
   const [W, , L] = v.def.dims;
@@ -577,19 +609,23 @@ export function landing(v, seat, hip, out, side = 0, from = hip) {
     out.y = v.standingHeight(out.x, out.z, Math.max(c.y, hip.y) + 0.3);
     return out;
   };
+  const free = () => taken.every((p) => Math.hypot(p.x - out.x, p.z - out.z) > KNEELS * 2);
   const over = !upperSide(root); // (end over end: they go out to the sides)
-  for (const [o, a] of [
+  const places = [
     ...(over ? [[0.4 + deep * 0.6 + own, s * (half + 0.6)]] : []),
     [2 + deep + own, seatAt * 1.8],
     [2 + deep, seatAt * 1.45 + s * 1.2],
     [0.4 + deep * 0.6, s * (half + 1)],
     [0.4 + deep * 0.6, -s * (half + 1)],
     [-2.6 - deep, seatAt * 1.45],
-  ]) {
-    at(o, a);
-    const to = _q3.set(out.x, out.y + 0.5, out.z);
-    if (roomAt(w, to, KNEELS, v) && clearWay(w, from, to, 0.4, v)) return out;
-  }
+  ];
+  // (Where nobody else comes down, if there is room for that.)
+  for (const alone of [true, false])
+    for (const [o, a] of places) {
+      at(o, a);
+      const to = _q3.set(out.x, out.y + 0.5, out.z);
+      if ((!alone || free()) && roomAt(w, to, KNEELS, v) && clearWay(w, from, to, 0.4, v)) return out;
+    }
   // (Hemmed in: anywhere round it, the nearest first.)
   for (let r = half + 0.9; r < half + 4; r += 0.6)
     for (let n = 0; n < 12; n++) {

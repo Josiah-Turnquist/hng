@@ -200,7 +200,7 @@ const PRESETS = {
   // Wood. b = (pores, finish roughness, ray flecks).
   gunWalnut: { mat: 'gunWood', world: 0.15, a: lin(0.31, 0.19, 0.118), b: raw(0.8, 0.5, 0.0) },
   gunBeech: { mat: 'gunWood', world: 0.15, a: lin(0.37, 0.205, 0.11), b: raw(0.3, 0.46, 0.7) },
-  gunBirch: { mat: 'gunWood', world: 0.15, a: lin(0.42, 0.215, 0.1), b: raw(0.2, 0.34, 0.15) }, // shellacked, reddish
+  gunBirch: { mat: 'gunWood', world: 0.15, a: lin(0.4, 0.262, 0.158), b: raw(0.2, 0.34, 0.15) }, // shellacked, a warm brown (redder, a stock by a man's arm looked like a bloody forearm)
   gunLaminate: { mat: 'gunWood', world: 0.15, a: lin(0.32, 0.175, 0.105), b: raw(0.15, 0.44, 0.35) },
   // Molded grips and furniture.
   gunBakelite: { mat: 'gunBakelite', world: 0.15, a: lin(0.17, 0.08, 0.052), b: raw(0.34, 0, 0) },
@@ -392,7 +392,7 @@ const LOW = {
   steelDark: [0.018, 0.019, 0.022],
   walnut: [0.08, 0.03, 0.012],
   beech: [0.1, 0.032, 0.012],
-  birch: [0.13, 0.035, 0.01],
+  birch: [0.122, 0.049, 0.02],
   laminate: [0.078, 0.025, 0.011],
   bakelite: [0.04, 0.016, 0.009],
   bakeliteBlack: [0.009, 0.008, 0.007],

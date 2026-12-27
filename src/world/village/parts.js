@@ -14,6 +14,14 @@ export const SHUTTER_FLAGS = FLAG_BULLET | FLAG_SIGHT;
 const ASHLAR_TINT = rgb(1, 1, 1);
 const STONE_SILL = rgb(0.95, 0.93, 0.88);
 const DUSTY_BRICK = rgb(0.72, 0.66, 0.62);
+// Broken stone and render lying about is dirty and weathered, not as pale as the
+// wall it fell from. (Clean, the blocks lay on the cobbles like white boxes.)
+const LYING = { ashlar: [0.5, 0.47, 0.42], plaster: [0.52, 0.49, 0.44] };
+const lying = (m, color) => {
+  const k = LYING[m];
+  return k ? (color ? color.map((v, i) => v * k[i] * 1.1) : k) : color;
+};
+const BROKEN = 0.5; // (how much of a corner may be gone)
 
 // ---------------------------------------------------------------------------------------
 // Windows. wall: Wall (geom.js). u0..u1 along the wall, y0..y1 in frame height.
@@ -393,8 +401,11 @@ export function rubblePile(f, x, y, z, rx, rz, h, o = {}) {
     const yy = py < 0.02 ? 0 : py * (0.85 + rng.range(0, 0.3));
     pos.setXYZ(i, px * n, yy, pz * n);
   }
-  geo.computeVertexNormals();
-  f.geometry('rubble', geo, mat4(x, y - 0.05, z, yaw, 0, 0, rx, h, rz), { color: o.color });
+  // (Each face by itself: with corners shared, one face had its corners laid out
+  // from different sides, and the stones on it were pulled out into long stripes.)
+  const heap = geo.toNonIndexed();
+  heap.computeVertexNormals();
+  f.geometry('rubble', heap, mat4(x, y - 0.05, z, yaw, 0, 0, rx, h, rz), { color: o.color });
   // Blocks lying on the pile.
   const pal = o.palette || ['stone', 'ashlar', 'plaster', 'brick'];
   const nb = o.blocks ?? Math.round(4 + rx * rz * 2.2);
@@ -412,7 +423,8 @@ export function rubblePile(f, x, y, z, rx, rz, h, o = {}) {
     f.obox(m, x + cy * lx + sy * lz, y + hh + sz * 0.2, z - sy * lx + cy * lz, sz * rng.range(0.8, 1.6), sz * rng.range(0.4, 0.8), sz * rng.range(0.7, 1.2), {
       rot: { yaw: rng.next() * TAU, pitch: rng.range(-0.5, 0.5), roll: rng.range(-0.5, 0.5) },
       uv: 'box',
-      color: tint,
+      color: lying(m, tint),
+      broken: BROKEN,
     });
   }
   if (o.beams) {
@@ -456,7 +468,8 @@ export function scatter(f, x, y, z, radius, count, o = {}) {
     f.obox(m, x + Math.cos(a) * rr, gy + sz * 0.25, z + Math.sin(a) * rr, sz * rng.range(0.8, 1.6), sz * 0.45, sz, {
       rot: { yaw: rng.next() * TAU, pitch: rng.range(-0.3, 0.3), roll: rng.range(-0.3, 0.3) },
       uv: 'box',
-      color: m === 'plaster' ? o.plasterColor : m === 'brick' ? DUSTY_BRICK : undefined,
+      color: lying(m, m === 'plaster' ? o.plasterColor : m === 'brick' ? DUSTY_BRICK : undefined),
+      broken: BROKEN,
     });
   }
 }

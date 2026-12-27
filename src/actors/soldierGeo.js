@@ -238,6 +238,9 @@ export function footWeights(side, y0 = 0.1, y1 = 0.17) {
 }
 
 // ---------------------------------------------------------------------------
+// The most the soft shade round things takes of the light (as a depth: 0.45 is a third).
+const SOFT_MOST = 0.45;
+
 // The surfaces of an outfit's parts, for its shadows (SkinBuilder.bakeOutfit).
 // Everything here is kept in lists that are used again for the next outfit:
 // making and clearing them anew cost more than the shadows did.
@@ -1771,7 +1774,10 @@ export class SkinBuilder {
       }
       o += top.at(P, N, at, own);
       const h = haze.at(P, N, at, out) - 0.07;
-      if (h > 0) o += h * soft;
+      // (Never deep on its own: it counts the arms, which hang by his sides in the
+      // bind pose, and each layer of cloth under the others. Unchecked, the waist
+      // and the sides of the chest were a black blotch once he raised his arms.)
+      if (h > 0) o += SOFT_MOST * (1 - Math.exp((-h * soft) / SOFT_MOST));
       return o > 0 ? 1 - Math.exp(-o) : 0;
     };
     const n = this.count;

@@ -442,3 +442,28 @@ test('getting out costs no frame that is felt, with the longest gun and one nobo
     Object.assign(P, kept);
   }
 });
+
+test('off the lorry at a sprint, the hand that lets go of his gun does not leap', () => {
+  const r = new Ride('opel_blitz', Array.from({ length: 5 }, (_, i) => (i === 4 ? { army: 'US', gun: 'm1_garand', cls: 'infantry' } : null)));
+  r.run(0.5).run(0.2, 0, 0, { draw: true });
+  const s = r.men[4],
+    b = s.body,
+    m = s.model;
+  r.v.exit(s);
+  let was = null,
+    most = 0;
+  for (let k = 0; k < 40; k++) {
+    const f = 5.5 * Math.min(1, k / 14);
+    b.vx = -Math.sin(b.yaw) * f;
+    b.vz = -Math.cos(b.yaw) * f;
+    b.x += b.vx / 60;
+    b.z += b.vz / 60;
+    b.sprinting = true;
+    r.game.time += 1 / 60;
+    r.draw(1 / 60);
+    const now = m.mp.p[B.handL].clone();
+    if (was && k > 18) most = Math.max(most, now.distanceTo(was));
+    was = now;
+  }
+  assert.ok(most < 0.08, `${(most * 100).toFixed(1)} cm in one frame`); // (it was 16)
+});
