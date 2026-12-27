@@ -60,10 +60,10 @@ const CURL = [
 // OVER, on his feet at the end.
 const CURLED = 0.24,
   OVER = 0.66;
-const FOLDED = 1.5; // (rad: a bipod's legs)
 const UPRIGHT = new THREE.Quaternion().setFromAxisAngle(AX, Math.PI / 2),
   BESIDE = V(0.467, 0.979, -0.359), // (his gun on its way from his back to his front)
-  CROSSED = 0.185; // (and by when it is there)
+  CROSSED = 0.185, // (and by when it is there)
+  OFF_BACK = 0.19; // (m)
 const WRIST = 1.27; // (rad)
 const ENDS = 0.9; // (from there what is left of his arms' way is made up)
 const ARM_FAST = 9, // how fast his arms turn at most (rad/s),
@@ -212,6 +212,8 @@ export function tumblePose(m, pose, F, off, way, u, W) {
         H.placeAnchor(info.anchors.gripR, mp.point(B.chest, BESIDE, _p));
         // (First out beside him, only then across: both at once went through his chest.)
         const k = clamp01(u / CROSSED);
+        // (And a little off his back first: that bends, and his gun does not.)
+        g.p.addScaledVector(_p.set(0, 0, 1).applyQuaternion(chest), OFF_BACK * ramp(0, 0.3, k) * (1 - ramp(0.5, 1, k)));
         g.lerp(H, ramp(0, 0.957, k));
         g.lerp(G, ramp(0.406, 1, k));
       } else {
@@ -230,10 +232,6 @@ export function tumblePose(m, pose, F, off, way, u, W) {
       aside.add(by.clampLength(0, GUN_ASIDE * (W.dt || 0)));
       g.p.addScaledVector(_n.copy(aside).applyQuaternion(mp.q[B.chest]), 1 - ramp(0.9, 1, u));
     }
-    // (The legs of a bipod fold back along the barrel: they stood a foot deep in the
-    // ground under him as he rolled.)
-    const legs = info.outline?.foot;
-    if (legs) legs.part.quaternion.multiply(_q.setFromAxisAngle(AX, -FOLDED * ramp(0, 0.16, u) * (1 - ramp(0.85, 1, u))));
     if (!out || out.lands) offGround(m, g, info.anchors);
     arms.holderOut = 'seat';
   }
@@ -323,7 +321,7 @@ export function settle(m, pose, hold = 0, hands = true) {
   const up = low < 0 ? -low : -low * hold;
   if (Math.abs(up) < 1e-4) return;
   pose.hips.y += up;
-  if (m.arms.holderOut === 'seat') m.arms.G.p.y += up;
+  if (m.arms.holderOut === 'seat' || m.arms.holderOut === 'sling') m.arms.G.p.y += up;
   m.mp.fk(pose);
 }
 

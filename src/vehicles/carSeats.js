@@ -86,11 +86,31 @@ export const CAR_SEATS = {
       { hip: [0.45, 1.36, -0.521], lean: 0.375, bend: -0.14, foot: [0.13, 0.95, 0.17, 0.175], knee: 0.237, hands: ['knee', 'gun'],
         guns: { short: [0.13, 0.2, -0.34, 1.372, 0.5, -0.12], long: [0.03, -0.239, -0.3, 0, -0.4, 0], huge: [0, -0.24, -0.3, 0, -0.4, 0] } },
       // The benches: six men down each side, 47 cm apart.
-      ...Array.from({ length: 12 }, (_, i) => ({ hip: [i < 6 ? -0.93 : 0.93, 1.71, 0.437 + (i % 6) * 0.47], turn: i < 6 ? -Math.PI / 2 : Math.PI / 2, lean: 0.02, bend: 0.038, foot: [0.1, 1.17, 0.4, 0], knee: 0.1, elbow: 0.054, hands: ['knee', 'gun'],
+      ...Array.from({ length: 12 }, (_, i) => ({ hip: [i < 6 ? -0.81 : 0.81, 1.71, 0.437 + (i % 6) * 0.47], turn: i < 6 ? -Math.PI / 2 : Math.PI / 2, lean: 0.02, bend: 0.038, foot: [0.1, 1.17, 0.4, 0], knee: 0.1, elbow: 0.054, hands: ['knee', 'gun'],
         guns: { short: [0.071, 0.196, -0.336, 0.588, 0.543, -0.083], long: [0, -0.291, -0.322, 0, -0.072, -0.12], huge: [0, -0.28, -0.31, 0, 0, -0.043] } })),
     ],
   },
 };
+
+// Over the side of an open car, in or out: how far out it is (m), how high that side is beside each seat
+// (m), how far he bends in over it (rad), and, where the canvas leaves only one
+// opening, how far back that is (z, the way he goes) and how long it takes (s).
+const OVER = {
+  willys_mb: { side: 0.785, tops: [0.76, 0.76, 0.94, 0.94], bends: [0.35, 0.35, 0.35, 0.35] },
+  kubelwagen: { side: 0.8, tops: [0.98, 0.98, 0.98, 0.98], bends: [0.35, 0.35, 0.35, 0.35] },
+  gaz67: { side: 0.72, tops: [0.76, 0.76, 0.76, 0.76], bends: [0.5, 0.5, 0.85, 0.85], door: 0.1, roof: true, long: 0.8 },
+};
+// Off a saddle and on: he comes up from it (rise, m) and his far leg swings back over
+// it (swing: that thigh out, down and back, and the knee bent, rad). And over the edge of a sidecar's boat.
+const SADDLE = { side: 0.25, half: 0.45, rise: 0.16, bends: [-0.15, -0.15, -0.15], swing: [0.7, 0.35, 0.5, 0.6], long: 0.64 };
+const BESIDE_BOAT = { ...SADDLE, long: 0.74 }; // (he stands further off: the outfit is wider)
+const BOAT = { wla_sidecar: [1.1, 0.76], r75_sidecar: [1.12, 0.76], m72_sidecar: [1.06, 0.82] };
+for (const id in BOAT) BOAT[id] = { side: BOAT[id][0], tops: [0, BOAT[id][1]], bends: [0, 0.3] };
+export function wayOver(v, seat) {
+  const id = v?.def.id ?? v?.model?.id;
+  if (v?.isBike) return v.seats[seat]?.style === 'sidecar' ? BOAT[id] || null : BOAT[id] ? BESIDE_BOAT : SADDLE;
+  return OVER[id]?.tops[seat] ? OVER[id] : null;
+}
 
 // Two meters of gun do not go into the lorry's cab, whichever way it is turned: it
 // lies in the back, on the floor between the benches.
@@ -131,6 +151,13 @@ const smooth = (t) => t * t * (3 - 2 * t);
 
 // The way a seat faces against the vehicle's front (rad, + to the left).
 export const seatTurn = (v, seat) => CAR_SEATS[v.def.id ?? v.model?.id]?.seats[seat]?.turn || 0;
+
+// In a car each man watches his own side of the road, those behind the more
+// (rad, + to the left): four men all looking dead ahead were four dolls.
+export function watchSide(v, seat) {
+  const S = CAR_SEATS[v.def.id ?? v.model?.id]?.seats[seat];
+  return !S || S.turn ? 0 : -Math.sign(S.hip[0]) * (seat > 1 ? 0.45 : 0.15);
+}
 
 // The fingers of a hand closed so far, worked out once: [index, thumb ...] turns.
 const closed = new Map();
@@ -182,6 +209,11 @@ export class Sitting {
     this.gun = null; // which gun he has with him (its model)
     this._gunOf = this._own = null;
     this._fingers = [null, null];
+  }
+
+  // His gun is not with him but on the floor behind, on its own legs.
+  get laid() {
+    return !!this._own && this._own === STOWED[this.gun];
   }
 
   // Sat in a seat of a vehicle, for this frame. False: nothing known of it.

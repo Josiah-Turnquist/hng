@@ -1214,8 +1214,12 @@ export class Vehicle {
     const local = this.worldToModel(hip, _v3);
     const side = local.x >= 0 ? 1 : -1;
     const halfW = this.def.dims[0] / 2 + 0.6;
+    // (Beside his own seat, so that those in front and those behind do not end up
+    // in one place.)
+    const own = this.def.exitZ?.[i];
     let placed = null;
     for (const [sx, dz] of [
+      ...(own === undefined ? [] : [[side, own]]),
       [side, 0],
       [-side, 0],
       [side, 1.5],

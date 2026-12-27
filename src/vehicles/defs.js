@@ -47,6 +47,8 @@ export const VEHICLES = {
     dragCoef: 0.75,
     frontalArea: 2.3,
     shiftTime: 0.55,
+    // (Where each gets out beside it: how far back, m.)
+    exitZ: [0.1, 0.1, 0.85, 0.85],
     seats: [
       { name: 'Driver', anchor: 'driverEye', eye: true, role: 'driver' },
       { name: 'Passenger', anchor: 'seat1' },
@@ -96,6 +98,7 @@ export const VEHICLES = {
     dragCoef: 0.8,
     frontalArea: 2.2,
     shiftTime: 0.5,
+    exitZ: [0, 0, 0.8, 0.8],
     seats: [
       { name: 'Driver', anchor: 'driverEye', eye: true, role: 'driver' },
       { name: 'Passenger', anchor: 'seat1' },
@@ -145,6 +148,7 @@ export const VEHICLES = {
     dragCoef: 0.8,
     frontalArea: 2.6,
     shiftTime: 0.6,
+    exitZ: [-0.25, -0.25, 0.45, 0.45],
     seats: [
       { name: 'Driver', anchor: 'driverEye', eye: true, role: 'driver' },
       { name: 'Passenger', anchor: 'seat1' },
@@ -557,6 +561,7 @@ export const VEHICLES = {
     dragCoef: 0.9,
     frontalArea: 4.5,
     shiftTime: 0.8,
+    exitZ: [-0.4, -0.4, ...[0, 1].flatMap(() => [0, 1, 2, 3, 4, 5].map((i) => 0.45 + 0.47 * i))],
     seats: [
       { name: 'Driver', anchor: 'driverEye', eye: true, role: 'driver' },
       { name: 'Passenger', anchor: 'seat1' },

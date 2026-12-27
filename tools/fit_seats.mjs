@@ -53,6 +53,7 @@ Object.assign(KEYS, {
 
 const WIDE = process.argv.includes('--wide'); // (and mind the worst of the rides)
 const HEAD = 0.09; // (m: so far a gun on a back stays from the next man's head)
+const SLANT = 0.85; // (rad: no further off upright than this, if it can be)
 const HIGH = 0.22; // (m: and is no higher up it than this)
 const CLEAR = 0.05; // (what a place may cost to be left as it is)
 const SMALL = 0.6; // (cm: not worth moving a gun for)
@@ -70,6 +71,7 @@ function cost(R, start, now, tell = null) {
     for (const m of r.ride.men) {
       if (m?.view.sit) m.view.sit._gunOf = null;
       if (m) m.view.slungOf = undefined;
+      if (m?.model.anim.mount) m.model.anim.mount.lies = null;
     }
     r.ride.draw(r.back ? 1e-5 : 1 / 30); // (in a turn he sways: as he is at that moment)
     const L = new Look(r.ride);
@@ -87,6 +89,11 @@ function cost(R, start, now, tell = null) {
     if (r.back) {
       // It hangs from his shoulders, not over them.
       if (now) c += Math.max(0, now[1] - HIGH) * 200;
+      // Across his back, not level like a bar behind it, and not far off to a side.
+      if (now) {
+        const level = Math.acos(Math.min(1, Math.abs(Math.cos(now[3]) * Math.cos(now[4]))));
+        c += Math.max(0, level - SLANT) * 14 + Math.max(0, Math.abs(now[4]) - 0.12) * 10 + Math.max(0, Math.abs(now[0]) - 0.1) * 60;
+      }
       // It lies on his pack, not in it: here as he is drawn, straps, roll and all.
       if (r.packed) {
         deepest(r.packed, _deep, () => -99);
@@ -142,12 +149,10 @@ function cost(R, start, now, tell = null) {
   c /= R.length;
   // (One bad case is not made good by five clean ones: WIDE.)
   if (WIDE) c += worst;
-  if (start) {
+  if (start && !R[0].back) {
     // (No further from the usual way than it must.)
     const o = start.length - 6;
-    if (start.length === now.length && start[0] === now[0]) for (let i = 0; i < 6; i++) c += Math.abs(start[o + i] - now[now.length - 6 + i]) * (i < 3 ? (o ? 3 : 14) : o ? 0.4 : 1.5);
-    // (On his back there is his pack: not nearer than the usual.)
-    if (!o) c += Math.max(0, start[2] - now[2]) * 120;
+    if (start.length === now.length && start[0] === now[0]) for (let i = 0; i < 6; i++) c += (o || i !== 2 ? 1 : 0) * Math.abs(start[o + i] - now[now.length - 6 + i]) * (i < 3 ? (o ? 3 : 14) : o ? 0.4 : 1.5);
   }
   return c;
 }
@@ -159,7 +164,9 @@ const OTHERS = {
     [1, 0.02, -0.28, -0.42, 0, -0.25, 1.5], [1, 0.02, -0.28, -0.42, 0, -0.25, -1.5], [1, 0.02, -0.28, -0.42, 0, -0.25, 3.1], [1, 0.1, -0.28, -0.5, 0, 0.3, 1.5]],
   lap: [[0, 0.06, 0.24, -0.26, 0.6, 0.5, 0], [0, 0.1, 0.24, -0.2, 0.9, 0.6, 0.3], [0, 0.05, 0.27, -0.3, 0.9, 0.4, -0.3], [0, 0.14, 0.24, -0.2, 1.3, 0.3, 0.2], [0, 0.1, 0.22, -0.16, 0.4, 0.7, 0], [0, 0.16, 0.22, -0.24, 1.35, 0.15, 1.2]],
   wheel: [[1, -0.2, 0.35, -0.8, 1.5, 0, 0], [1, -0.2, 0.35, -0.8, 1.4, 0, -1.5], [1, 0.33, -0.28, -0.1, 0, 0.25, 0], [1, 0.33, -0.28, -0.3, 0, 0.5, 1.5], [1, 0.33, -0.2, -0.3, 0, 0.9, 0], [1, 0.33, -0.2, 0.1, 0, -0.5, 0], [1, 0.8, 0.3, -0.75, -1.5, 0, 0], [1, 0.33, -0.25, 0.3, 0, -1.3, 0], [1, -0.3, -0.2, 0.1, 0, -0.5, 0], [1, 0.33, -0.28, -0.05, 0.2, -0.2, 1.5]],
-  back: [[0.06, -0.04, 0.26, 0.7, 0.1, 0], [0.03, -0.05, 0.24, 0.5, 0.1, -1.5], [0.03, -0.05, 0.24, 0.9, 0.1, 1.5], [0, 0, 0.27, 1.2, 0.1, 0], [0, -0.15, 0.27, 1.5, 0, 0], [0.1, 0, 0.26, 0.25, 0.15, 0], [-0.1, 0, 0.26, -0.5, 0.1, 0], [0.16, 0, 0.24, 0.05, 0.1, 1.5], [0, -0.25, 0.26, 1.5, 0, 1.5]],
+  // (Muzzle up over the one shoulder or the other, or down; sights out, or flat.)
+  back: [[0, -0.05, 0.26, 0.7, 0, 0], [0, -0.05, 0.26, -0.7, 0, 0], [0, 0.05, 0.26, 2.4, 0, 0], [0, 0.05, 0.26, -2.4, 0, 0], [0, 0, 0.26, 0.7, 0, 1.5], [0, 0, 0.26, -0.7, 0, 1.5], [0, 0, 0.26, 0.7, 0, -1.5], [0, 0, 0.26, -0.7, 0, -1.5], [0, 0.1, 0.26, 2.4, 0, 1.5], [0, 0.1, 0.26, -2.4, 0, -1.5], [0, 0, 0.26, 0.4, 0, 0], [0, 0, 0.26, -0.4, 0, 0], [0, 0, 0.26, 1, 0, 0], [0, 0, 0.26, -1, 0, 0],
+    [0.06, -0.04, 0.26, 0.7, 0.1, 0], [0.03, -0.05, 0.24, 0.5, 0.1, -1.5], [0.03, -0.05, 0.24, 0.9, 0.1, 1.5], [0, 0, 0.27, 1.2, 0.1, 0], [0, -0.15, 0.27, 1.5, 0, 0], [0.1, 0, 0.26, 0.25, 0.15, 0], [-0.1, 0, 0.26, -0.5, 0.1, 0], [0.16, 0, 0.24, 0.05, 0.1, 1.5], [0, -0.25, 0.26, 1.5, 0, 1.5]],
 };
 
 function fit(key, gun) {
@@ -232,7 +239,7 @@ function fit(key, gun) {
     delete T[gun];
   }
   const usual = cost(R, null, start, tell);
-  if (!(tell.cm > 1.2)) return { usual, best: usual };
+  if (!(tell.cm > 1.2) && !(back && usual > 1)) return { usual, best: usual };
   const at = (P) => {
     T[gun] = P;
     return cost(R, start, P);
@@ -246,14 +253,20 @@ function fit(key, gun) {
       for (const z of [0.2, 0.26])
         for (let a = -1.5; a <= 1.6; a += 0.3) for (const n of [-0.3, 0.1, 0.4]) others.push([0, y, z, a, n, 0]);
   }
-  const list = [start, ...(was ? [was] : []), ...others].map((P) => ({ P: [...P], c: at([...P]) })).sort((x, y) => x.c - y.c);
+  const list = [];
+  for (const P of [start, ...(was ? [was] : []), ...others]) {
+    list.push({ P: [...P], c: at([...P]) });
+    if (back && list.at(-1).c < CLEAR) break; // (nothing the matter with that)
+  }
+  list.sort((x, y) => x.c - y.c);
   let best = null;
-  for (const { P, c: c0 } of list.slice(0, WIDE ? 8 : 3)) {
+  for (const { P, c: c0 } of list.slice(0, WIDE ? 8 : back ? 2 : 3)) {
     let c = c0;
     const o = P.length - 6;
-    for (let step = 1; step > 0.1; step *= 0.5)
+    for (let step = 1; step > (back ? 0.2 : 0.1) && !(back && c < CLEAR); step *= 0.5)
       for (let pass = 0; pass < 2; pass++)
         for (let j = 0; j < 6; j++)
+          if (!back || j !== 2) // (how far out is worked out for each man: src/vehicles/onBack.js)
           for (const sign of [1, -1])
             for (let n = 0; n < 6; n++) {
               const keep = P[o + j];
@@ -265,7 +278,7 @@ function fit(key, gun) {
                 break;
               }
             }
-    if (!best || c < best.c) best = { P: P.map((x, i) => (o && !i ? x : Math.round(x * 1000) / 1000)), c };
+    if (!best || c < best.c - (back ? CLEAR : 0)) best = { P: P.map((x, i) => (o && !i ? x : Math.round(x * 1000) / 1000)), c };
   }
   const end = {};
   T[gun] = best.P;
@@ -279,7 +292,7 @@ function fit(key, gun) {
     else T[gun] = best.P;
   }
   if (got > usual * 0.8) delete T[gun];
-  return { usual, best: Math.min(got, usual), was: `${tell.what} ${tell.cm.toFixed(1)}`, now: end.cm ? `${end.what} ${end.cm.toFixed(1)}` : 'clear', kept: !!T[gun] };
+  return { usual, best: Math.min(got, usual), was: tell.cm ? `${tell.what} ${tell.cm.toFixed(1)}` : "level", now: end.cm ? `${end.what} ${end.cm.toFixed(1)}` : 'clear', kept: !!T[gun] };
 }
 const ARMIES = { GE: /kar98|mp40|mp34|stg44|mg42|mg34|gewehr|fg42|panzer/, SU: /mosin|ppsh|ppd|pps43|svt|avs|dp28|ptrd/ };
 

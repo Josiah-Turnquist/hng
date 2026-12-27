@@ -167,10 +167,12 @@ function heaped(list, size) {
 // Its surface, a part at a time (yields after each).
 const PART = 500; // (places looked at)
 function* skinning(s, gun) {
-  // (A bipod's legs by themselves, the last: thrown off with it they are folded.)
+  // (A bipod's legs by themselves, the last: thrown off with it they are folded.
+  // And its sling, before them: what lies on his back is the gun.)
   const cells = new Map(),
+    straps = new Map(),
     folds = new Map(),
-    legs = gun.userData.parts?.bipod,
+    { bipod: legs, sling } = gun.userData.parts || {},
     meshes = [],
     t = [V(0, 0, 0), V(0, 0, 0), V(0, 0, 0)];
   gun.updateWorldMatrix(true, true);
@@ -179,8 +181,8 @@ function* skinning(s, gun) {
     const P = o.isMesh && o.geometry.attributes.position;
     if (!P) return;
     let of = o;
-    while (of && of !== legs) of = of.parent;
-    meshes.push([P, o.geometry.index, new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld), of && legs ? folds : cells]);
+    while (of && of !== legs && of !== sling) of = of.parent;
+    meshes.push([P, o.geometry.index, new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld), !of ? cells : of === legs ? folds : straps]);
   });
   let done = 0;
   for (const [P, I, M, into] of meshes) {
@@ -206,14 +208,24 @@ function* skinning(s, gun) {
     }
   }
   yield;
-  const [at, heaps] = heaped([...cells.values()], HEAP),
-    [at2, heaps2] = folds.size ? heaped([...folds.values()], HEAP) : [[], []];
-  for (let h = 4; h < heaps2.length; h += 6) (heaps2[h] += at.length), (heaps2[h + 1] += at.length);
-  s.solid = heaps.length;
-  s.heaps = Float64Array.of(...heaps, ...heaps2);
-  s.at = new Float64Array(at.length + at2.length);
-  s.at.set(at);
-  s.at.set(at2, at.length);
+  const all = [cells, straps, folds].map((c) => (c.size ? heaped([...c.values()], HEAP) : [[], []]));
+  let n = 0;
+  for (const [at, heaps] of all) {
+    for (let h = 4; h < heaps.length; h += 6) (heaps[h] += n), (heaps[h + 1] += n);
+    n += at.length;
+  }
+  s.bare = all[0][0].length; // (so much of it without its sling and its legs)
+  s.solid = all[0][1].length + all[1][1].length;
+  s.heaps = Float64Array.of(...all[0][1], ...all[1][1], ...all[2][1]);
+  s.at = new Float64Array(n);
+  n = 0;
+  for (const [at] of all) s.at.set(at, n), (n += at.length);
+}
+// Places all over it, without its sling and its bipod's legs: [x, y, z, x ...] and
+// how much of that list they are.
+export function skinPlaces(info, gun) {
+  const { at, bare } = skinOf(info, gun);
+  return [at, bare];
 }
 function skinOf(info, gun) {
   const s = shapeOf(info, gun);
@@ -478,7 +490,7 @@ export class GunWay {
     }
     // (And a little to every side of that, again every few frames, less each time:
     // he is not where he was to be when he started.)
-    const n = this.n++ % 4;
+    const n = this.n++ % 10;
     if (n < STEPS.length && k < 0.8) {
       if (!n || !this.looks) this.looks = this._ahead(F, now, k);
       const far = STEPS[n],
