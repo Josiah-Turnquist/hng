@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { FINGER_BONES, B, BIND, LEN, PALM_X, solveTwoBone, setModelRotation, quatFromAxes, poseHand, poseFitted, gripCenter } from './soldierRig.js';
 import { fitOf, rightRow, leftRow, ROW, ROW_R, ROW_L } from './handFit.js';
 import { loadOf, boltOf, loadHold, loadHand, loadParts, restParts, showLoose, hideLoose } from './soldierReload.js';
+import { GunRoom } from './soldierRoom.js';
 import { clamp, lerp, smooth, ease, track, liftJoint, facing, AX, AY, AZ, qAxis, TAU } from './soldierAnim.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -219,9 +220,9 @@ export function weaponInfo(gun, kind, { fitted = true } = {}) {
     outline,
     tail: outline.at.reduce((m, z, i) => (i % 4 === 2 ? Math.max(m, z) : m), 0) - (anchors.gripL || anchors.gripR).z, // (what is behind the left hand)
     reach: anchors.shoulder ? clamp(0.75 - (anchors.shoulder.z - (holds.front?.c.z ?? anchors.gripL?.z ?? 0) - (fit?.slideF ?? fit?.slide ?? holds.hold?.slide ?? 0)), 0, 0.08) : 0,
-    reachKneeling: clamp(0.66 - ahead, 0, 0.08), // (with that elbow on his knee)
+    reachKneeling: clamp(0.663 - ahead, 0, 0.08), // (with that elbow on his knee)
     lieRest: holds.hold?.axis.y > 0.5 ? 0 : 0.02, // (and lying down, where that arm is nearly straight already: before the gun is let down on the ground)
-    reachLying: holds.hold?.axis.y > 0.5 ? 0.013 : 0.055, // (and in all)
+    reachLying: holds.hold?.axis.y > 0.5 ? 0.0155 : 0.058, // (and in all)
     shift0: fit ? V(...rightRow(fit.R, 0, new Float32Array(ROW_R)).subarray(0, 3)) : null, // (where the hand lies unturned)
     ...holds,
     gripRadius,
@@ -427,7 +428,9 @@ function gunOutline(gun, an, parts, meta) {
   const side = [];
   if (mag) {
     const b = partBox(mag);
-    for (const x of b.min.x < -0.06 ? [b.min.x + 0.02, (b.min.x + Math.min(0, b.max.x)) / 2] : [(b.min.x + b.max.x) / 2]) for (const y of [b.min.y + 0.015, (b.min.y + b.max.y) / 2]) side.push(x, y, b.max.z - 0.015, 0.02, x, y, b.min.z + 0.015, 0.02);
+    // (One out to the left is broader than those points: his arm goes by under all of it.)
+    const r = b.min.x < -0.06 && b.max.x < 0.06 ? 0.05 : 0.02;
+    for (const x of b.min.x < -0.06 ? [b.min.x + 0.02, (b.min.x + Math.min(0, b.max.x)) / 2] : [(b.min.x + b.max.x) / 2]) for (const y of [b.min.y + 0.015, (b.min.y + b.max.y) / 2]) side.push(x, y, b.max.z - 0.015, r, x, y, b.min.z + 0.015, r);
   }
   side.push(-0.02, -0.085, -0.17, 0.008);
   return { at: Float32Array.from(at), side: Float32Array.from(side), left, under, wide, z, foot, belly, butt: buttOf(gun, S) };
@@ -568,6 +571,16 @@ const CARRY = {
     port: { turn: 0.72, rise: 0.08, roll: 0.25, x: 0.15, y: -0.16, z: -0.22 },
     hip: { turn: 0.05, rise: 0, roll: 0, x: 0.18, y: -0.14, z: -0.14 },
   },
+  // (The MP 34, short and with a long magazine: straighter ahead still, or his
+  // left arm has no room between the magazine and his ribs.)
+  sideSmg: {
+    ready: { turn: 0.4, rise: -0.12, roll: 0.08, x: 0.17, y: -0.155, z: -0.18 },
+    crouch: { turn: 0.3, rise: -0.1, roll: 0, x: 0.17, y: -0.13, z: -0.23 },
+    easy: { turn: 0.52, rise: -0.02, roll: 0.1, x: 0.16, y: -0.18, z: -0.18 },
+    easy2: { turn: 0.42, rise: -0.16, roll: 0.05, x: 0.17, y: -0.16, z: -0.18 },
+    port: { turn: 0.92, rise: 0.08, roll: 0.05, x: 0.15, y: -0.12, z: -0.195 },
+    hip: { turn: 0.05, rise: 0, roll: 0, x: 0.18, y: -0.14, z: -0.14 },
+  },
   // (A drum hangs low under the gun: higher and squarer, so that his left hand
   // reaches it.)
   drum: {
@@ -589,11 +602,11 @@ const CARRY = {
   // (A bazooka: slung low across him by its two grips, the back end out behind
   // his right hip, the mouth down ahead of his left knee.)
   launcher: {
-    ready: { turn: 0.57, rise: -0.18, roll: 0.32, x: 0.2, y: -0.25, z: -0.16 },
-    crouch: { turn: 0.46, rise: -0.15, roll: 0.9, x: 0.178, y: -0.15, z: -0.2 },
-    easy: { turn: 0.65, rise: -0.2, roll: 0.3, x: 0.19, y: -0.26, z: -0.15 },
-    easy2: { turn: 0.58, rise: -0.14, roll: 0.3, x: 0.2, y: -0.25, z: -0.15 },
-    port: { turn: 0.5, rise: 0.45, roll: 0.25, x: 0.19, y: -0.25, z: -0.18 },
+    ready: { turn: 0.27, rise: -0.28, roll: 0.32, x: 0.17, y: -0.17, z: -0.21 },
+    crouch: { turn: 0.36, rise: -0.05, roll: 1.1, x: 0.148, y: -0.19, z: -0.175 },
+    easy: { turn: 0.35, rise: -0.3, roll: 0.3, x: 0.16, y: -0.18, z: -0.2 },
+    easy2: { turn: 0.28, rise: -0.24, roll: 0.3, x: 0.17, y: -0.17, z: -0.2 },
+    port: { turn: 0.4, rise: 0.65, roll: 0.25, x: 0.19, y: -0.29, z: -0.18 },
     hip: { turn: 0.05, rise: 0, roll: 0, x: 0.19, y: -0.16, z: -0.14 },
   },
   lmg: {
@@ -608,11 +621,11 @@ const CARRY = {
 // The same lying down and not aiming, then crawling (x, y, z from the ground
 // under his hips, the way he faces).
 const LYING = {
-  long: [{ turn: 0.6, rise: 0.08, roll: -0.07, x: 0.1, y: 0.105, z: -0.57 }, { turn: 0.42, rise: 0.22, roll: 0.4, x: 0.095, y: 0.14, z: -0.62 }],
+  long: [{ turn: 0.6, rise: 0.08, roll: -0.07, x: 0.1, y: 0.105, z: -0.57 }, { turn: 0.32, rise: 0.22, roll: 0.4, x: -0.005, y: 0.18, z: -0.66 }],
   // (On its bipod.)
   legs: [{ turn: 0.5, rise: -0.04, roll: 0, x: 0.1, y: 0.13, z: -0.61 }, { turn: 0.62, rise: 0.22, roll: -0.05, x: 0.05, y: 0.12, z: -0.6 }],
   // (Held by the magazine or its housing.)
-  mag: [{ turn: 0.3, rise: -0.04, roll: 0, x: 0.1, y: 0.13, z: -0.57 }, { turn: 0.3, rise: -0.12, roll: -0.06, x: 0.19, y: 0.14, z: -0.6 }],
+  mag: [{ turn: 0.3, rise: -0.04, roll: 0, x: 0.1, y: 0.13, z: -0.57 }, { turn: 0.4, rise: -0.12, roll: -0.06, x: 0.27, y: 0.14, z: -0.6 }],
   far: [{ turn: 0.5, rise: -0.04, roll: 0, x: 0.1, y: 0.13, z: -0.57 }, null],
   tube: [{ turn: 0.45, rise: -0.03, roll: 0.1, x: 0.1, y: 0.2, z: -0.58 }, { turn: 0.4, rise: 0.2, roll: 0, x: 0.1, y: 0.16, z: -0.59 }],
   pistol: [{ turn: 0, rise: 0.33, roll: 0, x: 0.15, y: 0.14, z: -0.68 }, null],
@@ -698,7 +711,7 @@ function tipClear(h, d) {
 // thick (m). (The trunk is as deep as this and wider by FLANK on either side.)
 const FLANK = 0.065;
 const BODY = [
-  [B.hips, B.neck, 0.152],
+  [B.hips, B.neck, 0.157],
   [B.head, B.head, 0.125],
   [B.thighL, B.shinL, 0.095],
   [B.thighR, B.shinR, 0.095],
@@ -802,6 +815,7 @@ export class SoldierArms {
     this.holdAl = 0;
     this._holdBest = { th: 0, al: 0 };
     this.frontK = 1; // 1: a machine gun held by its barrel jacket, 0: by the butt
+    this.tight = false; // no room for his hand under the butt
     this.offN = -1; // how the gun is moved clear of his body: when it is next worked out,
     this.offBody = new THREE.Vector3(); // where it is now
     this.offTo = new THREE.Vector3(); // and where it is going (m)
@@ -819,12 +833,16 @@ export class SoldierArms {
     this.slinging = { act: null, t: 0, ending: false }; // (_slinging)
     this.doing = { act: null, t: 0 };
     this.swap = 0; // time left to go over to another weapon (s)
+    this.loose = false; // his gun is on its way over by itself, drawn where G has it, not fixed to a hand (_swap)
     this.easeK = [0, 1].map(() => ({ q: new THREE.Quaternion(), n: -1 })); // the turn each hand on the gun makes to spare its wrist (_easeWrist)
     this.handAt = [0, 1].map(() => ({ q: new THREE.Quaternion(), n: -9 })); // how each hand was turned last frame (_gestureArm)
     this.palmOff = [0, 1].map(() => ({ p: new THREE.Vector3(), v: 0, n: -9 })); // how far each free hand was pushed off his body last frame, and how fast
     this.satFor = 0; // how long he has sat with nothing to do (s)
     this.took = 1; // how far the left hand has taken the gun over for an action
     this.letGo = 0; // the left hand off a Panzerschreck, that arm free
+    this.room = this.root = this.atWall = null; // the solid things near him, where he is in the world, and what he does about a wall (_offWall)
+    this.trailOff = 0; // time left with both hands on a rifle he would trail (s)
+    this.freeing = { n: -9, joints: ARM_L.map(() => ({ way: false, left: 0, was: new THREE.Quaternion(), off: new THREE.Quaternion() })) }; // how each joint of that arm goes there (_freeLeft)
     this.easy = 0; // standing easy, the rifle across the body
     this.tmp = new Xf();
     this.tmp2 = new Xf();
@@ -1143,20 +1161,27 @@ export class SoldierArms {
     // Running flat out, some men trail the rifle in the right hand at its
     // balance, the other arm pumping (from the bare man's swing: _swingArm).
     ease(this, this.v, 'weldK', a === 'bolt' ? 0.4 : a ? 0 : 1, 7, dt);
-    const trail = this.info.kind === 'rifle' && this.info.anchors.gripL && anim.habit < 0.45 && !a && this.hotT <= 0 && !s.aiming ? sm.sprint * up * (1 - anim.info.crouch) : 0;
-    ease(this, this.v, 'trail', smooth(0.35, 0.95, trail), a ? 16 : 7, dt);
+    const trail = this.info.kind === 'rifle' && this.info.anchors.gripL && anim.habit < 0.45 && !a && this.hotT <= 0 && !s.aiming && !(this.trailOff > 0) ? sm.sprint * up * (1 - anim.info.crouch) : 0;
+    ease(this, this.v, 'trail', smooth(0.35, 0.95, trail), a || this.trailOff > 0 ? 16 : 7, dt);
+    if (this.trailOff > 0) this.trailOff -= dt;
     if (this.trail < 0.002) this.trail = 0;
     // A Panzerschreck on his shoulder: he holds it there by the back grip, the
     // left arm free, until he aims it or lies down behind it.
     const free = this.info.far && !a ? this.info.far * (1 - sm.aim) * (1 - smooth(0.5, 0.95, anim.info.prone) * (1 - sm.crawl)) : 0;
-    ease(this, this.v, 'letGo', free, a ? 16 : 7, dt);
+    ease(this, this.v, 'letGo', free, a ? 10 : 7, dt);
     if (this.letGo < 0.002) this.letGo = 0;
     // (Where the left hand is to keep the gun, it has to be on it first.)
     const both = this.letGo + this.trail < 0.05;
     this.took = !a ? (both ? 1 : 0) : both ? Math.min(1, this.took + 5 * dt) : this.took;
     // (Crawling he has it by the jacket, but not with it at his shoulder: that is
     // out of his arm's reach.)
-    this.frontK += ((anim.info.prone > 0.5 && (!(sm.crawl > 0.5) || s.aiming) ? 0 : 1) - this.frontK) * (1 - Math.exp(-6 * dt));
+    // (Nor by the butt where the slope he lies on leaves no room for a hand under it.)
+    // (With a drum out to the left it stays there: that arm would go through the drum.)
+    if (this.info.front && anim.info.prone > 0.5 && this.info.outline.left < 0.15) {
+      const c = this.G.point(this.info.hold.c, _v);
+      this.tight = c.y - anim.lieAt(c.x, c.z) < (this.tight ? 0.095 : 0.08);
+    } else this.tight = false;
+    this.frontK += ((anim.info.prone > 0.5 && !this.tight && (!(sm.crawl > 0.5) || s.aiming) ? 0 : 1) - this.frontK) * (1 - Math.exp(-6 * dt));
     if (Math.abs(this.frontK - Math.round(this.frontK)) < 0.002) this.frontK = Math.round(this.frontK);
   }
 
@@ -1227,7 +1252,7 @@ export class SoldierArms {
         // port arms, the barrel up past the left shoulder; just fired, at the
         // hip, pointing where he looks.
         const C = this._carry || (this._carry = { turn: 0, rise: 0, roll: 0, x: 0, y: 0, z: 0 });
-        const K = low ? CARRY.tube : launcher ? CARRY.launcher : info.drum || info.outline.under > 0.24 && info.outline.wide > 0.03 ? CARRY.drum : info.outline.left > 0.06 ? CARRY.side : lmg ? CARRY.lmg : info.kind === 'smg' || info.hold?.axis.y > 0.5 ? CARRY.smg : CARRY.rifle;
+        const K = low ? CARRY.tube : launcher ? CARRY.launcher : info.drum || info.outline.under > 0.24 && info.outline.wide > 0.03 ? CARRY.drum : info.outline.left > 0.06 ? (info.kind === 'smg' ? CARRY.sideSmg : CARRY.side) : lmg ? CARRY.lmg : info.kind === 'smg' || info.hold?.axis.y > 0.5 ? CARRY.smg : CARRY.rifle;
         carryMix(C, K.ready, 1);
         carryMix(C, K.crouch, anim.info.crouch);
         carryMix(C, anim.habit < 0.5 ? K.easy : K.easy2, this.easy);
@@ -1339,7 +1364,7 @@ export class SoldierArms {
       out.q.copy(_q2);
       out.placeAnchor(info.shouldered ? an.shoulder : an.gripR, pivot);
       // (Mostly his shoulder that gives, with the gun against it: _aimTorso. Kneeling or lying the butt sits deeper in it already.)
-      out.p.add(_v.set(0, 0.006, info.shouldered ? lerp(0.018, 0.008, Math.max(prone, anim.info.kneel || 0)) : 0.045).applyQuaternion(out.q).multiplyScalar(r));
+      out.p.add(_v.set(0, 0.006, info.shouldered ? lerp(0.018, 0, Math.max(prone, anim.info.kneel || 0)) : 0.045).applyQuaternion(out.q).multiplyScalar(r));
     }
     anim.lieTurn = info.lieTurn;
     anim.bladeAngle = info.shouldered ? (info.kind === 'launcher' ? 0.45 : 0.72) : 0;
@@ -1563,16 +1588,57 @@ export class SoldierArms {
     G.p.set(gx, gy, gz);
   }
 
+  // A wall, a bank or a tree close ahead of him: his gun drawn back from it and,
+  // when he neither aims nor fires, the muzzle up or down (soldierRoom.js).
+  // (Not slung, thrown past or in a blow, nor lying down, where it rests on the ground.)
+  _offWall(G, act) {
+    const W = this.atWall || (this.atWall = new GunRoom()),
+      { info, anim } = this,
+      { prone, seated, crouch } = anim.info,
+      aim = anim.sm.aim;
+    const o = this._wallAt || (this._wallAt = {});
+    o.room = act === 'throw' || act === 'bandage' || act === 'use' || act === 'melee' ? null : this.room;
+    o.at = this.root;
+    o.anchors = info.anchors;
+    o.kind = info.kind;
+    o.chest = anim.mp.p[B.chest];
+    o.aim = aim;
+    o.free = act === 'bolt' || this.hotT > 1.2 ? 0 : 1 - aim; // (hotT: 1.5 s from his last shot)
+    o.k = (1 - smooth(0, 0.5, prone)) * (1 - seated);
+    o.speed = anim.sm.speed;
+    o.dt = this.dt;
+    o.crouch = crouch;
+    o.far = info.far;
+    o.left = info.outline.left; // (a magazine out to the left would come into his ribs)
+    o.pushed = W.off; // (how far his body keeps it out: _keepOff)
+    if (!W.take(G, o)) return void (this.atWall = null);
+    // (Running with the rifle in one hand: both on it past a wall in the way.)
+    if (this.trail > 0.3 && o.room && this._trailMeets(o.room)) this.trailOff = 0.7;
+    if (W.back === 0 && W.tilt === 0) return;
+    const was = (this._wallWas || (this._wallWas = new THREE.Vector3())).copy(G.p);
+    this._keepOff(G, clamp(Math.max(W.back / 0.1, Math.abs(W.tilt) / 0.3), 0, 1) * o.k, false, 1, W.off);
+    W.by.add(G.p).sub(was);
+  }
+
+  // Is there anything ahead of a rifle trailed in one hand?
+  _trailMeets(room) {
+    const D = this._trailDir || (this._trailDir = new THREE.Vector3()),
+      at = this._trailAt || (this._trailAt = new THREE.Vector3()),
+      an = this.info.anchors;
+    D.set(0, 0, -1).applyQuaternion(this.G.q).transformDirection(this.root);
+    this.G.point(an.gripR, at).applyMatrix4(this.root);
+    return room.along(at, D, an.gripR.z - an.muzzle.z + 0.03 + Math.min(0.6, 0.14 * this.anim.sm.speed));
+  }
+
   // The same in a throw and slung on his back, but at an arm's pace, for as much
   // of the gun as is on its way there (e, 0..1; first: it only begins).
-  _keepOff(G, e, first = this.offAt !== this.frame - 1) {
-    this.offAt = this.frame;
-    const off = this.gunOff || (this.gunOff = new THREE.Vector3()),
-      was = this._gunWas || (this._gunWas = new THREE.Vector3());
+  _keepOff(G, e, first = this.offAt !== this.frame - 1, pace = 2.4, off = this.gunOff || (this.gunOff = new THREE.Vector3())) {
+    if (off === this.gunOff) this.offAt = this.frame;
+    const was = this._gunWas || (this._gunWas = new THREE.Vector3());
     if (first) off.set(0, 0, 0);
     was.copy(G.p);
     this._clearOfBody(G);
-    off.add(G.p.sub(was).multiplyScalar(smooth(0, 0.15, e)).sub(off).multiplyScalar(1 - Math.exp(-25 * this.dt)).clampLength(0, 2.4 * this.dt));
+    off.add(G.p.sub(was).multiplyScalar(smooth(0, 0.15, e)).sub(off).multiplyScalar(1 - Math.exp(-25 * this.dt)).clampLength(0, pace * this.dt));
     G.p.copy(was).addScaledVector(off, smooth(0, 0.12, e));
   }
 
@@ -1666,8 +1732,9 @@ export class SoldierArms {
     return seg(K.follow, carry, tf, 1, sm);
   }
 
-  _swapStart() {
+  _swapStart(held = null) {
     if (!this.lastArms || this.fell) return;
+    this.swapHeld = held; // (the same gun as before, in that hand)
     for (let i = 0; i < SWAPS.length; i++) this.swapFrom[i].copy(this.lastArms[i]);
     // (And where his weapon was, as his chest has it.)
     const C = this.anim.mp.q[B.chest];
@@ -1731,6 +1798,14 @@ export class SoldierArms {
     mp.fk(pose, B.shoulderL, B.handR);
     if (holder === 'right') gunFromHand(this._handXf(1, this.tmp), this.qHGcur, this.tHGcur, this.G);
     else if (holder === 'left') gunFromHand(this._handXf(-1, this.tmp), this.qLGcur, this.tLGcur, this.G);
+    if (!this.swapHeld || (holder !== 'right' && holder !== 'left')) return;
+    // (His hand was turned otherwise on it, or it was in the other one: the gun
+    // goes over from where it was, and does not follow the new hand at once.)
+    const C = mp.q[B.chest];
+    _q.copy(C).multiply(this.gunFrom.q);
+    this.G.p.lerp(_v.copy(this.gunFrom.p).applyQuaternion(C).add(mp.p[B.chest]), w);
+    this.G.q.slerp(_q, w);
+    this.loose = true;
   }
 
   // The far end of a long bat or spade, swung low, goes no lower than the ground.
@@ -1881,12 +1956,15 @@ export class SoldierArms {
       const up = liftJoint(sh, H0.p, l1, l2, pole, this._elbowUp(sh, H0.p, pole), 1, _bu);
       if (up) P = _bp.copy(pole).applyAxisAngle(_bu, up);
     }
-    const stiff = lerp(0.35, 3, prone * smooth(0.34, 0.28, H0.p.y - this.anim.lieAt(H0.p.x, H0.p.z))); // (a tube on the shoulder is too high for that)
+    // (With a tube on his shoulder it goes out and a little above it: any lower
+    // and the wrist is bent double.)
+    const tube = this.info.kind === 'launcher' ? Math.max(aim, clamp(this.info.far || 0, 0, 1)) : 0;
+    const stiff = lerp(0.35, 3, prone * (1 - tube) * smooth(0.34, 0.28, H0.p.y - this.anim.lieAt(H0.p.x, H0.p.z))); // (a tube on the shoulder is too high for that)
     const perp0 = _gp.copy(P).addScaledVector(u, -u.dot(P)).normalize();
     const H = this._rollH || (this._rollH = new Xf());
     // (An elbow held up costs: at rest it hangs well below the shoulder;
     // aiming, it comes up to about the shoulder's height, no higher.)
-    const top = sh.y - lerp(0.24, 0.055, aim);
+    const top = sh.y - lerp(0.24, 0.055, aim) + tube * lerp(0.26, 0.125, aim);
     // Turns round r0 and swings round s0, n steps of dr and ds either way: each
     // turn of the hand and each place of the elbow worked out once, then every
     // pair of them compared.
@@ -1928,6 +2006,7 @@ export class SoldierArms {
         const R = TRY[i],
           w = R.wrist,
           f = R.knuckles;
+        if (i && R.roll === TRY[i - 1].roll) continue; // (as far as it turns: tried already)
         for (let j = 0; j <= 2 * n; j++) {
           const S = TRY[j],
             e = S.elbow;
@@ -1968,7 +2047,30 @@ export class SoldierArms {
     const keep = this._keepL || (this._keepL = ARM_L.map(() => new THREE.Quaternion()));
     ARM_L.forEach((b, i) => keep[i].copy(pose.q[b]));
     this._swingArm(pose, -1);
-    ARM_L.forEach((b, i) => pose.q[b].slerp(keep[i], 1 - w));
+    // (The two may be half a turn apart, and the short way from one to the other
+    // is then the other way round all at once: it goes over from where it was.)
+    const F = this.freeing,
+      on = F.n === this.frame - 1 && w < 1,
+      once = F.n !== this.frame;
+    F.n = this.frame;
+    ARM_L.forEach((b, i) => {
+      const q = pose.q[b],
+        J = F.joints[i];
+      const way = q.dot(keep[i]) < 0;
+      q.slerp(keep[i], 1 - w);
+      if (!once) return;
+      if (!on) J.left = 0;
+      else if (way !== J.way) {
+        J.off.copy(q).invert().multiply(J.was);
+        J.left = 1;
+      }
+      J.way = way;
+      if (J.left > 0) {
+        J.left = Math.max(0, J.left - this.dt / 0.3);
+        q.multiply(_q2.identity().slerp(J.off, smooth(0, 1, J.left)));
+      }
+      J.was.copy(q);
+    });
     this.anim.mp.fk(pose, B.shoulderL, B.handL);
   }
 
@@ -2084,7 +2186,9 @@ export class SoldierArms {
     // with that hand at work, it goes there at an arm's pace.)
     const O = this.palmOff[handOf(side)];
     const push = _ep2.copy(at).sub(want);
-    if (O.n === this.frame - 1) {
+    // (Nor all at once as that hand leaves the gun.)
+    if (O.n !== this.frame - 1) O.p.set(0, 0, 0), (O.v = 0);
+    {
       const far = push.distanceTo(O.p),
         most = Math.min(PUSH_PACE, O.v + PUSH_GAIN * this.dt) * this.dt;
       if (far > most) {
@@ -2093,10 +2197,10 @@ export class SoldierArms {
         T.p.copy(grip).applyQuaternion(T.q).negate().add(at);
         O.v = this.dt > 0 ? most / this.dt : 0;
       } else O.v = this.dt > 0 ? far / this.dt : 0;
-    } else O.v = 1;
+    }
     O.n = this.frame;
     O.p.copy(push);
-    // (Back at the gun after a throw it ends exactly on it, however near his body that is.)
+    // (Back at the gun after a throw or a reload it ends exactly on it, however near his body that is.)
     if (this.homing > 0) {
       at.lerp(want, this.homing);
       T.p.copy(grip).applyQuaternion(T.q).negate().add(at);
@@ -2433,7 +2537,7 @@ export class SoldierArms {
     const t = now.t;
     // (Broken off half way, or come into half way, an action does not begin or end in one frame.)
     if (act !== this.was) {
-      if ((this.was && this.wasT < 0.94) || (act && t > 0.1)) this._swapStart();
+      if ((this.was && this.wasT < 0.985) || (act && t > 0.1)) this._swapStart(this.holderOut);
       this.was = act;
     }
     this.wasT = t;
@@ -2445,8 +2549,11 @@ export class SoldierArms {
     this.satFor = sat ? this.satFor + dt : 0;
     if (this.satFor > 0.7) return this.applyFingers(pose, dt); // (as they were, on the gun on his lap)
     const G = this._gunPose(s, this.Gt);
+    const wall = this.room || this.atWall; // (there is one near him, or was a moment ago)
+    if (wall && act !== 'reload' && act !== 'bolt') this._offWall(G, act);
     let holder = 'right';
-    this.homing = act === 'throw' ? smooth(0.86, 1, t) : 0;
+    // (How near a hand at work is to the gun it leaves or comes back to: there it is on it, however near his body.)
+    this.homing = act === 'throw' ? smooth(0.86, 1, t) : act === 'reload' ? Math.max(smooth(0.88, 1, t), 1 - smooth(0, 0.08, t)) : 0;
     let handRT = null,
       handLT = null; // overrides (Xf) for the free hand
     let wR = 0,
@@ -2479,6 +2586,7 @@ export class SoldierArms {
         R.p.y -= 0.02;
         G.lerp(R, e);
       }
+      if (wall) this._offWall(G, act);
       if (work.keep < 0 && t > 0.02 && t < 0.98 && this.took > 0) holder = 'left';
       if (work.path) {
         const W = loadHand(this, work, t, G, this._work || (this._work = Object.assign(new Xf(), { palm: new THREE.Vector3(), fix: 1, near: 1, grip: null })));
@@ -2722,6 +2830,7 @@ export class SoldierArms {
     const pace = act === 'throw' || act === 'melee' ? 2 : 1;
     this._elbowPace(pose, 0, pace);
     this._elbowPace(pose, 1, pace);
+    this.loose = false;
     if (this.swap > 0) this._swap(pose, holder);
     if (!this.lastArms) {
       this.lastArms = SWAPS.map(() => new THREE.Quaternion());
@@ -2792,6 +2901,8 @@ export class SoldierArms {
         this.G.point(V(0, 0.03, 0), this.sight.p);
         this.sight.d.set(0, 0, -1).applyQuaternion(this.G.q);
       }
+      // (Drawn back from a wall it is no longer at his eye, which stays where it was.)
+      if (this.atWall) this.sight.p.sub(this.atWall.by);
       // (Resting on the ground it points higher than he looks: his eye is where it would be.)
       const R = this.rest;
       if (R?.a > 0) {
@@ -3181,7 +3292,7 @@ export class SoldierArms {
         for (let k = 0; k < side.length && c < best; k += 4) {
           const P = _ge.set(side[k], side[k + 1], side[k + 2]).applyQuaternion(G.q).add(G.p).sub(E);
           const t = clamp(P.dot(f) / ff, 0, 1);
-          c += 8 * Math.max(0, side[k + 3] + lerp(0.052, 0.034, t) - P.addScaledVector(f, -t).length());
+          c += 16 * Math.max(0, side[k + 3] + lerp(0.06, 0.04, t) - P.addScaledVector(f, -t).length());
         }
         // (Nor that forearm wrung round further than it goes.)
         if (c < best && !this.far) c += TWIST_COST * Math.max(0, twistOf(H.q, u, _gp2.copy(E).sub(S), f) - TWIST_EASY);

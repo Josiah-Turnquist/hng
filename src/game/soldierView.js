@@ -4,6 +4,8 @@
 // skeleton also provides the bullet hit zones. The uniform and kit follow the
 // soldier's army, class and primary weapon; three levels of detail by distance.
 import { SoldierModel, OUTFIT_TOOK, Took, LODS } from '../actors/soldierModel.js';
+import { Room } from '../actors/soldierRoom.js';
+import { FLAG_SOLID } from '../physics/collision.js';
 import { stanceNow } from '../actors/body.js';
 import { roleOf, carryOf, carryKey } from '../actors/soldierKit.js';
 import { looseKit } from '../actors/soldierReload.js';
@@ -111,6 +113,9 @@ export function attachSoldierModel(game, s) {
   }
   const under = new Underfoot(game.world);
   model.setGround((x, z) => under.at(x, z));
+  // (And the walls, banks and trees round him, for his gun to stay out of.)
+  const { collision } = game.world;
+  if (collision) model.setRoom(new Room((x0, y0, z0, x1, y1, z1, list) => collision.query(x0, y0, z0, x1, y1, z1, list, FLAG_SOLID)));
   game.world.add(model.root);
   s.model = model;
   watchHits(game);

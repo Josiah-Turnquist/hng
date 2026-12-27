@@ -21,3 +21,11 @@ for (const [i, name] of ['near men on level ground', 'near men on a slope', 'far
     const over = Object.keys(most).filter((k) => (n[k] || 0) > most[k]);
     assert.deepEqual(over.map((k) => `${k} ${n[k].toFixed(0)} (at most ${most[k]})`), []);
   });
+
+test('looking for walls costs a man in the open next to nothing, and only near men at a wall mind it', () => {
+  const total = (i) => Math.round(run(ROOT, 'count', i).all);
+  const open = total(0);
+  assert.ok(total(4) <= open + 70, 'with nothing near him: one short look a frame');
+  assert.ok(total(5) <= open + 3300, 'by a wall');
+  assert.equal(total(6), total(2), 'far off');
+});

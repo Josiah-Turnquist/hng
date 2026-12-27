@@ -95,6 +95,7 @@ const KNEE_PACE = 12; // the fastest a knee goes round the line from hip to foot
 const HEEL_RATE = 18;
 // How far the hips come down for a leg at full stretch while he is on his feet (m).
 const HIP_GIVE = 0.06;
+const EDGE = 24; // how fast a foot goes over to other ground (1/s: _footTarget)
 // Where a lying man asks what is under him (x, z in his own frame, m): his
 // chest, ahead of it, either side of it, his hips, and his feet.
 const UNDER = [[0, -0.2], [0, -0.65], [-0.24, -0.25], [0.24, -0.25], [0, 0.16], [-0.22, 0.95], [0.22, 0.95]];
@@ -195,6 +196,8 @@ const reachSoft = (d, max, soft) => (d <= max - soft ? d : max - soft * Math.exp
 
 class Foot {
   constructor(side) {
+    this.gn = -9;
+    this.g = this.gv = this.go = this.gs = 0; // (see _footTarget)
     this.side = side;
     this.planted = true;
     this.x = side * 0.105; // ground point under the ankle, root frame
@@ -256,6 +259,8 @@ export class SoldierAnimator {
     this.mp = new ModelPose();
     this.poseB = new Pose();
     this.feet = [new Foot(-1), new Foot(1)];
+    this.frameN = 0;
+    this.rootY = 0; // where his model stands in the world (soldierModel.js)
     this.phase = 0;
     this.crawlPhase = 0;
     this.prevYaw = null;
@@ -327,6 +332,7 @@ export class SoldierAnimator {
     dt = Math.min(Math.max(dt, 0), 0.1);
     this.time += dt;
     this.dtNow = dt;
+    this.frameN++;
     this.sit = s.sit || null;
     this.rider = null;
     const sm = this.sm;
@@ -702,6 +708,9 @@ export class SoldierAnimator {
           // behind him, up on the toes: held down longer it hung in the air
           // behind a leg like a stick.)
           if (f.stretched) lift = true;
+          // (Slowing down he does not lift it while the other is still in the
+          // air: he stood there with neither on the ground.)
+          if (lift && swinging > 0 && v < 2.8 && this.vx * sm.vx + this.vz * sm.vz >= 0 && Math.hypot(this.vx, this.vz) < 0.9 * v && Math.hypot(f.x - rest.x, f.z - rest.z) < 0.55) lift = false;
           // (Down early, he does not roll over it before its own turn.)
           const roll = f.first || !f.stood ? 0 : g.heelOff * Math.pow(smooth(g.duty * g.heelStart, g.duty, Math.min(psi, g.duty)), 1.5);
           if (f.stood) f.flat += dt / g.T;
@@ -795,7 +804,7 @@ export class SoldierAnimator {
         // Lift: the foot rises early (heel kicks up when running) and comes down softly.
         // (A man shifting his feet while he stands lifts the foot gently: the
         // early rise snapped his knee forward in a single frame.)
-        f.h = lerp(f.sh, f.ballH || 0, e) + f.vy * off + f.lift * (f.gentle ? Math.sin(Math.PI * f.u) ** 2 : Math.sin(Math.PI * (1 - Math.pow(1 - f.u, lerp(1.15, 1.6, g.run)))) ** 1.25);
+        f.h = lerp(f.sh, f.ballH || 0, e) + f.vy * off + f.lift * (f.gentle ? Math.sin(Math.PI * f.u) ** 2 : Math.sin(Math.PI * (1 - Math.pow(1 - f.u, lerp(1.15, 1.6, g.run)))) ** 1.5);
         f.pitch = lerp(f.sp, f.landPitch, smooth(0.15, 0.95, f.u)) + (moving ? 0.25 * g.run * Math.sin(Math.PI * f.u) : 0);
         if (f.u >= 1) {
           f.planted = true;
@@ -923,7 +932,7 @@ export class SoldierAnimator {
       this.ankleT[0].lerp(_v, k);
       // (That foot well under him and the knee a little out, or it ends up in the ground.)
       rot(0.13, 0.12 - 0.01 * sit, 0.29 - 0.03 * aimK - 0.13 * sit, _v);
-      if (g) _v.y += this.kneeFoot = clamp(this._groundAt(3, _v.x, _v.z), -0.12, 0.2);
+      if (g) _v.y += this.kneeFoot = clamp(this._groundAt(3, _v.x, _v.z), -0.28, 0.2);
       this.ankleT[1].lerp(_v, k);
       if (g) {
         // (That boot flat on the slope.)
@@ -958,8 +967,9 @@ export class SoldierAnimator {
   }
 
   // The knee he kneels on comes down onto the ground where that is lower than
-  // under his root, or up onto it where it is higher (his ankle has gone by kneeFoot): round the line from hip to
-  // ankle, by the least that does it (t: that ankle, k: how far he kneels).
+  // under his root, or up onto it where it is higher (his ankle has gone by
+  // kneeFoot): round the line from hip to ankle, by the least that does it (t:
+  // that ankle, k: how far he kneels).
   _kneeOnGround(hip, t, pole, k) {
     const u = _v3.copy(t).sub(hip);
     const d = u.length();
@@ -968,26 +978,46 @@ export class SoldierAnimator {
       h = Math.sqrt(Math.max(0, LEN.thigh * LEN.thigh - along * along));
     const p = _v.copy(pole).addScaledVector(u, -pole.dot(u)).normalize();
     const c = _v2.crossVectors(u, p);
-    const R = Math.hypot(p.y, c.y);
-    const phi = Math.atan2(c.y, p.y);
     const was = this.kneeDown;
     let turn = was;
-    for (let i = 0; i < 2 && h > 0.02 && R > 0.05; i++) {
-      const cs = Math.cos(turn) * h,
-        sn = Math.sin(turn) * h;
-      const g = clamp(this._groundAt(5, hip.x + u.x * along + p.x * cs + c.x * sn, hip.z + u.z * along + p.z * cs + c.z * sn), -0.3, 0.3);
-      // (As far from the ground as on the level.)
-      // (And never in it, half way down as well.)
-      const a = Math.acos(clamp(Math.max(p.y + (g - (this.kneeFoot * along) / d) / h, (g + KNEE_ON - hip.y - u.y * along) / h) / R, -1, 1));
-      const x = wrap(phi - a),
-        y = wrap(phi + a);
-      const to = clamp(Math.abs(x - was) < Math.abs(y - was) ? x : y, -1.2, 1.2);
-      if (Math.abs(to - turn) < 1e-3) i = 2; // (it is there already)
-      turn = to;
+    // The ground's slope, by the three places his feet are held against.
+    const [, , a, b, e] = this.known;
+    const bx = b.x - a.x,
+      bz = b.z - a.z,
+      ex = e.x - a.x,
+      ez = e.z - a.z,
+      by = b.y - a.y,
+      ey = e.y - a.y,
+      det = bx * ez - bz * ex || 1;
+    const gx = clamp((by * ez - bz * ey) / det, -1, 1),
+      gz = clamp((bx * ey - by * ex) / det, -1, 1);
+    const px = p.y - gx * p.x - gz * p.z,
+      cx = c.y - gx * c.x - gz * c.z,
+      R = Math.hypot(px, cx);
+    if (h > 0.02 && R > 0.05) {
+      const x0 = hip.x + u.x * along,
+        z0 = hip.z + u.z * along,
+        y0 = hip.y + u.y * along;
+      const kx = h * (p.x * Math.cos(turn) + c.x * Math.sin(turn)),
+        kz = h * (p.z * Math.cos(turn) + c.z * Math.sin(turn));
+      const g = clamp(this._groundAt(5, x0 + kx, z0 + kz), -0.3, 0.3);
+      // (As far from the ground as on the level, and never in it, half way down
+      // as well.)
+      const level = y0 + h * p.y - (this.kneeFoot * along) / d,
+        down = KNEE_ON + 0.04 * (1 - this.sm.aim) + 2 * (1 - k); // (once he is down on it)
+      const over = Math.max(KNEE_ON, level > down && this.kneeFoot ? lerp(level, down, smooth(0, 0.06, Math.abs(this.kneeFoot))) : level);
+      const w = Math.acos(clamp((over - y0 + g - gx * kx - gz * kz) / (h * R), -1, 1)),
+        phi = Math.atan2(cx, px);
+      // (The nearer way round, unless only the other gets there.)
+      const x = wrap(phi - w),
+        y = wrap(phi + w);
+      const dx = Math.abs(x - was) + 9 * Math.max(0, Math.abs(x) - 1.2),
+        dy = Math.abs(y - was) + 9 * Math.max(0, Math.abs(y) - 1.2);
+      turn = clamp(dx < dy ? x : y, -1.2, 1.2);
     }
     // (Taken up as he gets down onto it, with a bent leg, and never at once.)
     turn *= smooth(0.05, 0.15, h);
-    pole.applyAxisAngle(u, ease(this, this.smV, 'kneeDown', turn, 10, this.dtNow || 0) * smooth(0, 0.9, k));
+    pole.applyAxisAngle(u, ease(this, this.smV, 'kneeDown', turn, 7, this.dtNow || 0) * smooth(0, 0.9, k));
   }
 
   _resetFoot(f, c) {
@@ -1056,7 +1086,10 @@ export class SoldierAnimator {
       // A leg that still cannot reach is simply straight: the trailing foot
       // leaves the ground as he pushes off, the leading one comes down as he
       // arrives over it.
-      this.hipDrop = damp(this.hipDrop || 0, Math.min(drop, HIP_GIVE), 12, this.dtNow || 1 / 60);
+      // (Standing still on a steep slope they give as much as the lower foot
+      // asks: it hung in the air. Not aiming: there his eye stays where it is.)
+      const give = drop > HIP_GIVE ? lerp(0.22, HIP_GIVE, Math.max(this.sm.aim, smooth(0.1, 0.8, this.sm.speed))) : HIP_GIVE;
+      this.hipDrop = damp(this.hipDrop || 0, Math.min(drop, give), 12, this.dtNow || 1 / 60);
       drop = this.hipDrop;
     } else this.hipDrop = 0;
     if (drop > 0) {
@@ -1106,7 +1139,36 @@ export class SoldierAnimator {
     const fy = sm.hipYaw - f.side * (0.08 + (0.16 + 0.07 * this.own()[1]) * (sm.relax || 0));
     const fwdX = -Math.sin(fy),
       fwdZ = -Math.cos(fy);
-    const gy = this.groundOffset ? clamp(this._groundAt(i, f.x, f.z), -0.35, 0.35) : 0;
+    let gy = this.groundOffset ? clamp(this._groundAt(i, f.x, f.z), -0.35, 0.35) : 0;
+    // (Passing over an edge the ground under it is another all at once: the foot
+    // goes up or down to it at a leg's pace. g: that ground in the world, gv: how
+    // fast it rises under him, go: how far the foot is from it yet, gs: its speed.)
+    const dt = this.dtNow || 0,
+      gw = gy + this.rootY;
+    if (f.gn === this.frameN) gy += f.go; // (asked again in this frame)
+    else if (f.gn === this.frameN - 1 && dt > 0) {
+      const v = (gw - f.g) / dt,
+        more = (v - f.gv) * dt;
+      if ((more > 0.06 || more < -0.06) && !f.planted) f.go -= more;
+      else f.gv = v;
+      if (f.go !== 0) {
+        // (Up, quicker: until then it is in the step.)
+        const w = f.go < 0 || f.planted ? 1.6 * EDGE : EDGE;
+        f.gs -= (w * w * f.go + 2 * w * f.gs) * Math.min(dt, 0.02);
+        f.go += f.gs * dt;
+        if (f.go < 5e-4 && f.go > -5e-4 && f.gs < 0.02 && f.gs > -0.02) f.go = f.gs = 0;
+        else if (f.go > 0.4 || f.go < -0.4) f.go = f.gs = 0; // (put somewhere else)
+        // (Never in the step: only as far under it as he has that foot up.)
+        const least = f.planted ? 0 : -f.h - 0.01;
+        if (f.go < least) {
+          f.go = least;
+          f.gs = 0;
+        }
+        gy += f.go;
+      }
+    } else f.go = f.gs = f.gv = 0;
+    f.g = gw;
+    f.gn = this.frameN;
     if (f.planted && f.pitch > 0) {
       const p = f.pitch;
       const ux = -BALL * Math.cos(p) + ANKLE_H * Math.sin(p);

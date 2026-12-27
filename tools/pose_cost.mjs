@@ -19,13 +19,20 @@ const REST = { stance: 0, stanceBlend: 0, speed: 0, localVelX: 0, localVelZ: 0, 
 const GROUND = { level: () => 0, slope: (x, z) => 0.15 * x - 0.12 * z };
 
 // 60 men in every stance with a dozen guns, on that ground, near or far off.
-export async function squad(root, { far = false, ground = 'level' } = {}) {
+// wall: m to a wall in front of each of them (Infinity: they look for one, and
+// there is none).
+export async function squad(root, { far = false, ground = 'level', wall = 0 } = {}) {
+  const at = (f) => import(pathToFileURL(resolve(root, f)));
+  // (A tree from before they minded walls has no such file.)
+  const { Room } = wall ? await at('src/actors/soldierRoom.js').catch(() => ({})) : {};
+  const box = Room && wall < 9 ? new (await at('src/physics/collision.js')).Box(0, 1.5, -wall - 0.5, 4, 1.5, 0.5) : null;
   const P = await import(pathToFileURL(resolve(root, 'tools/pose_check.mjs')));
   const men = [];
   for (let i = 0; i < 60; i++) {
     const { m } = P.man(GUNS[i % GUNS.length], i % 2, { surface: false });
     m.setGround(GROUND[ground]);
     if (far) m.setLod(3);
+    if (Room) m.setRoom(new Room((a, b, c, d, e, f, list) => void ((list.length = 0), box && list.push(box))));
     m.anim.time = i * 0.37;
     men.push([m, { ...REST, ...P.STATES[STAND[(i * 7 + Math.floor(i / 10)) % 10]] }]);
   }
@@ -71,6 +78,9 @@ export const SETS = [
   ['near, slope', { ground: 'slope' }],
   ['far, level', { far: true }],
   ['far, slope', { far: true, ground: 'slope' }],
+  ['near, looking for walls, none there', { wall: Infinity }],
+  ['near, by a wall', { wall: 0.6 }],
+  ['far, by a wall', { far: true, wall: 0.6 }],
 ];
 
 // One of those, or the timing, in a process of its own (only the first count in a process is right).

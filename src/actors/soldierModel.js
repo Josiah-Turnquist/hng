@@ -311,6 +311,11 @@ export class SoldierModel {
 
   // Terrain height function groundAt(x, z) -> y (world). Used for foot placement
   // and for the ragdoll to settle on.
+  // What stands round him (soldierRoom.js Room), for his gun to stay out of; none
+  // given, he does as if there were nothing.
+  setRoom(room) {
+    this._room = room || null;
+  }
   setGround(fn) {
     if ((fn || null) !== this._groundFn) this.anim.moves++;
     this._groundFn = fn || null;
@@ -385,6 +390,7 @@ export class SoldierModel {
         this.anim.reset();
         for (const l of this.meshes) for (const m of l) m.boundingSphere.center.set(0, 0.8, 0);
       }
+      this.anim.rootY = this.root.matrixWorld.elements[13];
       this.anim.groundOffset = this._groundFn && !s.seated ? this._groundModel : null;
       let pose;
       if (s.ride) {
@@ -392,6 +398,9 @@ export class SoldierModel {
         _inv.copy(root.matrixWorld).invert();
         pose = this.anim.ride(dt, s, s.ride, (v) => v.applyMatrix4(_inv), this._groundFn ? this._groundModel : null);
       } else pose = this.anim.body(dt, s);
+      // (Far off nobody sees his gun in a wall.)
+      this.arms.room = this._room && this.lod < LODS - 1 && !s.seated && !s.ride && this._room.near(e[12], e[13], e[14]) ? this._room : null;
+      this.arms.root = root.matrixWorld;
       this.arms.update(dt, s, pose);
       this.anim.head(pose, this.arms.weld > 0 ? this.arms.sight : null, this.arms.weld);
       holder = this.arms.holderOut || 'right';
@@ -452,7 +461,8 @@ export class SoldierModel {
       gun.visible = this.weaponKind !== 'grenade';
     } else {
       gun.visible = this.arms.gunVisible;
-      if (holder === 'right' && info) {
+      if (this.arms.loose) g.copy(this.arms.G);
+      else if (holder === 'right' && info) {
         parent = this.bones[B.handR];
         g.q.copy(this.arms.qHGcur || info.qHG);
         g.p.copy(this.arms.tHGcur || info.tHG);
