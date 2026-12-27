@@ -247,6 +247,8 @@ if (get('strip')) setTimeout(() => {
     }
   };
   const out = (s) => (v.exit(s), (s.body.vx = s.body.vy = s.body.vz = 0));
+  // (act=footL or footR: at a stop he puts that foot down.)
+  if (act === 'footL' || act === 'footR') Object.defineProperty(v, 'footDown', { get: () => (act === 'footL' ? -1 : 1), set() {} });
   if (act === 'in') {
     crew.forEach(out);
     move(1.2);

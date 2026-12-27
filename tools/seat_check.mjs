@@ -103,6 +103,7 @@ export class Look {
   }
 }
 
+const CARS = new Set(['willys_mb', 'kubelwagen', 'gaz67', 'opel_blitz']);
 const HELD = new Set(['steer', 'steeringWheel', 'mg']); // what hands hold: they may close on it
 const _o = {};
 function along(z, n, fn) {
@@ -191,6 +192,26 @@ export function faults(look, only = -1) {
       look.off(p, _o);
       if (-_o.hard > veh) (veh = -_o.hard), (vp = _o.part);
       if (-_o.soft - 0.03 > veh) (veh = -_o.soft - 0.03), (vp = 'cushion');
+    }
+    // Out through a car's floor: lower than what anyone's feet stand on, and the
+    // car over it. (Beside it, past the edge of the floor, is no fault.)
+    if (CARS.has(look.ride.id)) {
+      const floor = Math.min(...men.filter(Boolean).flatMap((n) => ['footL', 'footR'].map((f) => (_q.set(n.zones[f].ax, n.zones[f].ay, n.zones[f].az).applyMatrix4(look.body).y - n.zones[f].r))));
+      let under = 0;
+      for (const p of m.gun) {
+        const y = _q.copy(p).applyMatrix4(look.body).y;
+        if (floor - y < 0.03 || floor - y < under) continue;
+        look.off(p, _o);
+        if (_o.hard < 0) continue; // (in it: counted above)
+        for (let up = 0.04; up < floor - y + 0.12; up += 0.02) {
+          look.off(_p.copy(p).setY(p.y + up), _o);
+          if (_o.hard < 0) {
+            under = floor - y;
+            break;
+          }
+        }
+      }
+      add(m.i, 'gun under floor', 'its end', under);
     }
     const roof = look.ride.shape.roof;
     if (roof) {

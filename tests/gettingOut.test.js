@@ -219,7 +219,7 @@ test('thrown off, he rolls with his gun held before him, not in him, and no wris
   }
   assert.ok(frames > 60);
   assert.ok(bent / frames < 0.1, `a wrist bent too far in ${bent} of ${frames} frames`);
-  assert.ok(deep / frames < 2.2, `his gun ${(deep / frames).toFixed(1)} cm too deep in him, on average`);
+  assert.ok(deep / frames < 1.7, `his gun ${(deep / frames).toFixed(1)} cm too deep in him, on average`);
 });
 
 test('taking hold of his gun or letting it go, his elbows do not leap to the other side', () => {
@@ -243,4 +243,53 @@ test('taking hold of his gun or letting it go, his elbows do not leap to the oth
         last = now;
       }
     }
+});
+
+test('getting in and out his hands and elbows start and stop as arms do, and his gun goes past his arm', () => {
+  // (An elbow leapt 13 cm, a hand 18, and a rifle went through a forearm.)
+  let deep = 0,
+    frames = 0;
+  for (const [id, seat, army, gun] of [['wla_sidecar', 1, 'GE', 'kar98k'], ['wla_sidecar', 0, 'GE', 'mp40'], ['willys_mb', 0, 'US', 'm1919a6'], ['r75', 0, 'SU', 'ptrd41'], ['r75', 0, 'US', 'thompson_m1a1']])
+    for (const how of ['out', 'in']) {
+      const r = new Ride(id, Array.from({ length: seat + 1 }, (_, i) => (i === seat ? { army, gun } : null)));
+      const s = r.men[seat],
+        { mp, anim } = s.model,
+        S = bodySurface(s.model);
+      r.run(0.6).draw(1 / 60);
+      r.v.exit(s);
+      if (how === 'in') {
+        for (let i = 0; i < 60; i++) r.draw(1 / 60);
+        r.v.enter(s, seat);
+      }
+      let last = null;
+      for (let i = 0; i < 28; i++) {
+        r.draw(1 / 60);
+        const now = { p: [B.handL, B.handR, B.forearmL, B.forearmR].map((b) => mp.p[b].clone().applyMatrix4(s.model.root.matrixWorld)) };
+        if (last) now.v = now.p.map((p, k) => p.clone().sub(last.p[k]));
+        if (last?.v) now.v.forEach((v, k) => assert.ok(v.distanceTo(last.v[k]) < 0.09, `${id} ${gun} ${how} at ${(i / 60).toFixed(2)}: ${k < 2 ? 'hand' : 'elbow'} ${(v.distanceTo(last.v[k]) * 100).toFixed(0)} cm`));
+        last = now;
+        if (!(anim.mount.t < anim.mount.T)) continue;
+        const d = {};
+        deepest({ m: s.model, S }, d, () => -99);
+        deep = Math.max(deep, d.body * 100);
+        frames++;
+      }
+    }
+  assert.ok(frames > 200);
+  assert.ok(deep < 7, `his gun ${deep.toFixed(1)} cm in him`);
+});
+
+test('getting on with a foot to be put down, that foot starts from the peg', () => {
+  // (It started from right under him: his knee shot out 23 cm in one frame.)
+  for (const id of ['wla', 'r75', 'bicycle']) {
+    const r = new Ride(id, [{ army: 'US', gun: 'm1_garand' }]);
+    const { mp } = r.men[0].model;
+    let last = null;
+    for (let i = 0; i < 20; i++) {
+      r.draw(1 / 60);
+      const now = [B.shinL, B.shinR].map((b) => mp.p[b].clone().sub(mp.p[B.hips]));
+      if (last) now.forEach((p, k) => assert.ok(p.distanceTo(last[k]) < 0.08, `${id}, frame ${i}: his knee went ${(p.distanceTo(last[k]) * 100).toFixed(0)} cm`));
+      last = now;
+    }
+  }
 });

@@ -185,3 +185,39 @@ test('launchers and submachine guns rest clear of the shins and forearms of thos
     for (const f of checkRide(id, men)) if (f.kind.startsWith('gun')) assert.ok(f.cm < 2.5, `${id} seat ${seat}, ${f.state}: ${f.kind}: ${f.what} ${f.cm.toFixed(1)} cm (${gun})`);
   }
 });
+
+test('a motorcycle rider puts his foot down round the engine, not through it', () => {
+  // (Straight from the peg to the ground his shin went 6.4 cm through it, and his
+  // thigh stood 6 cm in it as he waited.)
+  for (const id of ['wla', 'r75', 'm72'])
+    for (const side of [-1, 1]) {
+      const r = new Ride(id, [{ army: 'US', cls: 'infantry', gun: 'm1_garand' }]);
+      r.run(2, 1).run(0.3, 0, 0, { draw: true });
+      let down = 0;
+      Object.defineProperty(r.v, 'footDown', { get: () => down, set() {} });
+      for (let i = 0; i < 90; i++) {
+        down = i < 45 ? side : 0;
+        r.draw(1 / 60);
+        if (i % 2) continue;
+        for (const f of faults(new Look(r), 0)) if (f.kind === 'in vehicle' && /thigh|shin|foot/.test(f.what)) assert.ok(f.cm < 4.2, `${id}, ${side < 0 ? 'left' : 'right'} foot, frame ${i}: ${f.what} ${f.cm.toFixed(1)} cm`);
+      }
+    }
+});
+
+test('in a turn a rider\'s gun on his back does not swing into the man behind him or beside him', () => {
+  // (Two and a half to four centimeters into a hand or a thigh.)
+  for (const [id, army, shift] of [['r75_sidecar', 'GE', 2], ['r75_sidecar', 'SU', 1], ['m72_sidecar', 'SU', 6]]) {
+    const men = crew(army, 3, shift);
+    for (const f of checkRide(id, men, { drives: [DRIVES[0]] })) assert.ok(f.seat || f.kind !== 'gun in man' || f.cm < 1.3, `${id}, ${men[0].gun}, ${f.state}: ${f.what} ${f.cm.toFixed(1)} cm`);
+  }
+});
+
+test('no gun goes out through the floor of a car', () => {
+  // (The end of a Panzerschreck hung out half a meter under the GAZ-67.)
+  for (const id of ['willys_mb', 'kubelwagen', 'gaz67'])
+    for (const [army, gun] of [['GE', 'panzerschreck'], ['US', 'bazooka_m1a1'], ['GE', 'panzerfaust60'], ['SU', 'svt40']]) {
+      const men = Array.from({ length: 4 }, (_, i) => (i ? { army, cls: 'infantry', gun } : null));
+      const f = checkRide(id, men, { drives: [{ from: 0, looks: DRIVES[0].looks.slice(0, 1) }] }).find((x) => x.kind === 'gun under floor');
+      assert.ok(!f, `${id} seat ${f?.seat}, ${gun}: ${f?.cm.toFixed(0)} cm under it`);
+    }
+});

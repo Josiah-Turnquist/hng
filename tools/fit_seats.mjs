@@ -17,8 +17,8 @@
 // as its length has it gets no entry.
 import { readFileSync, writeFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { Ride, CLASSES } from './seatScene.mjs';
-import { Look, faults } from './seat_check.mjs';
+import { Ride, CLASSES, GUNS, DRIVES } from './seatScene.mjs';
+import { Look, faults, crew } from './seat_check.mjs';
 import { deepest } from './pose_check.mjs';
 import { bodySurface } from './bodySurface.mjs';
 import { WEAPONS } from '../src/weapons/defs.js';
@@ -54,6 +54,7 @@ Object.assign(KEYS, {
 const WIDE = process.argv.includes('--wide'); // (and mind the worst of the rides)
 const HEAD = 0.09; // (m: so far a gun on a back stays from the next man's head)
 const HIGH = 0.22; // (m: and is no higher up it than this)
+const CLEAR = 0.05; // (what a place may cost to be left as it is)
 const SMALL = 0.6; // (cm: not worth moving a gun for)
 const PRESSED = 2.5; // (cm: so far a gun on his back may press into his pack and his clothes)
 const _deep = {};
@@ -70,12 +71,12 @@ function cost(R, start, now, tell = null) {
       if (m?.view.sit) m.view.sit._gunOf = null;
       if (m) m.view.slungOf = undefined;
     }
-    r.ride.draw(1 / 30);
+    r.ride.draw(r.back ? 1e-5 : 1 / 30); // (in a turn he sways: as he is at that moment)
     const L = new Look(r.ride);
     // (Over bumps: what the next men have of him in them, too.)
     const his = r.bumps ? faults(L).filter((f) => f.seat === r.seat || f.what.startsWith(`seat ${r.seat}'s`) || f.what.includes(` seat ${r.seat}'s`)) : faults(L, r.seat);
     for (const f of his) {
-      if (!/gun|hands|in man/.test(f.kind)) continue;
+      if (!/gun|hands|in man/.test(f.kind) && (r.back || !/^(hand|forearm)/.test(f.what))) continue;
       const x = f.cm - SMALL;
       if (x > 0) c += x * (1 + 0.08 * x);
       const counts = f.kind.startsWith('gun') || (r.bumps && f.kind === 'in man');
@@ -176,6 +177,22 @@ function fit(key, gun) {
   if (back) rides.push([KEYS[key][0][0], KEYS[key][0][1], KEYS[key][0][2], 'still', (4 - KEYS[key][0][1]) % 4, true]);
   const R = rides.map(([id, seat, seats, state, kind = 0, pack = false]) => {
     const n = new Ride(id, []).v.seats.length;
+    if (back && !pack && !WIDE) {
+      // (The very moments seat_check looks at, with the same men beside him: once
+      // he had settled in the turn his gun was clear of all that it swings into.)
+      const all = GUNS[Object.keys(ARMIES).find((a) => ARMIES[a].test(gun)) || 'US'],
+        army = Object.keys(GUNS).find((a) => GUNS[a] === all),
+        at = all.indexOf(gun);
+      const men = crew(army, n, (((at < 0 ? 0 : at) - seat) % all.length + all.length) % all.length);
+      men[seat].gun = gun;
+      men.forEach((m, i) => seats.includes(i) || (men[i] = null));
+      const ride = new Ride(id, men, DRIVES[0].from);
+      for (const [name, go] of DRIVES[0].looks) {
+        go(ride);
+        if (name === state) break;
+      }
+      return { ride, seat, back };
+    }
     const army = Object.keys(ARMIES).find((a) => ARMIES[a].test(gun)) || 'US';
     const men = Array.from({ length: n }, (_, i) => (seats.includes(i) ? { army, cls: CLASSES[(i + kind) % 4], gun } : null));
     const bumps = state?.bumps;
@@ -208,6 +225,12 @@ function fit(key, gun) {
     others = wheel ? OTHERS.wheel : [...OTHERS.seat, ...(long < 1.1 ? OTHERS.lap : [])];
   }
   const tell = {};
+  if (was && back) {
+    // (Clear where it is: there it stays.)
+    T[gun] = was;
+    if (cost(R, null, was) < CLEAR) return {};
+    delete T[gun];
+  }
   const usual = cost(R, null, start, tell);
   if (!(tell.cm > 1.2)) return { usual, best: usual };
   const at = (P) => {

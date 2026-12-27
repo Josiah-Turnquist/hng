@@ -65,6 +65,8 @@ const ANKLE_H = BIND[B.footR].y;
 const BALL = 0.12; // ankle to ball of the foot, forward
 const HEEL = 0.05; // ankle to the back of the heel
 const LEG = LEN.thigh + LEN.shin;
+const ROUND_ENGINE = 0.2, // how far out a motorcycle rider's foot swings between its peg and the ground (m),
+  KNEE_OUT = 1; // and his knee with that foot down, clear of the engine
 const KNEE_ON = 0.05; // the middle of the knee he kneels on, at the least over the ground (m)
 const KNEE_UP = 0.07; // the middle of a knee resting on the ground (m)
 
@@ -1344,6 +1346,9 @@ export class SoldierAnimator {
     // that hip lower, and reaches the ground with his toes if he must.
     const D = (this.footDownK ||= [0, 0]);
     for (let i = 0; i < 2; i++) D[i] = damp(D[i], (r.footDown || 0) === (i ? 1 : -1) && groundModel ? 1 : 0, 9, dt);
+    // (The foot itself gathers way first.)
+    const foot = (this.footGoes ||= [0, 0]);
+    for (let i = 0; i < 2; i++) foot[i] = style === 'bicycle' ? D[i] : damp(foot[i], D[i], 16, dt);
     const over = D[1] - D[0];
     if (Math.abs(over) > 1e-3) {
       const gx = over > 0 ? 0.22 : -0.22;
@@ -1397,18 +1402,19 @@ export class SoldierAnimator {
       const t = this.ankleT[i];
       const fq = this.footQ[i];
       const peg = (this._peg ||= [new THREE.Vector3(), new THREE.Vector3()])[i];
-      if (has && !down) {
+      // (Down from the first: his foot starts from the peg all the same, not from under him.)
+      if (has && (!down || !peg.lengthSq())) {
         const pedal = r.pedal !== null && r.pedal !== undefined && style === 'bicycle';
         const ank = pedal ? 0.12 + 0.18 * Math.sin((r.pedal || 0) + (i ? Math.PI : 0)) : 0.0;
         t.copy(tgt).addScaledVector(fwd, pedal ? -0.1 : -0.04).addScaledVector(up, pedal ? 0.075 : 0.08);
         fq.copy(qBody).multiply(qAxis(_q, AX, how.toe - ank));
         peg.copy(t);
-      } else if (!down) {
+      } else if (!down || !peg.lengthSq()) {
         // Hanging free.
         peg.copy(t.set(side * 0.16, -0.62, -0.12).applyQuaternion(qBody));
         fq.copy(qBody).multiply(qAxis(_q, AX, -0.5));
       } else fq.copy(qBody);
-      if (D[i] > 1e-3 && groundModel) {
+      if (foot[i] > 1e-3 && groundModel) {
         // Out to the side and a little forward, on the ground: flat, or on the
         // ball of the foot with the heel up as far as his leg is short.
         const gx = side * lerp(0.22, 0.28, smooth(0.95, 0.85, -groundModel(side * 0.25, -0.05))),
@@ -1421,12 +1427,14 @@ export class SoldierAnimator {
           if (tip >= 1 || hip.distanceTo(_v3) < LEG * 0.99) break;
           tip += 0.125;
         }
-        const k = smooth(0, 1, D[i]);
+        const k = smooth(0, 1, foot[i]);
         if (down) t.copy(peg);
         t.lerp(_v3, k);
+        // (Round the engine, not through it.)
+        if (style !== 'bicycle') t.addScaledVector(_v3.set(side, 0, 0).applyQuaternion(qBody), ROUND_ENGINE * 4 * k * (1 - k));
         fq.slerp(_qf.setFromAxisAngle(AY, -side * 0.15).multiply(qAxis(_q, AX, -tip)), k);
       }
-      this.kneePole[i].set(side * (how.knees?.[i] ?? how.knee), 0.35, -1).applyQuaternion(qBody);
+      this.kneePole[i].set(side * ((how.knees?.[i] ?? how.knee) + (style === 'bicycle' ? 0 : KNEE_OUT * smooth(0, 1, foot[i]))), 0.35, -1).applyQuaternion(qBody);
       const th = i ? B.thighR : B.thighL;
       solveTwoBone(pose, mp, th, th + 1, t, this.kneePole[i]);
       setModelRotation(pose, mp, th + 2, fq);

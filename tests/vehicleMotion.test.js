@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { motion, thrown, beside, through } from '../tools/motion_check.mjs';
+import { motion, men, thrown, beside, through } from '../tools/motion_check.mjs';
 import { Ride, makeGame, makeVehicle } from '../tools/seatScene.mjs';
 import { Box } from '../src/physics/collision.js';
 import { sphereBox } from '../src/vehicles/vehicle.js';
@@ -61,7 +61,7 @@ test('thrown out of a car that goes over, they leave it over its side or by a do
     const list = [];
     through(id, list, { rolls: [[0, 0, -4], [0, 0, 6], [4.5, 0, 0]] });
     // (A hand or a foot may brush the edge of it.)
-    for (const f of list) assert.ok(f.n <= 4, `${id}: ${f.n} parts of them through ${f.what} (${f.state})`);
+    for (const f of list) assert.ok(f.n <= (id === 'opel_blitz' ? 0 : 2), `${id}: ${f.n} parts of them through ${f.what} (${f.state})`);
   }
   // The lorry's cab door that is up flies open for them, and falls shut again.
   const { v } = new Ride('opel_blitz', [{ gun: 'kar98k' }]).run(0.2);
@@ -220,4 +220,10 @@ test('an outfit driver keeps both feet aboard when it stands, a solo rider puts 
     v.footDown = 1;
     assert.equal(!!v.riderPose(0).footDown, down, id);
   }
+});
+
+test('climbing up into the lorry, no hand goes faster than a hand can', () => {
+  const list = [];
+  men('opel_blitz', list, { seats: [0, 1] });
+  for (const f of list) assert.ok(f.kind !== 'jump' || !f.n, `${f.what} (${f.state}): ${f.n.toFixed(1)} cm in a frame`);
 });

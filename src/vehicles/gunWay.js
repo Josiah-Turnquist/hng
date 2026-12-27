@@ -33,7 +33,7 @@ const OUT_OF_REACH = 0.1; // what a way costs for each m his hand cannot get to 
 // up: how far the barrel comes up on the way.
 const WAYS = [];
 for (const up of [0, 0.5, 1]) {
-  for (const out of [[0, 0, 0], [0, 0, -0.15], [0, 0, -0.3], [0, 0.2, -0.15], [0, 0.3, -0.3], [0, 0.45, -0.1], [0.25, 0.1, -0.1], [0.4, 0.1, 0], [-0.25, 0.1, -0.1], [-0.4, 0.1, 0], [0.3, 0.3, -0.2], [-0.3, 0.3, -0.2]]) WAYS.push({ out: V(...out), up, round: 0, far: 0 });
+  for (const out of [[0, 0, 0], [0, 0, -0.15], [0, 0, -0.3], [0, 0.2, -0.15], [0, 0.3, -0.3], [0, 0.45, -0.1], [0.25, 0.1, -0.1], [0.4, 0.1, 0], [-0.25, 0.1, -0.1], [-0.4, 0.1, 0], [0.3, 0.3, -0.2], [-0.3, 0.3, -0.2], [0, 0.65, -0.1], [0.3, 0.6, 0], [-0.3, 0.6, 0]]) WAYS.push({ out: V(...out), up, round: 0, far: 0 });
   for (const round of [1, -1]) for (const far of [0.08, 0.2, 0.32]) WAYS.push({ out: V(0, 0, 0), up, round, far });
 }
 const ASIDE = [V(1, 0, 0), V(-1, 0, 0), V(0, 1, 0), V(0, -1, 0), V(0, 0, 1), V(0, 0, -1)];
@@ -97,12 +97,57 @@ function ballsOf(info, gun) {
     });
     for (const c of cells.values()) at.push(...c);
   }
-  for (let i = 0; i <= 6; i++) {
-    _a.lerpVectors(back, muzzle, i / 6);
+  const n = Math.max(6, Math.ceil(back.distanceTo(muzzle) / (0.13)));
+  for (let i = 0; i <= n; i++) {
+    _a.lerpVectors(back, muzzle, i / n);
     at.push(_a.x, i ? muzzle.y : back.y, _a.z, info.kind === 'launcher' ? 0.05 : 0.025);
   }
   BALLS.set(info, at);
   return at;
+}
+
+// Its drawn surface, a place for every so many cm of it: [x, y, z], in its own space.
+const EVERY = 0.025;
+const SKIN = new WeakMap();
+function skinOf(info, gun) {
+  let at = SKIN.get(info);
+  if (at) return at;
+  const cells = new Map();
+  gun.updateWorldMatrix(true, true);
+  const inv = gun.matrixWorld.clone().invert(),
+    M = new THREE.Matrix4(),
+    t = [V(0, 0, 0), V(0, 0, 0), V(0, 0, 0)];
+  gun.traverseVisible((o) => {
+    const P = o.isMesh && o.geometry.attributes.position;
+    if (!P) return;
+    M.multiplyMatrices(inv, o.matrixWorld);
+    const I = o.geometry.index,
+      n = I ? I.count : P.count;
+    for (let i = 0; i + 2 < n; i += 3) {
+      for (let j = 0; j < 3; j++) t[j].fromBufferAttribute(P, I ? I.getX(i + j) : i + j).applyMatrix4(M);
+      const long = Math.max(t[0].distanceTo(t[1]), t[1].distanceTo(t[2]), t[2].distanceTo(t[0])),
+        parts = Math.min(60, Math.ceil(long / EVERY));
+      for (let a = 0; a <= parts; a++)
+        for (let b = 0; a + b <= parts; b++) {
+          _p.copy(t[0]).multiplyScalar(1 - (a + b) / parts).addScaledVector(t[1], a / parts).addScaledVector(t[2], b / parts);
+          const key = Math.round(_p.x / EVERY) * 1e6 + Math.round(_p.y / EVERY) * 1e3 + Math.round(_p.z / EVERY);
+          if (!cells.has(key)) cells.set(key, [_p.x, _p.y, _p.z]);
+        }
+    }
+  });
+  at = [];
+  for (const c of cells.values()) at.push(...c);
+  SKIN.set(info, at);
+  return at;
+}
+
+// How far a place (in its own space) is from its drawn surface.
+export function nearSkin(info, gun, at) {
+  const P = skinOf(info, gun),
+    { x, y, z } = at;
+  let d = Infinity;
+  for (let i = 0; i < P.length; i += 3) d = Math.min(d, (P[i] - x) ** 2 + (P[i + 1] - y) ** 2 + (P[i + 2] - z) ** 2);
+  return Math.sqrt(d);
 }
 
 // How far a place (in its own space) is from the gun.
@@ -111,6 +156,40 @@ export function nearGun(info, gun, at) {
   let d = Infinity;
   for (let i = 0; i < balls.length; i += 4) d = Math.min(d, Math.hypot(balls[i] - at.x, balls[i + 1] - at.y, balls[i + 2] - at.z) - balls[i + 3]);
   return d;
+}
+
+// How far a gun at g (in his root's space) has to go to be out of his trunk and his
+// legs, as his body is in mp: added to out (m).
+const TRUNK = BODY.filter(([, , r]) => r > 0.055 && r !== 0.09);
+export function outOfHim(info, gun, g, mp, out, thick = 0) {
+  const P = skinOf(info, gun);
+  for (let n = 0; n < 3; n++) {
+    let deep = 0;
+    for (const [a, b, r] of TRUNK) {
+      const A = mp.p[a];
+      _u.subVectors(mp.p[b], A);
+      const l = _u.lengthSq() || 1,
+        R = r + thick;
+      // (Seen from the gun: its points stay as they are.)
+      _q.copy(g.q).invert();
+      _a.copy(A).sub(g.p).sub(out).applyQuaternion(_q);
+      _u.applyQuaternion(_q);
+      for (let i = 0; i < P.length; i += 3) {
+        const x = P[i] - _a.x,
+          y = P[i + 1] - _a.y,
+          z = P[i + 2] - _a.z,
+          t = Math.min(1, Math.max(0, (x * _u.x + y * _u.y + z * _u.z) / l)),
+          X = x - _u.x * t,
+          Y = y - _u.y * t,
+          Z = z - _u.z * t,
+          d = Math.sqrt(X * X + Y * Y + Z * Z);
+        if (R - d > deep) (deep = R - d), _b.set(X, Y, Z).divideScalar(d || 1);
+      }
+    }
+    if (deep < 0.003) break;
+    out.addScaledVector(_b.applyQuaternion(g.q), deep);
+  }
+  return out;
 }
 
 // How firmly a hand has it at k of the way: one that had it (on) and has it at

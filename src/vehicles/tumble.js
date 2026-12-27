@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { B, BIND, HEAD_CENTER, solveTwoBone, setModelRotation } from '../actors/soldierRig.js';
 import { Xf, handFromGun } from '../actors/soldierArms.js';
 import { FLAG_SOLID } from '../physics/collision.js';
+import { outOfHim } from './gunWay.js';
 import { sphereBox, upperSide } from './vehicle.js';
 
 const clamp01 = (t) => Math.min(1, Math.max(0, t));
@@ -61,7 +62,9 @@ const CURLED = 0.24,
   OVER = 0.66;
 const UPRIGHT = new THREE.Quaternion().setFromAxisAngle(AX, Math.PI / 2),
   BESIDE = V(0.45, 1.05, -0.05); // (his gun on its way from his back to his front)
-const ARM_FAST = 9; // how fast his arms turn at most (rad/s)
+const ARM_FAST = 9, // how fast his arms turn at most (rad/s),
+  ARM_GOES = 100, // how fast they get under way and stop (rad/s2)
+  GUN_ASIDE = 4; // and how fast his gun is moved off him (m/s)
 
 // How he has hold of his gun, curled up over it: where his right hand's grip is and
 // how the gun lies (against his chest), and to which side his elbows go. By how long
@@ -175,6 +178,17 @@ export function tumblePose(m, pose, F, off, way, u, W) {
         g.lerp(G, curl);
       }
     } else g.lerp(G, curl);
+    // (Not through him on its way, or as he comes up again: moved off him, a little
+    // more or less each frame.)
+    const aside = (W.off ??= V(0, 0, 0));
+    if (m.gun) {
+      _n.copy(aside).applyQuaternion(mp.q[B.chest]);
+      outOfHim(info, m.gun, g, mp, _n.multiplyScalar(0.8), 0).clampLength(0, 0.2);
+      _n.applyQuaternion(_q.copy(mp.q[B.chest]).invert());
+      const by = _n.sub(aside);
+      aside.add(by.clampLength(0, GUN_ASIDE * (W.dt || 0)));
+      g.p.addScaledVector(_n.copy(aside).applyQuaternion(mp.q[B.chest]), 1 - ramp(0.9, 1, u));
+    }
     if (!out || out.lands) offGround(m, g, info.anchors);
     arms.holderOut = 'seat';
   }
@@ -194,13 +208,18 @@ export function tumblePose(m, pose, F, off, way, u, W) {
       const was = [ua, ua + 1, ua + 2].map((b) => pose.q[b].clone());
       solveTwoBone(pose, mp, ua, ua + 1, H.p, _p.copy((onIt ? how.elbows : KNEES)[s < 0 ? 0 : 1]).applyQuaternion(mp.q[B.chest]));
       setModelRotation(pose, mp, ua + 2, H.q);
-      const at = ((W.arms ??= {})[ua] ??= { turns: was.map(() => new THREE.Quaternion(0, 0, 0, 0)), last: was.map((w) => w.clone()) });
+      const at = ((W.arms ??= {})[ua] ??= { turns: was.map(() => new THREE.Quaternion(0, 0, 0, 0)), last: was.map((w) => w.clone()), fast: [0, 0, 0] });
       // (All the way there it does not matter which way round he came: back again the shorter.)
       if (curl > 0.999) for (const t of at.turns) t.set(0, 0, 0, 0);
       was.forEach((w, i) => {
         const q = turnOn(w, pose.q[ua + i], curl, at.turns[i]);
         // (And no faster than an arm goes, when his elbow has to come round.)
-        q.copy(at.last[i].rotateTowards(q, ARM_FAST * (0.4 + 0.6 * ramp(0, 0.15, u)) * (W.dt || 0)));
+        // (Nor does it start or stop at once.)
+        const dt = W.dt || 0,
+          left = at.last[i].angleTo(q),
+          fast = Math.min(ARM_FAST * (0.4 + 0.6 * ramp(0, 0.15, u)), at.fast[i] + ARM_GOES * dt, Math.sqrt(2 * ARM_GOES * left));
+        at.fast[i] = dt > 0 ? Math.min(fast, left / dt) : 0;
+        q.copy(at.last[i].rotateTowards(q, fast * dt));
       });
     }
   mp.fk(pose);
@@ -267,7 +286,7 @@ const WAYS = {
   willys_mb: { edge: 0.86 },
   kubelwagen: { edge: 0.92 },
   gaz67: { z: 0, y: 1.42 }, // (canvas down the sides behind the front seats)
-  opel_blitz: { edge: 1.62, cab: { z: -0.44, y: 1.5 } },
+  opel_blitz: { edge: 1.62, cab: { z: -0.34, y: 1.5 } },
 };
 const GOES = 8, // how fast he goes out of it (m/s, against the car)
   WAITS = 0.02, // and how much later one who comes from its other side (s)

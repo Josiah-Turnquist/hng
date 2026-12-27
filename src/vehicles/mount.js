@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { B, FINGER_BONES, LEN, solveTwoBone, setModelRotation } from '../actors/soldierRig.js';
 import { Xf } from '../actors/soldierArms.js';
-import { GunWay, seenFrom, nearGun, holds } from './gunWay.js';
+import { GunWay, seenFrom, nearGun, nearSkin, holds } from './gunWay.js';
 import { tumblePose, settle, riseFor, clearWay, roomAt, landing, keepOff, WayOut } from './tumble.js';
 
 const EASE = 0.45, // getting in, out or over to another seat takes this long (s)
@@ -59,6 +59,18 @@ const _p = new THREE.Vector3(),
   _m = new THREE.Matrix4(),
   _m2 = new THREE.Matrix4();
 const NONE = new THREE.Quaternion();
+const SWINGS_BY = [0, 0.25, -0.25, 0.5, -0.5, 0.8, -0.8, 1.2, -1.2]; // (rad)
+// (from which joint of an arm to which, how far, and how thick he is there, m)
+const ARM_AT = [
+    [1, 2, 0, 0.05],
+    [1, 2, 0.3, 0.047],
+    [1, 2, 0.6, 0.04],
+    [0, 1, 0.4, 0.055],
+    [0, 1, 0.75, 0.055],
+  ],
+  ASIDE = [0.3, 0.1, 0.15]; // (of how deep it is, each frame; and back; the most, m)
+const ARMS = [B.upperArmL, B.upperArmR],
+  FAR_ROUND = 1.4; // (rad)
 const LEGS = [B.thighL, B.thighL + 1, B.thighL + 2, B.thighR, B.thighR + 1, B.thighR + 2];
 // What swings as he runs: it goes on from there as he climbs on.
 const SWINGS = [...LEGS, B.upperArmL, B.upperArmL + 1, B.upperArmR, B.upperArmR + 1],
@@ -71,9 +83,16 @@ const HANDS = [[B.upperArmL, 0], [B.upperArmR, 1]],
   REACH = 0.96 * (LEN.upperArm + LEN.forearm), // as far as he gets to it (m)
   EARLY = 0.3, // (of the way)
   GRABS = 14, // how fast it takes hold or lets go (1/s)
-  ELBOW_FAST = 9, // (rad/s round the line from his shoulder to his hand)
+  ELBOW_FAST = 12, // (rad/s round the line from his shoulder to his hand)
+  ELBOW_GOES = 400, // (rad/s2)
   HAND_FAST = [6.5, 2.5], // (m/s, and so much less halfway, when all of him goes fast)
+  LATE = [6, 16], // (a hand further off than so many m/s makes good, or an elbow, rad/s, goes there in even steps)
+  ALL_FAST = 8, // (m/s: a hand, with the whole of him,
+  OWN_FAST = 3, // and at least so much of its own)
+  HAND_GOES = 110, // (m/s2: how fast it gets under way or stops)
+  CLOSE = 0.3, // (his hand comes no nearer to his shoulder than this, m)
   FOLDED = 0.35, // nor nearer to his shoulder than this (m)
+  WRIST = 0.06, // how thick his forearm is by the wrist, sleeve and all (m)
   BENT = 1.0; // and as far as his hand turns on his forearm (rad)
 // A gun lying further from him than this (a PTRD on the load bed, behind the cab
 // he sits in) does not fly to him or from him: it lies there until he is so far
@@ -88,7 +107,9 @@ const turning = (v) => (v.isBike || v._puppet ? v.yawRate : v.body.angular.y) ||
 
 const _along = new THREE.Vector3(),
   _elbow = new THREE.Vector3(),
-  _side = new THREE.Vector3();
+  _side = new THREE.Vector3(),
+  _goal = new THREE.Vector3(),
+  _at = new THREE.Vector3();
 export class Mount {
   constructor(model) {
     this.m = model;
@@ -234,6 +255,7 @@ export class Mount {
     F.at.copy(m.root.position);
     F.way.copy(m.root.quaternion);
     F.fresh = true;
+    (F.round = false), (F.by = [false, false]);
     F.on = false;
     if (base) {
       const r = base.model.root;
@@ -252,7 +274,8 @@ export class Mount {
       if (left && F.gun.point(m.arms.info.anchors.gripR, _p).distanceTo(m.mp.p[B.chest]) > LIES) F.lay = left.model.root.matrixWorld.clone().invert().multiply(m.gun.matrixWorld);
       seenFrom(F.gun, m.mp.p[B.chest], m.mp.q[B.chest], F.carry.from);
       F.carry.way = null;
-      F.held ??= [0, 1].map(() => ({ on: false, was: new Xf(), to: new Xf(), at: new Xf(), last: new THREE.Vector3(), elbow: new THREE.Vector3(), bent: false }));
+      (F.aside ??= new THREE.Vector3()).set(0, 0, 0);
+      F.held ??= [0, 1].map(() => ({ on: false, was: new Xf(), to: new Xf(), at: new Xf(), last: new THREE.Vector3(), moved: new THREE.Vector3(), at0: new THREE.Vector3(), elbow: new THREE.Vector3(), bent: false }));
       F.held.dt = undefined;
       F.held.n = 0;
       for (const H of F.held) (H.w = H.go = 0), (H.seen = -9), (H.bent = false);
@@ -459,15 +482,27 @@ export class Mount {
     }
     for (let i = 0; i < F.q.length; i++) {
       const at = on ? SWINGS.indexOf(i) : -1;
-      if (at < 0) pose.q[i].slerp(F.q[i], off);
-      else {
+      let from = F.q[i];
+      if (at >= 0) {
         const w = F.swing[at],
           a = w.length() * on;
-        _q.copy(F.q[i]);
-        if (a > 1e-4) _q.multiply(_q2.setFromAxisAngle(_p2.copy(w).normalize(), a));
-        pose.q[i].slerp(_q, off);
+        from = _q.copy(from);
+        if (a > 1e-4) from.multiply(_q2.setFromAxisAngle(_p2.copy(w).normalize(), a));
       }
+      // (An arm that has far to turn goes by way of hanging down: nearly half a turn
+      // straight over went the one way round in one frame and the other in the next.)
+      const arm = ARMS.indexOf(i);
+      if (arm >= 0) {
+        if (!F.round) F.by[arm] = pose.q[i].angleTo(from) > FAR_ROUND;
+        if (F.by[arm]) {
+          _q4.copy(from).slerp(NONE, k);
+          pose.q[i].slerp(NONE, off).slerp(_q4, off);
+          continue;
+        }
+      }
+      pose.q[i].slerp(from, off);
     }
+    F.round = true;
     this._fingers(pose, F, k);
     pose.hips.lerp(F.hips, off);
     m.mp.fk(pose);
@@ -477,7 +512,10 @@ export class Mount {
       const down = lies && (r ? k > 1 - PICKED : k < PICKED);
       F.carry.take(m.arms, m.mp, lies ? (r ? 0 : 1) : k);
       m.arms.holderOut = 'seat';
+      const free = lies ? 0 : Math.min(1, 5 * (1 - k));
+      m.arms.G.p.addScaledVector(F.aside, free);
       this._hands(pose, F, k, down);
+      if (free) this._offArms(F.aside);
       if (down) _m.compose(root.position, root.quaternion, ONE).invert().multiply(lies).decompose(m.arms.G.p, m.arms.G.q, _p);
     }
     root.updateMatrixWorld(true);
@@ -568,7 +606,9 @@ export class Mount {
   _hands(pose, F, k, down) {
     const { arms, mp } = this.m,
       G = arms.G,
-      dt = this.was.dt;
+      dt = this.was.dt,
+      rest = Math.max(this.T - this.t, 1e-4),
+      ends = (late, fast) => (late > Math.max(0, rest - dt) * fast ? Math.min(1, dt / rest) : 0); // (not to be made up at that pace)
     for (const [a, i] of HANDS) {
       const H = F.held[i],
         on = H.on,
@@ -593,41 +633,94 @@ export class Mount {
         H.w = w = clamp01(w + (H.w - w + c * dt) * e);
       }
       if (on > takes) w = Math.min(w, smooth(clamp01((1 - k) / 0.6)) + takes); // (and off it for good before he is there)
-      if (w < 0.01 && !H.bent) continue;
+      if (w < 0.01 && !H.bent) {
+        // (As he is posed: from there it goes on when it takes hold.)
+        const now = _p2.copy(mp.p[a + 2]).sub(mp.p[B.chest]).applyQuaternion(_q.copy(mp.q[B.chest]).invert());
+        if (H.seen === F.held.n - 1) H.moved.subVectors(now, H.last);
+        else H.moved.set(0, 0, 0);
+        H.last.copy(now);
+        H.seen = F.held.n;
+        this._seen(H.at0.copy(now), mp.q[B.chest]);
+        continue;
+      }
       const hand = a + 2;
       _q4.copy(G.q).multiply(H.at.q);
       _q4.slerpQuaternions(mp.q[hand], _q4, w);
       to.lerpVectors(mp.p[hand], to, w);
+      const some = Math.min(1, 6 * w, 6 * (1 - k)); // (none of it where he ends)
+      this._offGun(to, mp.p[a + 1], some);
+      // (Nor so near his shoulder that his elbow has nowhere to go but right round.)
+      const near = _p2.copy(to).sub(mp.p[a]),
+        far = near.length();
+      if (far < CLOSE && w >= 0.01) to.addScaledVector(near, ((CLOSE - far) * some) / Math.max(far, 0.02));
+      // (Nor out to a straight arm at once: near that his elbow flies in as he bends it.)
+      const long = 0.49;
+      if (far > long && w >= 0.01) to.addScaledVector(near, ((long + (REACH - long) * (1 - Math.exp((long - far) / (REACH - long))) - far) * some) / far);
       // (No faster than a hand goes, seen from his chest: his gun may swing round
       // him faster.)
       const chest = mp.q[B.chest],
         now = to.sub(mp.p[B.chest]).applyQuaternion(_q.copy(chest).invert());
       if (H.seen === F.held.n - 1) {
+        // (Nor does it start, stop or turn about at once.)
+        const goes = _side.copy(now);
         const by = _p2.copy(now).sub(H.last),
-          most = (HAND_FAST[0] - HAND_FAST[1] * Math.sin(Math.PI * k)) * dt;
-        if (by.length() > most) now.copy(H.last).add(by.setLength(most));
-      }
+          d = by.length(),
+          most = Math.min(d, (HAND_FAST[0] - HAND_FAST[1] * Math.sin(Math.PI * k)) * dt, Math.sqrt(2 * HAND_GOES * d) * dt);
+        if (d > 1e-6) by.multiplyScalar(most / d);
+        const change = by.sub(H.moved),
+          c = change.length() / (HAND_GOES * dt * dt);
+        if (c > 1) change.divideScalar(c);
+        now.copy(H.last).add(H.moved.add(change));
+        // (And as all of him is on his way too, both together no faster than that.)
+        const from = this._seen(_goal.copy(H.last), chest),
+          full = this._seen(_along.copy(now), chest).sub(from),
+          // (But if he goes that fast himself, his hand does not stay behind for it.)
+          most1 = Math.max(ALL_FAST, from.sub(H.at0).length() / dt + OWN_FAST) * dt;
+        if (_at.copy(from).add(full).length() > most1) {
+          // (So much of its own way as leaves it at that.)
+          const A = full.lengthSq(),
+            half = from.dot(full),
+            D = half * half - A * (from.lengthSq() - most1 * most1),
+            f = A > 1e-9 ? Math.max(0, Math.min(1, (-half + Math.sqrt(Math.max(0, D))) / A)) : 1;
+          H.moved.multiplyScalar(f);
+          now.copy(H.last).add(H.moved);
+        }
+        // (But there when he is: what is left of it in even steps over the last of the way.)
+        now.lerp(goes, ends(now.distanceTo(goes), LATE[0]));
+        H.moved.subVectors(now, H.last);
+        H.late = now.distanceTo(goes);
+      } else H.moved.set(0, 0, 0);
       H.seen = F.held.n;
       H.last.copy(now);
+      this._seen(H.at0.copy(now), chest);
       to.applyQuaternion(chest).add(mp.p[B.chest]);
       // (His elbow to the side it was on, round to where it would be no faster than an
       // elbow goes, and there when he is.)
-      const along = _along.copy(to).sub(mp.p[a]).normalize(),
-        pole = _p2.copy(mp.p[a + 1]).sub(mp.p[a]).projectOnPlane(along);
+      const goal = _goal.copy(to),
+        along = _along.copy(to).sub(mp.p[a]).normalize(),
+        posed = _q3.copy(mp.p[hand]).sub(mp.p[a]).normalize(),
+        // (Out to the side it is posed to, turned as the line of his arm is: taken
+        // straight from where his elbow was, it leapt over as his hand went past it.)
+        pole = _p2.copy(mp.p[a + 1]).sub(mp.p[a]).projectOnPlane(posed).applyQuaternion(_q.setFromUnitVectors(posed, along));
       if (pole.lengthSq() < 1e-6) pole.set(a === B.upperArmL ? -1 : 1, -1, 0.5).applyQuaternion(chest).projectOnPlane(along);
       pole.normalize();
-      if (H.bent) {
-        const was = _elbow.copy(H.elbow).applyQuaternion(chest).projectOnPlane(along);
-        if (was.lengthSq() > 1e-4) {
-          was.normalize();
-          const far = was.angleTo(pole);
-          const go = Math.max(Math.min(far * (1 - Math.exp(-14 * dt)), ELBOW_FAST * dt), far * Math.min(1, dt / Math.max(1e-4, this.T - this.t)));
-          if (w < 0.01 && far - go < 0.03) H.bent = false;
-          else if (far > 1e-3) pole.copy(was.applyAxisAngle(_side.crossVectors(was, pole).lengthSq() > 1e-8 ? _side.normalize() : _side.copy(along), go));
-        }
-      } else H.bent = true;
+      if (!H.bent) (H.bent = true), (H.spin = 0), H.elbow.copy(pole).applyQuaternion(_q.copy(chest).invert());
+      if (w >= 0.01) this._clears(pole, along, mp.p[a], goal, Math.min(1, 6 * (1 - k)));
+      const was = _elbow.copy(H.elbow).applyQuaternion(chest).projectOnPlane(along);
+      if (was.lengthSq() > 1e-4) {
+        was.normalize();
+        const far = Math.atan2(_side.crossVectors(was, pole).dot(along), was.dot(pole)),
+          left = Math.abs(far),
+          fast = Math.max(Math.min(left / dt || 0, Math.sqrt(2 * ELBOW_GOES * left), ELBOW_FAST), left / Math.max(dt, this.T - this.t, 1e-4)),
+          more = Math.sign(far) * fast - H.spin,
+          most = ELBOW_GOES * dt;
+        H.spin += Math.max(-most, Math.min(most, more));
+        const go = H.spin * dt + (far - H.spin * dt) * ends(Math.abs(far - H.spin * dt), LATE[1]);
+        if (w < 0.01 && Math.abs(far - go) < 0.03 && H.late < 0.01) H.bent = false;
+        else if (left > 1e-3 || Math.abs(go) > 1e-3) pole.copy(was.applyAxisAngle(along, go));
+      }
       if (H.bent) H.elbow.copy(pole).applyQuaternion(_q.copy(chest).invert());
-      solveTwoBone(pose, mp, a, a + 1, to, pole, 0.985);
+      solveTwoBone(pose, mp, a, a + 1, goal, pole, 0.985);
       _q.copy(mp.q[a + 1]).invert().multiply(_q4);
       const turn = 2 * Math.acos(Math.min(1, Math.abs(_q.w)));
       if (turn > BENT) _q4.copy(mp.q[a + 1]).multiply(_q.slerp(NONE, 1 - BENT / turn));
@@ -636,6 +729,77 @@ export class Mount {
     F.held.dt = dt;
     F.held.n++;
     mp.fk(pose);
+  }
+
+  // On its way to his gun or from it his hand goes past it, not through it: to is
+  // moved out until his forearm by the wrist is clear. (elbow: where that is.)
+  _offGun(to, elbow, all) {
+    const { info, G } = this.m.arms,
+      gun = this.m.gun;
+    _q.copy(G.q).invert();
+    for (let n = 0; n < 2; n++) {
+      const at = _p2.lerpVectors(to, elbow, 0.2).sub(G.p).applyQuaternion(_q),
+        d = nearSkin(info, gun, at);
+      if (d >= WRIST) return;
+      _side.set(nearSkin(info, gun, _elbow.copy(at).setX(at.x + 0.01)) - d, nearSkin(info, gun, _elbow.copy(at).setY(at.y + 0.01)) - d, nearSkin(info, gun, _elbow.copy(at).setZ(at.z + 0.01)) - d);
+      if (_side.lengthSq() < 1e-8) return;
+      to.addScaledVector(_side.normalize().applyQuaternion(G.q), (WRIST - d) * all);
+    }
+  }
+
+  // His elbow is turned about the line from his shoulder to his hand, as little as
+  // clears his arm of his gun.
+  _clears(pole, along, from, to, all) {
+    const { info, G } = this.m.arms,
+      d = Math.min(from.distanceTo(to), 0.985 * (LEN.upperArm + LEN.forearm)),
+      up = (LEN.upperArm ** 2 + d * d - LEN.forearm ** 2) / (2 * d),
+      out = Math.sqrt(Math.max(0, LEN.upperArm ** 2 - up * up));
+    _q.copy(G.q).invert();
+    let best = Infinity,
+      turn = 0;
+    for (const by of SWINGS_BY) {
+      _elbow.copy(pole).applyAxisAngle(along, by).multiplyScalar(out).addScaledVector(along, up).add(from);
+      let bad = 0.012 * Math.abs(by);
+      for (const [a, , t, r] of ARM_AT) {
+        _side.lerpVectors(a ? _elbow : from, a ? to : _elbow, t).sub(G.p).applyQuaternion(_q);
+        bad += Math.max(0, r - nearSkin(info, this.m.gun, _side));
+      }
+      if (bad < best) (best = bad), (turn = by);
+      if (bad < 0.01 + 0.012 * Math.abs(by)) break;
+    }
+    if (turn) pole.applyAxisAngle(along, turn * all);
+  }
+
+  // And his gun keeps off his arms as it goes: how far it is moved aside for that
+  // (out), a little more or less each frame.
+  _offArms(out) {
+    const { arms, gun, mp } = this.m,
+      { info, G } = arms;
+    _q.copy(G.q).invert();
+    let most = 0;
+    for (const [a] of HANDS)
+      for (const [from, to, t, r] of ARM_AT) {
+        const at = _p2.lerpVectors(mp.p[a + from], mp.p[a + to], t).sub(G.p).applyQuaternion(_q),
+          d = nearSkin(info, gun, at);
+        if (r - d <= most) continue;
+        most = r - d;
+        _side.copy(at);
+        _goal.set(d, 0, 0);
+      }
+    out.multiplyScalar(1 - ASIDE[1]);
+    if (!most) return;
+    const d = _goal.x;
+    _goal.set(d - nearSkin(info, gun, _elbow.copy(_side).setX(_side.x + 0.01)), d - nearSkin(info, gun, _elbow.copy(_side).setY(_side.y + 0.01)), d - nearSkin(info, gun, _elbow.copy(_side).setZ(_side.z + 0.01)));
+    if (_goal.lengthSq() > 1e-8) out.addScaledVector(_goal.normalize().applyQuaternion(G.q), Math.min(most, 0.04) * ASIDE[0]).clampLength(0, ASIDE[2]);
+  }
+
+  // A place seen from his chest, as it is seen from the machine he goes to (or, out
+  // of one, from the ground).
+  _seen(p, chest) {
+    const { root, mp } = this.m,
+      on = this.base?.model.root;
+    p.applyQuaternion(chest).add(mp.p[B.chest]).applyQuaternion(root.quaternion).add(root.position);
+    return on ? p.sub(on.position).applyQuaternion(_q2.copy(on.quaternion).invert()) : p;
   }
 
   // His fingers let go of the one thing before they close on the next: going
