@@ -155,7 +155,10 @@ export class WheeledVehicle extends Vehicle {
       w.steerAngle = steerAngle;
       if (!w.onGround || w.fz <= 0) {
         w.slip = 0;
-        w.spin = approach(w.spin, w.driven ? (torqueOf(w) / w.radius) * 0.02 : w.spin * 0.98, dt * 40);
+        // (Off the ground it turns on at the speed it had: a driven wheel with the
+        // others on its shaft, quicker with the gas down, the rest running down slowly.)
+        const on = w.driven ? (this.wheelSpin || 0) + (torqueOf(w) / w.radius) * 0.002 : w.spin * (1 - 0.3 * dt);
+        w.spin = approach(w.spin, on, dt * 40);
         continue;
       }
       // Wheel heading on the ground plane.

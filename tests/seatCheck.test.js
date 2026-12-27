@@ -99,6 +99,25 @@ test('the driver keeps hold of the wheel from lock to lock, and aims at nothing'
   }
 });
 
+// How far before the camera anything of his own head and helmet reaches (m).
+const NEAR = 0.1; // (as src/game/game.js sets the camera)
+function ownHead(m, cam) {
+  const way = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion),
+    v = new THREE.Vector3();
+  let far = -9;
+  m.root.traverse((o) => {
+    const P = o.geometry?.attributes;
+    if (!P?.skinIndex) return;
+    for (let k = 0; k < P.position.count; k++) {
+      if (P.skinIndex.getX(k) !== B.head || P.skinWeight.getX(k) < 0.9) continue;
+      m.mp.point(B.head, v.fromBufferAttribute(P.position, k), v).applyMatrix4(m.root.matrixWorld);
+      far = Math.max(far, v.sub(cam.position).dot(way));
+    }
+  });
+  assert.ok(far > -9, 'there is a head to look at');
+  return far;
+}
+
 test('first person in a car: the camera is clear of his own head, whichever way he looks', () => {
   for (const [id, seat] of [['willys_mb', 0], ['gaz67', 1], ['opel_blitz', 4], ['opel_blitz', 10], ['r75_sidecar', 2], ['bicycle', 0]]) {
     const men = [];
@@ -124,9 +143,11 @@ test('first person in a car: the camera is clear of his own head, whichever way 
         c.render(1 / 60);
         r.draw();
       }
-      const h = s.model.getHitboxes([]).find((z) => z.part === 'head');
-      const d = cam.position.distanceTo(new THREE.Vector3((h.ax + h.bx) / 2, (h.ay + h.by) / 2, (h.az + h.bz) / 2));
-      assert.ok(d > h.r + 0.08 && d < 0.4, `${id} seat ${seat}: the camera ${(d * 100).toFixed(0)} cm from the middle of his head`);
+      // (Nothing nearer than NEAR is drawn: his helmet and his face end before that.)
+      const far = ownHead(s.model, cam);
+      assert.ok(far < NEAR - 0.01, `${id} seat ${seat}: his own head ${(far * 100).toFixed(0)} cm before the camera`);
+      const h = s.model.mp.point(B.head, new THREE.Vector3(0, 1.648, 0), new THREE.Vector3()).applyMatrix4(s.model.root.matrixWorld);
+      assert.ok(cam.position.distanceTo(h) < (id === 'opel_blitz' ? 0.23 : 0.14), `${id} seat ${seat}: he looks from where his eyes are`);
     }
   }
 });

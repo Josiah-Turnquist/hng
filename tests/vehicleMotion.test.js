@@ -10,7 +10,7 @@ import { motion, men, thrown, beside, through } from '../tools/motion_check.mjs'
 import { Ride, makeGame, makeVehicle } from '../tools/seatScene.mjs';
 import { Box } from '../src/physics/collision.js';
 import { sphereBox } from '../src/vehicles/vehicle.js';
-import { VehicleController } from '../src/game/vehicleControl.js';
+import { VehicleController, CLEAR, PAST_GUN } from '../src/game/vehicleControl.js';
 import { OnlineBattle } from '../src/net/online.js';
 
 console.warn = () => {};
@@ -168,7 +168,7 @@ test('the view from a seat is from the middle of his head, whatever way his gun 
       c.render(1 / 60);
       r.draw();
     }
-    const eyes = cam.position.clone().addScaledVector(new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion), -0.224);
+    const eyes = cam.position.clone().addScaledVector(new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion), id === 'opel_blitz' ? -PAST_GUN : -CLEAR);
     const h = s.model.mp.point(4, new THREE.Vector3(0, 1.648, 0), new THREE.Vector3()).applyMatrix4(s.model.root.matrixWorld);
     assert.ok(eyes.distanceTo(h) < 0.02, `${id}: ${(eyes.distanceTo(h) * 100).toFixed(0)} cm off`);
   }

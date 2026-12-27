@@ -118,6 +118,12 @@ function cost(R, start, now, tell = null) {
         const a = Math.acos(Math.min(1, _d.dot(_y.set(0, -1, 0).applyQuaternion(mp.q[h]))));
         if (a > 0.6) c += (a - 0.6) * 8;
       }
+      // Nor the arm that holds it straight out.
+      for (const u of [B.upperArmL, B.upperArmR]) {
+        const bend = _d.copy(mp.p[u + 1]).sub(mp.p[u]).angleTo(_y.copy(mp.p[u + 2]).sub(mp.p[u + 1]));
+        c += Math.max(0, 0.5 - bend) * 12;
+        if (tell && bend < 0.25 && !(tell.cm > 2)) (tell.cm = 2), (tell.what = 'gun held with a straight arm');
+      }
       // It rests on something: the floor, the seat, his thighs.
       let near = 9;
       const o = {},

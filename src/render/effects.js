@@ -257,6 +257,10 @@ void main() {
 // life, gravity scale, drag, upward drift.
 const P = {
   dust: { color: [0.3, 0.25, 0.19], alpha: 0.7, size: [0.25, 0.5], grow: 1.6, life: [1.2, 2.2], g: 0.0, drag: 2.5, rise: 0.3, wisp: true },
+  // What a driving wheel or track raises: a low cloud that hangs along its way,
+  // each puff over the next; and the breath of an engine, thinner still.
+  wheelDust: { color: [0.4, 0.33, 0.24], alpha: 0.72, size: [0.4, 0.7], grow: 1.5, life: [1.7, 2.8], g: 0, drag: 1.7, rise: 0.12, wisp: true },
+  exhaust: { color: [0.37, 0.38, 0.39], alpha: 0.2, size: [0.07, 0.14], grow: 0.8, life: [0.5, 1.1], g: 0, drag: 2.2, rise: 0.35, wisp: true },
   dirt: { color: [0.14, 0.11, 0.08], alpha: 0.95, size: [0.04, 0.09], grow: 0, life: [0.6, 1.0], g: 1.0, drag: 0.5, rise: 0 },
   mud: { color: [0.09, 0.07, 0.05], alpha: 0.95, size: [0.05, 0.11], grow: 0, life: [0.5, 0.9], g: 1.0, drag: 0.4, rise: 0 },
   brick: { color: [0.42, 0.24, 0.17], alpha: 0.75, size: [0.2, 0.4], grow: 1.3, life: [1.0, 2.0], g: 0.05, drag: 2.5, rise: 0.15, wisp: true },

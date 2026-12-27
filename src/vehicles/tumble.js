@@ -186,7 +186,12 @@ export function tumblePose(m, pose, F, off, way, u, W) {
   const h = pose.hips.y;
   pose.hips.x += (_p3.x - pose.hips.x) * back;
   pose.hips.z += (_p3.z - pose.hips.z) * back;
-  if (aside) pose.hips.addScaledVector(_p2, aside * ramp(0, 0.3, u) * (1 - ramp(0.55, 1, u)));
+  if (aside) {
+    // (At once, and a little behind him who rode in front: his gun comes round to his
+    // chest there, and went through the other's back.)
+    const clear = ramp(0, 0.2, u) * (1 - ramp(0.7, 1, u));
+    pose.hips.addScaledVector(_p, -0.3 * clear).addScaledVector(_p2, aside * clear);
+  }
   // (Up a little and down, and up again at the end.)
   // (Down no sooner than his feet and his shoulder let him, turning over: he was
   // pulled down on it first, and thrown up again by them in one frame.)

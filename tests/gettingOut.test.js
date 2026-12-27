@@ -451,8 +451,11 @@ test('off the lorry at a sprint, the hand that lets go of his gun does not leap'
     m = s.model;
   r.v.exit(s);
   let was = null,
-    most = 0;
-  for (let k = 0; k < 40; k++) {
+    most = 0,
+    ever = 0;
+  // (Over the whole of his way down: he takes longer since he climbs over the boards.)
+  const frames = Math.ceil(m.anim.mount.T * 60);
+  for (let k = 0; k < frames + 8; k++) {
     const f = 5.5 * Math.min(1, k / 14);
     b.vx = -Math.sin(b.yaw) * f;
     b.vz = -Math.cos(b.yaw) * f;
@@ -462,8 +465,10 @@ test('off the lorry at a sprint, the hand that lets go of his gun does not leap'
     r.game.time += 1 / 60;
     r.draw(1 / 60);
     const now = m.mp.p[B.handL].clone();
-    if (was && k > 18) most = Math.max(most, now.distanceTo(was));
+    if (was) ever = Math.max(ever, now.distanceTo(was));
+    if (was && k > 0.56 * frames) most = Math.max(most, now.distanceTo(was));
     was = now;
   }
   assert.ok(most < 0.08, `${(most * 100).toFixed(1)} cm in one frame`); // (it was 16)
+  assert.ok(ever < 0.1, `${(ever * 100).toFixed(1)} cm in one frame on his way up`); // (it was 10.9)
 });

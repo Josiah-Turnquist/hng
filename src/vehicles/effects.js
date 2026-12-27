@@ -15,7 +15,13 @@ import { weatherVehicleMaterial } from './weather.js';
 
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
-const DUSTY = new Set([1, 2, 5, 8, 9, 11]); // dry grass, dirt, field, dirt road, sand, wheat
+// How much dust each ground gives, 0..1 (SURF, world/heightfield.js): a dirt road
+// and sand the most, bare earth and a field less, dry grass and a crop a little
+// from their roots, cobbles the odd breath of it, wet and green ground none.
+const DUSTY = [0, 0.35, 0.85, 0, 0, 0.7, 0.05, 0, 1, 1, 0, 0.35];
+// The most puffs a second one machine raises, however fast it goes.
+const DUST_MOST = 17;
+const OILY = [0.03, 0.029, 0.027]; // (burning fuel, rubber and paint: black smoke)
 const MUDDY = new Set([3]);
 
 export function updateVehicleEffects(game, v, dt) {
@@ -31,32 +37,51 @@ export function updateVehicleEffects(game, v, dt) {
     const diesel = v.def.engine.sound === 'engineTankDiesel';
     while (v._exhaustAcc > 1) {
       v._exhaustAcc -= 1;
+      const { x: vx, z: vz } = b.velocity;
+      // (Anywhere along the last bit of its way, not where it is this frame: at
+      // speed they stood behind it in a row of dots.)
+      const ago = Math.random() * Math.min(0.09, dt * 4);
+      const puff = (p) => {
+        const shade = diesel ? 0.12 + (1 - v.load) * 0.1 : 0.35;
+        fx.spawn('exhaust', p.x - vx * ago, p.y, p.z - vz * ago, { count: 1, dir: [vx * 0.3, 0.45, vz * 0.3], spread: 0.18, scale: diesel ? 2.6 : 1.5, color: [shade, shade, shade * 0.95] });
+      };
+      let any = false;
       for (const name of ['exhaustL', 'exhaustR']) {
         const p = v.anchorWorld(name, _v);
-        if (!p) continue;
-        const shade = diesel ? 0.12 + (1 - v.load) * 0.1 : 0.35;
-        fx.spawn('muzzleSmoke', p.x, p.y, p.z, { count: 1, dir: [b.velocity.x * 0.3, 0.6, b.velocity.z * 0.3], spread: 0.15, scale: diesel ? 2.4 : 1.4, color: [shade, shade, shade * 0.95] });
+        if (p) (any = true), puff(p);
       }
-      if (!v.model.anchors?.exhaustL && !v.model.anchors?.exhaustR) {
+      if (!any) {
         const p = _v.set(0, v.def.dims[1] * 0.4, v.def.dims[2] * 0.5);
         v._modelToWorld(p, p);
-        fx.spawn('muzzleSmoke', p.x, p.y, p.z, { count: 1, dir: [0, 0.6, 0], spread: 0.15, scale: 1.4 });
+        puff(p);
       }
     }
   }
+  // A tank's gun: seen the moment its barrel runs back.
+  if (v.recoil > 0.9 && !(v._fired > 0.9)) gunBlast(game, v);
+  v._fired = v.recoil;
   // Dust or mud from wheels and tracks.
   const speed = b.velocity.length();
-  if (speed > 2.5 && v.wheels.length) {
-    v._dustAcc = (v._dustAcc || 0) + dt * Math.min(12, speed * (v.def.kind === 'tracked' ? 1.2 : 0.8));
+  if (speed > 1.5 && v.wheels.length) {
+    const tracked = v.def.kind === 'tracked',
+      { x: vx, z: vz } = b.velocity;
+    // (A bicycle's thin tires raise next to nothing.)
+    v._dustAcc = (v._dustAcc || 0) + dt * Math.min(DUST_MOST, speed * (tracked ? 1.7 : v.pedal ? 0.25 : 1.4));
     while (v._dustAcc > 1) {
       v._dustAcc -= 1;
-      const w = v.wheels[(Math.random() * v.wheels.length) | 0];
+      // Most of it from the back: two draws, the one further back.
+      const n = v.wheels.length,
+        w1 = v.wheels[(Math.random() * n) | 0],
+        w2 = v.wheels[(Math.random() * n) | 0],
+        w = (w2.model?.z ?? 0) > (w1.model?.z ?? 0) ? w2 : w1;
       if (!w.onGround) continue;
-      const p = w.contactNow;
-      if (DUSTY.has(w.surface)) {
-        fx.spawn('dust', p.x, p.y + 0.15, p.z, { count: 1, dir: [-b.velocity.x * 0.15, 0.4, -b.velocity.z * 0.15], spread: 0.5, scale: 1 + speed * 0.08 });
+      const p = w.contactNow,
+        dust = DUSTY[w.surface] || 0;
+      if (dust && Math.random() < dust) {
+        const ago = Math.random() * Math.min(0.09, dt * 4);
+        fx.spawn('wheelDust', p.x - vx * ago, p.y + 0.12, p.z - vz * ago, { count: 1, dir: [vx * 0.16, 0.35 + speed * 0.02, vz * 0.16], spread: 0.45, scale: (tracked ? 1.35 : v.isBike ? 0.8 : 1) * Math.min(1.7, 0.7 + speed * 0.07) });
       } else if (MUDDY.has(w.surface)) {
-        fx.spawn('mud', p.x, p.y + 0.1, p.z, { count: 2, dir: [-b.velocity.x * 0.2, 1.5, -b.velocity.z * 0.2], spread: 0.8, speed: 1.2, ground: p.y - 0.05 });
+        fx.spawn('mud', p.x, p.y + 0.1, p.z, { count: 2, dir: [-vx * 0.2, 1.5, -vz * 0.2], spread: 0.8, speed: 1.2, ground: p.y - 0.05 });
       }
     }
   }
@@ -72,10 +97,15 @@ export function updateVehicleEffects(game, v, dt) {
     v._fireAcc = (v._fireAcc || 0) + dt * (burning ? 10 : 2);
     while (v._fireAcc > 1) {
       v._fireAcc -= 1;
-      const p = _v.set((Math.random() - 0.5) * v.def.dims[0] * 0.5, v.def.dims[1] * 0.8, v.def.dims[2] * (0.15 + Math.random() * 0.2));
+      // (From the engine, where it began; from all over a wreck, half of the time.)
+      const vent = engineVent(v),
+        all = !v.alive && !v.isBike && Math.random() < 0.5;
+      const p = all
+        ? _v.set((Math.random() - 0.5) * v.def.dims[0] * 0.5, v.def.dims[1] * 0.6, v.def.dims[2] * (Math.random() - 0.5) * 0.6)
+        : _v.set(vent.pos.x + (Math.random() - 0.5) * vent.half[0] * 1.6, vent.pos.y, vent.pos.z + (Math.random() - 0.5) * vent.half[2] * 1.6);
       v._modelToWorld(p, p);
-      if (burning) fx.spawn('fire', p.x, p.y, p.z, { count: 1, spread: 0.4, scale: v.alive ? 0.6 : 1.1 });
-      fx.spawn('smoke', p.x, p.y + 0.5, p.z, { count: 1, spread: 0.4, scale: burning ? 1.2 : 0.9, color: [0.08, 0.08, 0.08] });
+      if (burning) fx.spawn('fire', p.x, p.y, p.z, { count: 1, spread: 0.4, scale: v.alive ? 0.7 : 1.2 });
+      fx.spawn('smoke', p.x, p.y + 0.5, p.z, { count: 1, spread: 0.4, scale: burning ? 1.2 : 0.9, color: OILY });
     }
     // Firelight: a faint, flickering glow on what stands close (in daylight flames
     // light little; brighter pulses made everything near a burning vehicle flash).
@@ -108,6 +138,33 @@ export function updateVehicleEffects(game, v, dt) {
       tf.landed = true;
       fx.spawn('dust', t.position.x, gy + 0.3, t.position.z, { count: 10, spread: 2, speed: 1.5, scale: 2 });
     }
+  }
+}
+
+// The blast of a tank's gun, besides the smoke ahead of it (effects.js muzzle):
+// a muzzle brake throws some to either side, and dry ground close under it jumps
+// up in dust. Low, thin and soon gone: it must not hide what he fired at.
+const BRAKED = new Set(['panzer4_h', 'tiger1']);
+function gunBlast(game, v) {
+  const fx = game.effects,
+    m = v.muzzleWorld?.(_v);
+  if (!m) return;
+  const { x, y, z } = m,
+    d = v.boreDir(_v2),
+    l = Math.hypot(d.x, d.z) || 1,
+    fx0 = d.x / l,
+    fz0 = d.z / l;
+  if (BRAKED.has(v.def.id))
+    for (const s of [-1, 1]) for (const k of [0.5, 1]) fx.spawn('muzzleSmoke', x - fz0 * s * 0.25 * k, y, z + fx0 * s * 0.25 * k, { count: 2, dir: [-fz0 * s * 5 * k - fx0, 0.1, fx0 * s * 5 * k - fz0], spread: 0.4, scale: 3 });
+  const hf = game.world.hf;
+  for (let i = 0; i < 9; i++) {
+    const on = 0.3 + i * 0.35,
+      side = (Math.random() - 0.5) * (1 + on),
+      px = x + fx0 * on - fz0 * side,
+      pz = z + fz0 * on + fx0 * side,
+      gy = hf.getHeight(px, pz);
+    if (y - gy > 3 || Math.random() > (DUSTY[hf.getSurface(px, pz)] || 0)) continue;
+    fx.spawn('wheelDust', px, gy + 0.1, pz, { count: 1, dir: [fx0 * 1.5 - fz0 * side * 1.5, 0.3, fz0 * 1.5 + fx0 * side * 1.5], spread: 0.5, scale: 1 });
   }
 }
 

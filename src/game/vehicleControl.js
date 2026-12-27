@@ -24,9 +24,14 @@ const _v3 = new THREE.Vector3();
 const _qh = new THREE.Quaternion();
 const _e2 = new THREE.Euler(0, 0, 0, 'YXZ');
 const _hit = new RayHit();
-// The camera this far from the middle of his head, the way he looks: 14 cm in
-// front of his eyes, clear of his face and helmet (m).
-const CLEAR = 0.224;
+// The camera this far from the middle of his head, the way he looks: where his
+// drawn eyes are (m). His face and helmet are all nearer than what the camera
+// starts to draw (0.1 m on, game.js), so they are never in the way.
+export const CLEAR = 0.1,
+  BOW = 0.22; // (and so much further ahead looking straight down)
+// On the lorry's benches his gun stands right before his face: there he looks out past it.
+export const PAST_GUN = 0.224;
+const OVER_PAN = 0.12; // (m: a DP's gunner lifts his head so far to see along it)
 const HEAD_MIDDLE = new THREE.Vector3(0, 1.648, 0); // (level with his eyes, in the space his model is made in)
 
 export class VehicleController {
@@ -92,7 +97,7 @@ export class VehicleController {
   _facing(v) {
     this.look.yaw = seatTurn(v, this.soldier.seat);
     // On a bike he looks down the road over the lamp and front fender.
-    this.look.pitch = v.isBike ? -0.3 : 0;
+    this.look.pitch = v.isBike ? -0.36 : 0;
     this._eyeLocal = null;
   }
 
@@ -314,6 +319,8 @@ export class VehicleController {
       // Behind the sidecar gun: from the gunner's eyes, looking along the bore.
       const dir = v.mgDir(new THREE.Vector3());
       this._headEye(v, cam.position).addScaledVector(dir, CLEAR);
+      // (Over the round magazine that lies on top of the gun, not into the side of it.)
+      if (v.def.id === 'm72_sidecar') cam.position.addScaledVector(up, OVER_PAN);
       lookAlong(cam, dir, up);
     } else if (this.view === 'first') {
       // Seat view: turn your head inside the vehicle. On a bike the head follows
@@ -332,7 +339,15 @@ export class VehicleController {
       const bend = v.isBike && this.soldier.seat === 0 ? (this.soldier.model?.anim?.mount?.look ?? 0) : 0;
       _q.setFromEuler(_e.set(this.look.pitch, this.look.yaw + bend, 0, 'YXZ')).premultiply(head);
       cam.quaternion.copy(_q);
-      this._headEye(v, cam.position).addScaledVector(_v3.set(0, 0, -1).applyQuaternion(cam.quaternion), CLEAR);
+      const at = _v3.set(0, 0, -1).applyQuaternion(cam.quaternion);
+      const bench = v.def.id === 'opel_blitz' && this.soldier.seat > 1;
+      this._headEye(v, cam.position).addScaledVector(at, bench ? PAST_GUN : CLEAR);
+      // (Looking down he bends his neck, head and all: else he looked into his own collar.)
+      if (at.y < 0 && !bench) {
+        const bow = (BOW * at.y * at.y) / (Math.hypot(at.x, at.z) || 1);
+        cam.position.x += at.x * bow;
+        cam.position.z += at.z * bow;
+      }
       // A rider sees the lamp, bars and tank at the edge of his vision: a little
       // more of it on the screen than the usual field of view gives.
       if (v.isBike) fov += 10;

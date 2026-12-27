@@ -332,7 +332,7 @@ export class Mount {
     if (F.cab) (this.other.swings ??= [0, 0])[F.seat] = OPEN;
     F.up = 0;
     F.goesOver = undefined;
-    if (F.over) this.T = F.over.long && (F.over.swing || F.seat > 1) ? F.over.long : OVER_IT;
+    if (F.over) this.T = F.over.long && (F.over.swing || F.over.slow || F.seat > 1) ? F.over.long : OVER_IT;
     // (No two go as one man.)
     const own = 1 + OWN_TIME[F.seat % 4];
     this.T *= own;
@@ -341,7 +341,7 @@ export class Mount {
       this.T = THROWN * own;
       const u = left.body.velocity,
         fast = Math.hypot(u.x, u.z);
-      this.tumble = { roll: fast > ROLLS ? 2 * Math.PI : 0, way: fast > ROLLS ? Math.atan2(-u.x, -u.z) : left.yaw, along: 0, side: -1, aside: left.seats[this.seat]?.style === 'pillion' ? -0.55 : 0 };
+      this.tumble = { roll: fast > ROLLS ? 2 * Math.PI : 0, way: fast > ROLLS ? Math.atan2(-u.x, -u.z) : left.yaw, along: 0, side: -1, aside: left.seats[F.seat]?.style === 'pillion' ? -0.9 : 0 };
     }
   }
 
@@ -1122,10 +1122,11 @@ export class Mount {
       }
     } else if (u > 0 && !D.v.isBike && arms.info && (arms.gunVisible ?? true)) this._gunOver(u);
     // (His gun beside him, not through him, as he sinks down on it and as he goes
-    // over the side: moved off him no faster than so much.)
+    // over the side: moved off him no faster than so much, and forwards first, or a
+    // long one was caught between his back and his legs.)
     if (arms.info && m.gun && (arms.gunVisible ?? true)) {
       const by = (D.by ??= new THREE.Vector3());
-      outOfHim(arms.info, m.gun, arms.G, mp, _g.copy(by).multiplyScalar(0.96)).clampLength(0, 0.45);
+      outOfHim(arms.info, m.gun, arms.G, mp, _g.copy(by).multiplyScalar(0.96).add(_p2.set(D.side * 0.02, 0, -0.04).multiplyScalar(u > 0 ? 1 - u : 0))).clampLength(0, 0.65);
       by.add(_g.sub(by).clampLength(0, 0.08));
       arms.G.p.add(by);
     }
