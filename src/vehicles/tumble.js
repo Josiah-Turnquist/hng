@@ -60,11 +60,15 @@ const CURL = [
 // OVER, on his feet at the end.
 const CURLED = 0.24,
   OVER = 0.66;
+const FOLDED = 1.5; // (rad: a bipod's legs)
 const UPRIGHT = new THREE.Quaternion().setFromAxisAngle(AX, Math.PI / 2),
-  BESIDE = V(0.45, 1.05, -0.05); // (his gun on its way from his back to his front)
+  BESIDE = V(0.467, 0.979, -0.359), // (his gun on its way from his back to his front)
+  CROSSED = 0.185; // (and by when it is there)
+const WRIST = 1.27; // (rad)
+const ENDS = 0.9; // (from there what is left of his arms' way is made up)
 const ARM_FAST = 9, // how fast his arms turn at most (rad/s),
   ARM_GOES = 100, // how fast they get under way and stop (rad/s2)
-  GUN_ASIDE = 4; // and how fast his gun is moved off him (m/s)
+  GUN_ASIDE = 8; // and how fast his gun is moved off him (m/s)
 
 // How he has hold of his gun, curled up over it: where his right hand's grip is and
 // how the gun lies (against his chest), and to which side his elbows go. By how long
@@ -72,17 +76,28 @@ const ARM_FAST = 9, // how fast his arms turn at most (rad/s),
 // it, it is not in him, and it does not stick out where he rolls.
 const euler = (x, y, z) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, 'YXZ'));
 const HOLDS = [
-  { under: 0.7, at: V(0.37, 1.35, -0.3), way: euler(0, 1, 0), elbows: [V(-0.9, -0.6, 0.2), V(0.3, -0.6, 0.2)] }, // (a Panzerfaust)
-  { under: 1, at: V(0.17, 1.297, -0.176), way: euler(0.51, 1.032, 0.854), elbows: [V(-0.48, -1.107, 0.2), V(0.9, -0.6, 0.2)] },
-  { under: 1.3, at: V(-0.14, 1.37, -0.27), way: euler(0, 1.4, 0.25), elbows: [V(-0.3, -0.6, 0.2), V(2.4, 0.18, 0.2)] },
-  { under: Infinity, at: V(-0.118, 1.232, -0.2), way: euler(-0.15, 1.571, 0.25), elbows: [V(0, -0.6, 0.5), V(0.939, -0.6, 0.2)] },
+  { under: 0.7, knees: 1.0, at: V(0.331, 1.354, -0.244), way: euler(0.118, 0.949, -0.581), elbows: [V(-0.349, 0.02, 0.521), V(0.189, -2.093, 1.173)] }, // (a Panzerfaust)
+  { under: 1, knees: 1.0, at: V(0.197, 1.263, -0.234), way: euler(0.687, 0.947, 1.233), elbows: [V(0.179, -0.319, 0.298), V(0.797, 0.105, 0.148)] },
+  { under: 1.3, knees: 0.95, at: V(-0.019, 1.254, -0.293), way: euler(1.144, 1.448, 1.028), elbows: [V(-0.027, -0.376, 0.836), V(2.712, 0.423, 0.092)] },
+  { under: Infinity, knees: 1.0, at: V(-0.001, 1.236, -0.309), way: euler(1.107, 1.566, 0.789), elbows: [V(0.458, -0.71, 0.622), V(2.765, 0.528, 0.157)] }, // (a PTRD)
+  { under: 0, knees: 0.98, at: V(0.016, 1.23, -0.312), way: euler(1.052, 1.253, 0.667), elbows: [V(0.234, -1.027, 0.569), V(1.584, 0.062, -0.488)] }, // (one with a bipod)
+  { under: 0, knees: 0.7, at: V(0.232, 1.229, -0.322), way: euler(0.33, 1.075, 0.753), elbows: [V(0.885, -0.244, 1.061), V(2.945, 0.153, 1.209)] }, // (a long tube, its shield turned away from him)
+];
+// (On his way out of a car, all of it close to him: there is a windscreen ahead of him.)
+const SNUG = [
+  ...HOLDS.slice(0, 2),
+  { under: 1.3, knees: 1, at: V(-0.14, 1.37, -0.27), way: euler(0, 1.4, 0.25), elbows: [V(-0.3, -0.6, 0.2), V(2.4, 0.18, 0.2)] },
+  { under: Infinity, knees: 1, at: V(-0.118, 1.232, -0.2), way: euler(-0.15, 1.571, 0.25), elbows: [V(0, -0.6, 0.5), V(0.939, -0.6, 0.2)] },
+  HOLDS[2],
+  HOLDS[3],
 ];
 const KNEES = [V(-0.9, -0.6, 0.2), V(0.9, -0.6, 0.2)]; // (his elbows with his arms round his knees)
-function holdOf(info) {
+function holdOf(info, holds) {
   const a = info.anchors,
     long = (a.shoulder || a.gripR).z - a.muzzle.z;
-  if (info.kind === 'launcher' && long > 1) return HOLDS[HOLDS.length - 1];
-  return HOLDS.find((h) => long < h.under);
+  if (info.kind === 'launcher' && long > 1) return holds[holds.length - 1];
+  if (info.outline?.foot && long < 1.3) return holds[4];
+  return holds.find((h) => long < h.under);
 }
 
 // A joint turned from w so much (0..1) of the way to q (which gets it), round the
@@ -99,6 +114,23 @@ function turnOn(w, q, part, was) {
   return q.copy(w).multiply(_q4.set(d.x * k, d.y * k, d.z * k, Math.cos(a)));
 }
 
+// A joint on its way after where it should be (to): was, how it was in the frame
+// before, is changed to how it is now; goes, how it turns (rad/s, about its own
+// axes), so that it starts, stops and turns about no faster than `soon` (rad/s2).
+export function follow(was, goes, to, fast, soon, dt) {
+  const d = _q4.copy(was).invert().multiply(to);
+  if (d.w < 0) d.set(-d.x, -d.y, -d.z, -d.w);
+  const left = 2 * Math.acos(Math.min(1, d.w)),
+    s = Math.hypot(d.x, d.y, d.z) || 1;
+  _f.set(d.x, d.y, d.z).multiplyScalar(Math.min(fast, left / dt, Math.sqrt(2 * soon * left)) / s);
+  goes.add(_f.sub(goes).clampLength(0, soon * dt));
+  const turn = goes.length();
+  if (turn > 1e-5) was.multiply(_q4.setFromAxisAngle(_f.copy(goes).divideScalar(turn), turn * dt));
+  return was;
+}
+const _f = V(0, 0, 0);
+
+const DOWN_AT = 0.42; // (his hips are down by this share of his time)
 // F: how he was at the start ({ q, hips, gun } in his own space then); off, way:
 // where that space was, seen from his root now. roll: how far he goes over (rad,
 // head first, the way `along` against his root); side: which way he leans at it;
@@ -112,11 +144,18 @@ export function tumblePose(m, pose, F, off, way, u, W) {
     info = arms.info;
   const curled = out ? out.curled : CURLED;
   const curl = ramp(0, curled, u) * (1 - ramp(OVER, 0.97, u)),
-    into = ramp(0, curled, u);
+    into = ramp(0, curled, u),
+    hold = into * (1 - ramp(OVER - 0.08, 0.93, u)); // (his arms, that have further to go)
   // His limbs: from how he was, by way of the ball, to how he stands.
   const early = u < 0.5;
   if (early) for (let i = 1; i < F.q.length; i++) pose.q[i].slerp(F.q[i], 1 - into);
-  for (const [b, a] of CURL) pose.q[b].slerp(_q.setFromAxisAngle(AX, a), curl);
+  // His gun across his chest, and both hands on it: there has to be room for it
+  // between that and his knees.
+  const held = info && (arms.gunVisible ?? true) && arms.qHGcur;
+  const how = held && holdOf(info, out ? SNUG : HOLDS),
+    // (Tight, though, until he is out of the car.)
+    knees = held ? 1 - (1 - how.knees) * (out ? ramp(out.free, out.free + 0.15, u) : 1) : 1;
+  for (const [b, a] of CURL) pose.q[b].slerp(_q.setFromAxisAngle(AX, b === B.thighL || b === B.thighR ? a * knees : a), curl);
   // His hips, and how he is turned.
   const back = 1 - ramp(0, 0.8, u);
   _q.copy(way).multiply(F.q[B.hips]);
@@ -136,20 +175,20 @@ export function tumblePose(m, pose, F, off, way, u, W) {
   pose.hips.z += (_p3.z - pose.hips.z) * back;
   if (aside) pose.hips.addScaledVector(_p2, aside * ramp(0, 0.3, u) * (1 - ramp(0.55, 1, u)));
   // (Up a little and down, and up again at the end.)
-  const fall = clamp01(u / 0.3);
-  pose.hips.y = u < 0.3 ? _p3.y + (low - _p3.y) * fall * fall + 0.35 * fall * (1 - fall) : low + (h - low) * ramp(OVER - 0.04, 1, u);
+  // (Down no sooner than his feet and his shoulder let him, turning over: he was
+  // pulled down on it first, and thrown up again by them in one frame.)
+  const fall = clamp01(u / DOWN_AT);
+  pose.hips.y = u < DOWN_AT ? _p3.y + (low - _p3.y) * fall * fall + 0.35 * fall * (1 - fall) : low + (h - low) * ramp(OVER - 0.04, 1, u);
   if (out) {
     pose.hips.x = out.at.x;
     pose.hips.z = out.at.z;
     pose.hips.y = out.lands ? Math.max(out.at.y, low + (h - low) * ramp(OVER - 0.04, 1, u)) : out.at.y;
   }
   mp.fk(pose);
-  // (He lies on the ground, not in it, before his hands are looked at.)
-  const lies = out && !out.lands ? 0 : (out ? ramp(out.down, out.down + 0.1, u) : ramp(0.14, 0.32, u)) * (1 - ramp(0.85, 1, u));
+  // (He lies on the ground, not in it, before his hands are looked at. Let go of it
+  // again before his feet come down, or they throw him up.)
+  const lies = out && !out.lands ? 0 : (out ? ramp(out.down, out.down + 0.1, u) : ramp(0.2, 0.45, u)) * (1 - ramp(...(out ? [0.85, 1] : [0.45, 0.7]), u));
   if (!out || out.lands) settle(m, pose, lies, false);
-  // His gun across his chest, and both hands on it.
-  const held = info && (arms.gunVisible ?? true) && arms.qHGcur;
-  const how = held && holdOf(info);
   if (held) {
     G.q.copy(mp.q[B.chest]).multiply(how.way);
     G.placeAnchor(info.anchors.gripR, mp.point(B.chest, how.at, _p));
@@ -171,8 +210,10 @@ export function tumblePose(m, pose, F, off, way, u, W) {
         g.copy(H);
         H.q.copy(chest).multiply(UPRIGHT);
         H.placeAnchor(info.anchors.gripR, mp.point(B.chest, BESIDE, _p));
-        g.lerp(H, ramp(0, 0.85, into));
-        g.lerp(G, ramp(0.15, 1, into));
+        // (First out beside him, only then across: both at once went through his chest.)
+        const k = clamp01(u / CROSSED);
+        g.lerp(H, ramp(0, 0.957, k));
+        g.lerp(G, ramp(0.406, 1, k));
       } else {
         g.lerp(H, 1 - into);
         g.lerp(G, curl);
@@ -189,10 +230,14 @@ export function tumblePose(m, pose, F, off, way, u, W) {
       aside.add(by.clampLength(0, GUN_ASIDE * (W.dt || 0)));
       g.p.addScaledVector(_n.copy(aside).applyQuaternion(mp.q[B.chest]), 1 - ramp(0.9, 1, u));
     }
+    // (The legs of a bipod fold back along the barrel: they stood a foot deep in the
+    // ground under him as he rolled.)
+    const legs = info.outline?.foot;
+    if (legs) legs.part.quaternion.multiply(_q.setFromAxisAngle(AX, -FOLDED * ramp(0, 0.16, u) * (1 - ramp(0.85, 1, u))));
     if (!out || out.lands) offGround(m, g, info.anchors);
     arms.holderOut = 'seat';
   }
-  if (curl > 0.01)
+  if (curl > 0.01 || W.arms)
     for (const s of [-1, 1]) {
       const ua = s < 0 ? B.upperArmL : B.upperArmR;
       const qH = s < 0 ? arms.qLGcur : arms.qHGcur,
@@ -208,18 +253,24 @@ export function tumblePose(m, pose, F, off, way, u, W) {
       const was = [ua, ua + 1, ua + 2].map((b) => pose.q[b].clone());
       solveTwoBone(pose, mp, ua, ua + 1, H.p, _p.copy((onIt ? how.elbows : KNEES)[s < 0 ? 0 : 1]).applyQuaternion(mp.q[B.chest]));
       setModelRotation(pose, mp, ua + 2, H.q);
-      const at = ((W.arms ??= {})[ua] ??= { turns: was.map(() => new THREE.Quaternion(0, 0, 0, 0)), last: was.map((w) => w.clone()), fast: [0, 0, 0] });
+      const at = ((W.arms ??= {})[ua] ??= { turns: was.map(() => new THREE.Quaternion(0, 0, 0, 0)), last: was.map((w) => w.clone()), goes: was.map(() => V(0, 0, 0)) });
       // (All the way there it does not matter which way round he came: back again the shorter.)
-      if (curl > 0.999) for (const t of at.turns) t.set(0, 0, 0, 0);
+      if (hold > 0.999) for (const t of at.turns) t.set(0, 0, 0, 0);
       was.forEach((w, i) => {
-        const q = turnOn(w, pose.q[ua + i], curl, at.turns[i]);
-        // (And no faster than an arm goes, when his elbow has to come round.)
-        // (Nor does it start or stop at once.)
-        const dt = W.dt || 0,
-          left = at.last[i].angleTo(q),
-          fast = Math.min(ARM_FAST * (0.4 + 0.6 * ramp(0, 0.15, u)), at.fast[i] + ARM_GOES * dt, Math.sqrt(2 * ARM_GOES * left));
-        at.fast[i] = dt > 0 ? Math.min(fast, left / dt) : 0;
-        q.copy(at.last[i].rotateTowards(q, fast * dt));
+        const q = turnOn(w, pose.q[ua + i], hold, at.turns[i]);
+        // (And no faster than an arm goes, when his elbow has to come round. Nor
+        // does it start, stop or turn about at once.)
+        const dt = W.dt || 0;
+        if (dt > 0) follow(at.last[i], at.goes[i], q, ARM_FAST * (0.4 + 0.6 * ramp(0, 0.15, u) + 0.5 * ramp(0.55, 0.7, u)), ARM_GOES, dt);
+        if (u > ENDS) at.last[i].slerp(q, clamp01((u - ENDS) / (1 - ENDS)));
+        // (A hand that comes after its arm: its wrist bent no further than one goes.)
+        if (i === 2) {
+          _p.copy(BIND[ua + 2]).sub(BIND[ua + 1]).normalize();
+          _n.copy(_p).applyQuaternion(at.last[i]);
+          const over = _p.angleTo(_n) - Math.max(WRIST, _p.angleTo(_p2.copy(_p).applyQuaternion(q)));
+          if (over > 0) at.last[i].premultiply(_q.setFromAxisAngle(_p2.crossVectors(_n, _p).normalize(), over));
+        }
+        q.copy(at.last[i]);
       });
     }
   mp.fk(pose);

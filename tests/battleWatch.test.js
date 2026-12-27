@@ -7,6 +7,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { watch } from '../tools/battle_watch.mjs';
+import * as look from '../tools/battleLook.mjs';
+import { Ride } from '../tools/seatScene.mjs';
+import { Look, faults } from '../tools/seat_check.mjs';
+import { B } from '../src/actors/soldierRig.js';
 
 // [how many faults, the worst (cm, degrees or mm: tools/battleLook.mjs)] by what is measured.
 const OFFLINE = {
@@ -58,4 +62,32 @@ for (const seed of [4, 5, 9, 10])
 
 test('men in an online battle, as they are sent', async () => {
   holds(await watch({ seed: 3, online: true }, { seconds: 5, perSide: 4, alike: true }), ONLINE);
+});
+
+test('a rider who stops puts his foot down at once, and only one that hangs there is counted', () => {
+  // (Every foot caught between the peg and the ground was counted as off the floor.)
+  for (const id of ['wla', 'r75', 'm72']) {
+    const r = new Ride(id, [{ army: 'US', gun: 'm1_garand' }]),
+      { model } = r.men[0],
+      hist = [];
+    r.run(2, 1).run(0.3, 1, 0, { draw: true });
+    let off = 0;
+    for (let i = 0; i < 230; i++) {
+      for (let k = 0; k < 2; k++) r.v.driverInput(0, 0, true), r.v.step(1 / 120);
+      r.game.time += 1 / 60;
+      r.draw(1 / 60);
+      // (As Watch keeps him: his joints, the feet last.)
+      const p = [];
+      p[10] = model.mp.p[B.footR].clone();
+      p[11] = model.mp.p[B.footL].clone();
+      hist.push({ placed: id, p });
+      for (const f of faults(new Look(r), 0)) {
+        if (f.cm < 2 || !/^foot[LR] off/.test(f.what)) continue;
+        off++;
+        assert.ok(look.footOnItsWay(r.v, hist, f.what[4]), `${id}, frame ${i}: ${f.what} ${f.cm.toFixed(1)} cm, and stays there`);
+      }
+    }
+    assert.ok(off > 3 && off < 20, `${id}: off both for ${off} frames`);
+    assert.ok(!look.footOnItsWay(r.v, [hist[0], hist[0]], 'L')); // (one that hangs)
+  }
 });

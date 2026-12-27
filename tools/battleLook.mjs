@@ -336,7 +336,7 @@ export class Watch {
     if (seated && !moving) {
       if (v.def.kind === 'tracked') return;
       const look = this._offOf(v, false);
-      for (const f of seatFaults(look, s.seat)) if (f.cm > LIMIT.seat) this._say(k, 'seat', `${f.kind}: ${plain(f.what).replace(/seat \d+'s/, "his neighbour's")}`, f.cm, 'cm');
+      for (const f of seatFaults(look, s.seat)) if (f.cm > LIMIT.seat && !(/^foot[LR] off/.test(f.what) && footOnItsWay(v, k.hist, f.what[4]))) this._say(k, 'seat', `${f.kind}: ${plain(f.what).replace(/seat \d+'s/, "his neighbour's")}`, f.cm, 'cm');
       return;
     }
     const Z = this._zones(s);
@@ -591,6 +591,17 @@ const tally = (list, of) => {
   for (const x of list) m[of(x)] = (m[of(x)] || 0) + 1;
   return Object.entries(m).sort((a, b) => b[1] - a[1]);
 };
+// A motorcycle rider's foot on its way from the peg to the ground or back is off
+// both, and has to be: only one that stays there hangs in the air. hist: how he was
+// drawn in the last frames, side: 'L' or 'R'.
+const FOOT_GOES = 0.5; // (m/s, against the machine)
+export function footOnItsWay(v, hist, side) {
+  if (!v.isBike || v.pedal || hist.length < 2) return false;
+  const j = JOINTS.findIndex(([, b]) => b === (side === 'L' ? B.footL : B.footR)),
+    [a, b] = hist.slice(-2);
+  return a.placed === b.placed && b.p[j].distanceTo(a.p[j]) * 60 > FOOT_GOES;
+}
+
 // How much of it is seen: the seconds it is there (a leap is noticed for a
 // quarter of one) times how bad it is.
 export const seen = (f) => (f.last - f.start + 0.25) * Math.min(6, (f.x - (from[f.what] || 0)) / SIZE[f.unit]);

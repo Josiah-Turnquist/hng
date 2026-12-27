@@ -94,7 +94,7 @@ export const CAR_SEATS = {
 
 // Two meters of gun do not go into the lorry's cab, whichever way it is turned: it
 // lies in the back, on the floor between the benches.
-const STOWED = { ptrd41: [1, -0.45, 0.01, 3, 0, -1.58, 0] };
+const STOWED = { ptrd41: [1, -0.45, 0.01, 3, 0, -1.5, 0] };
 export const stowed = (id, seat, gun) => (id === 'opel_blitz' && seat === 1 && STOWED[gun]) || null;
 
 // A gun's own way of resting in a seat (null: as its length has it): whether it

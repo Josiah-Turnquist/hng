@@ -5,11 +5,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { Ride, RIDES, DRIVES } from '../tools/seatScene.mjs';
+import { Ride, RIDES, DRIVES, GUNS } from '../tools/seatScene.mjs';
 import { Look, checkRide, crew, faults, total } from '../tools/seat_check.mjs';
 import { FINE } from '../tools/seatShape.mjs';
-import { deepest } from '../tools/pose_check.mjs';
+import { deepest, wrist } from '../tools/pose_check.mjs';
 import { bodySurface } from '../tools/bodySurface.mjs';
+import { B } from '../src/actors/soldierRig.js';
 import { CAR_SEATS } from '../src/vehicles/carSeats.js';
 import { VehicleController } from '../src/game/vehicleControl.js';
 
@@ -220,4 +221,55 @@ test('no gun goes out through the floor of a car', () => {
       const f = checkRide(id, men, { drives: [{ from: 0, looks: DRIVES[0].looks.slice(0, 1) }] }).find((x) => x.kind === 'gun under floor');
       assert.ok(!f, `${id} seat ${f?.seat}, ${gun}: ${f?.cm.toFixed(0)} cm under it`);
     }
+});
+
+test('a sidecar gunner holds a grip that is there, and neither wrist is bent too far', () => {
+  // (The WLA's left hand lay on the corner of the ammunition box, its wrist bent 86
+  // degrees; the M-72's right hand closed on the air beside the butt.)
+  const p = new THREE.Vector3();
+  for (const [id, army] of [['wla_sidecar', 'US'], ['r75_sidecar', 'GE'], ['m72_sidecar', 'SU']]) {
+    const r = new Ride(id, [{ army }, { army }]);
+    r.run(1).run(0.2, 0, 0, { draw: true });
+    const m = r.men[1].model;
+    for (const [f, h] of [[B.forearmL, B.handL], [B.forearmR, B.handR]]) assert.ok(wrist(m.mp, f, h).bend < 76, `${id}: a wrist bent ${wrist(m.mp, f, h).bend.toFixed(0)} degrees`);
+    const { anchors, parts } = r.v.model;
+    for (const grip of id === 'wla_sidecar' ? ['mgGripL', 'mgGripR'] : ['mgGripR']) {
+      // (Something of the gun under where his hand closes, for his lower fingers.)
+      let under = 0;
+      r.v.model.root.updateMatrixWorld(true);
+      const inv = r.v.model.root.matrixWorld.clone().invert();
+      parts.mg.traverse((o) => {
+        const P = o.isMesh && o.geometry.attributes.position;
+        for (let i = 0; P && i < P.count; i++) {
+          p.fromBufferAttribute(P, i).applyMatrix4(o.matrixWorld).applyMatrix4(inv).sub(anchors[grip]);
+          if (Math.hypot(p.x, p.z) < 0.06 && p.y < -0.03) under++;
+        }
+      });
+      assert.ok(under > 3, `${id}: nothing for his hand at ${grip}`);
+    }
+  }
+});
+
+test('the longest guns in the GAZ-67 and in the lorry are in nobody and in nothing', () => {
+  // (A Panzerschreck 5 cm in the GAZ-67 over bumps, a rifle through the next man's
+  // hand, the feet of a PTRD's bipod in the boards of the lorry.)
+  for (const [id, seat, army, gun, cls] of [['gaz67', 2, 'GE', 'panzerschreck', 'paratrooper'], ['gaz67', 0, 'SU', 'avs36', 'recon'], ['gaz67', 0, 'GE', 'panzerschreck', 'paratrooper'], ['gaz67', 2, 'US', 'm1919a6', 'recon'], ['opel_blitz', 1, 'SU', 'ptrd41', 'paratrooper'], ['opel_blitz', 0, 'SU', 'ppsh41', 'recon']]) {
+    const all = GUNS[army],
+      n = id === 'gaz67' ? 4 : 2;
+    const men = crew(army, n, (((all.indexOf(gun) - seat) % all.length) + all.length) % all.length);
+    assert.equal(men[seat].gun, gun);
+    men[seat].cls = cls;
+    for (const f of checkRide(id, men)) if (f.kind.startsWith('gun') && (f.seat === seat || f.what.includes(`seat ${seat}'s`))) assert.ok(f.cm < 2, `${id} seat ${seat}, ${gun}, ${f.state}: ${f.kind} ${f.what} ${f.cm.toFixed(1)} cm`);
+  }
+});
+
+test('a rifle on a motorcycle rider\'s back is not in his chest', () => {
+  // (A Garand on the back of whoever rides a WLA was 4 cm in him, so all the way off it too.)
+  for (const [id, army, gun] of [['wla', 'US', 'm1_garand'], ['wla', 'SU', 'svt40'], ['m72', 'SU', 'dp28']]) {
+    const r = new Ride(id, [{ army, cls: 'infantry', gun }]);
+    r.run(1).run(0.3, 0, 0, { draw: true });
+    const m = r.men[0].model;
+    const d = deepest({ m, S: bodySurface(m) }, {}, () => -99);
+    assert.ok(d.body < 0.032, `${id} ${gun}: ${(d.body * 100).toFixed(1)} cm, ${d.where}`);
+  }
 });

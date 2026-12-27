@@ -12,6 +12,8 @@ import { wrist, deepest } from '../tools/pose_check.mjs';
 import { bodySurface } from '../tools/bodySurface.mjs';
 import { gunPoints } from '../tools/seatShape.mjs';
 import { B } from '../src/actors/soldierRig.js';
+import { Xf, handFromGun } from '../src/actors/soldierArms.js';
+import { Mount } from '../src/vehicles/mount.js';
 
 test('nobody gets out into a wall, through one, or into his own tank', async () => {
   const T = await out({ each: 12, ids: ['m4a1_sherman', 'tiger1', 'willys_mb', 'opel_blitz', 'bicycle', 'r75', 'm72_sidecar', 'wla_sidecar'], seconds: 0.25 });
@@ -269,6 +271,8 @@ test('getting in and out his hands and elbows start and stop as arms do, and his
         if (last?.v) now.v.forEach((v, k) => assert.ok(v.distanceTo(last.v[k]) < 0.09, `${id} ${gun} ${how} at ${(i / 60).toFixed(2)}: ${k < 2 ? 'hand' : 'elbow'} ${(v.distanceTo(last.v[k]) * 100).toFixed(0)} cm`));
         last = now;
         if (!(anim.mount.t < anim.mount.T)) continue;
+        // (Nor does a hand turn right round on his wrist.)
+        for (const [f, h] of [[B.forearmL, B.handL], [B.forearmR, B.handR]]) assert.ok(wrist(mp, f, h).twist < 150, `${id} ${gun} ${how} at ${(i / 60).toFixed(2)}: a hand turned ${wrist(mp, f, h).twist.toFixed(0)} degrees`);
         const d = {};
         deepest({ m: s.model, S }, d, () => -99);
         deep = Math.max(deep, d.body * 100);
@@ -277,6 +281,108 @@ test('getting in and out his hands and elbows start and stop as arms do, and his
     }
   assert.ok(frames > 200);
   assert.ok(deep < 7, `his gun ${deep.toFixed(1)} cm in him`);
+});
+
+test('a full Kubelwagen of men with launchers gets out and in, and no arm leaps', () => {
+  // (Behind the driver an elbow leapt 14 cm and a hand turned right round: the
+  // tube took his hand up over his head before he let go of it.)
+  for (const how of ['out', 'in']) {
+    const r = new Ride('kubelwagen', ['infantry', 'assault', 'support', 'sniper'].map((cls) => ({ army: 'GE', cls, gun: 'panzerschreck' })));
+    r.run(1).run(0.2, 0, 0, { draw: true });
+    r.men.forEach((s) => r.v.exit(s));
+    if (how === 'in') {
+      for (let i = 0; i < 70; i++) r.draw(1 / 60);
+      r.men.forEach((s, i) => r.v.enter(s, i));
+    }
+    const last = [];
+    for (let i = 0; i < 28; i++) {
+      r.draw(1 / 60);
+      r.men.forEach(({ model: m }, n) => {
+        for (const b of [B.handL, B.handR, B.forearmL, B.forearmR]) {
+          const p = m.mp.p[b].clone().applyMatrix4(m.root.matrixWorld),
+            was = last[n * 99 + b],
+            v = was && p.clone().sub(was.p);
+          if (was?.v) assert.ok(v.distanceTo(was.v) < 0.1, `seat ${n} ${how} at ${(i / 60).toFixed(2)}: an arm leaps ${(v.distanceTo(was.v) * 100).toFixed(0)} cm`);
+          last[n * 99 + b] = { p, v };
+        }
+      });
+    }
+  }
+});
+
+test('thrown off with a long gun he rolls over it: its legs fold, it is not in the ground nor in him, and his hands do not leap', () => {
+  // (The bipod stood 35 cm deep in the ground under him, the shield of a
+  // Panzerschreck in his chest all the way over, and his left hand leapt 12 cm.)
+  let ground = 0,
+    under = 0,
+    him = 0,
+    frames = 0;
+  for (const [id, army, gun] of [['r75', 'US', 'bar_m1918a2'], ['r75', 'GE', 'mg42'], ['r75', 'GE', 'panzerschreck'], ['bicycle', 'SU', 'ptrd41'], ['r75', 'SU', 'avs36']]) {
+    const r = new Ride(id, [{ army, cls: 'infantry', gun }]);
+    r.run(1, 1).run(0.2, 1, 0, { draw: true });
+    const m = r.men[0].model,
+      S = bodySurface(m),
+      last = [];
+    r.v._fall(1, 'slide');
+    r.draw(1 / 60);
+    while (m.anim.mount.t < m.anim.mount.T && m.anim.mount.tumble) {
+      r.draw(1 / 60);
+      frames++;
+      const d = {},
+        e = m.root.matrixWorld.elements;
+      deepest({ m, S }, d, (x, z) => m._groundFn(e[0] * x + e[8] * z + e[12], e[2] * x + e[10] * z + e[14]) - e[13]);
+      ground = Math.max(ground, d.ground * 100);
+      under += Math.max(0, d.ground * 100 - 3);
+      him += Math.max(0, d.body * 100 - 2.5);
+      // (And curled up he has it in both hands.)
+      const u = m.anim.mount.t / m.anim.mount.T,
+        A = m.arms;
+      if (u > 0.5 && u < 0.6)
+        for (const [b, q, t] of [[B.handL, A.qLGcur, A.tLGcur], [B.handR, A.qHGcur, A.tHGcur]]) {
+          const off = handFromGun(A.G, q, t, new Xf()).p.distanceTo(m.mp.p[b]);
+          assert.ok(off < 0.06, `${gun}: a hand ${(off * 100).toFixed(0)} cm off it`);
+        }
+      for (const b of [B.handL, B.handR]) {
+        const p = m.mp.p[b].clone().sub(m.mp.p[B.chest]).applyQuaternion(m.mp.q[B.chest].clone().invert()),
+          was = last[b],
+          v = was && p.clone().sub(was.p);
+        if (was?.v) assert.ok(v.distanceTo(was.v) < 0.1, `${gun}: a hand leaps ${(v.distanceTo(was.v) * 100).toFixed(0)} cm`);
+        last[b] = { p, v };
+      }
+    }
+  }
+  assert.ok(frames > 150);
+  assert.ok(ground < 13, `a gun ${ground.toFixed(0)} cm in the ground`);
+  assert.ok(under / frames < 0.5, `guns ${(under / frames).toFixed(1)} cm in the ground, on average`);
+  assert.ok(him / frames < 0.7, `guns ${(him / frames).toFixed(1)} cm too deep in him, on average`);
+});
+
+test('thrown off and turning over, he comes down on the ground and is not thrown up again by it in one frame', () => {
+  // (Pulled down to the ground, then up again as his feet struck it: his hips and his
+  // head changed their way by 16 cm in one frame.)
+  for (const id of ['bicycle', 'r75'])
+    for (const go of [1, 1.6]) {
+      const r = new Ride(id, [{ army: 'GE', cls: 'infantry', gun: 'kar98k' }, { army: 'GE', cls: 'recon', gun: 'mg42' }].slice(0, id === 'bicycle' ? 1 : 2));
+      r.run(go, 1).run(0.2, 1, 0, { draw: true });
+      r.v._fall(1, 'slide');
+      const last = [];
+      for (let k = 0; k < 70; k++) {
+        r.game.time += 1 / 60;
+        r.draw(1 / 60);
+        r.men.forEach((s, i) => {
+          const m = s?.model;
+          if (!m?.anim.mount.tumble || !(m.anim.mount.t < m.anim.mount.T)) return;
+          m.root.updateMatrixWorld(true);
+          for (const b of [B.hips, B.head]) {
+            const at = m.mp.p[b].clone().applyMatrix4(m.root.matrixWorld),
+              was = last[i * 100 + b],
+              v = was && at.clone().sub(was.at);
+            if (was?.v) assert.ok(v.distanceTo(was.v) < 0.1, `${id}, seat ${i}, frame ${k}: ${b === B.hips ? 'hips' : 'head'} ${(v.distanceTo(was.v) * 100).toFixed(1)} cm`);
+            last[i * 100 + b] = { at, v };
+          }
+        });
+      }
+    }
 });
 
 test('getting on with a foot to be put down, that foot starts from the peg', () => {
@@ -291,5 +397,48 @@ test('getting on with a foot to be put down, that foot starts from the peg', () 
       if (last) now.forEach((p, k) => assert.ok(p.distanceTo(last[k]) < 0.08, `${id}, frame ${i}: his knee went ${(p.distanceTo(last[k]) * 100).toFixed(0)} cm`));
       last = now;
     }
+  }
+});
+
+test('getting out costs no frame that is felt, with the longest gun and one nobody has had yet', async () => {
+  // (Where his gun could go was all worked out in the one frame he started: 7 ms,
+  // and its shape 2 to 8 ms more, again for each man. Eight men out of a lorry
+  // stopped the picture. Here: the slowest frame against what all of him
+  // takes to draw as he stands, each frame of the way taken at its quickest of a few goes.)
+  const P = Mount.prototype,
+    kept = { apply: P.apply, watch: P.watch };
+  let spent = 0;
+  for (const f in kept)
+    P[f] = function (...a) {
+      const t = performance.now();
+      kept[f].apply(this, a);
+      spent += performance.now() - t;
+    };
+  try {
+    const least = [],
+      GOES = 6,
+      count = (k) => ((spent = 0), k());
+    let plain = Infinity;
+    for (let n = 0; n < GOES; n++) {
+      const r = new Ride('opel_blitz', [null, null, null, null, { army: 'GE', gun: 'panzerschreck' }]);
+      const s = r.men[4];
+      r.run(0.5);
+      // (Seen for a third of a second, as the frames come.)
+      for (let i = 0; i < 20; i++) r.draw(1 / 60), await new Promise((on) => setTimeout(on, 17));
+      r.v.exit(s);
+      for (let i = 0; i < 28; i++) {
+        count(() => r.draw(1 / 60));
+        least[i] = Math.min(least[i] ?? Infinity, spent);
+      }
+      for (let i = 0; i < 40; i++) {
+        const t = performance.now();
+        r.draw(1 / 60);
+        if (i > 20) plain = Math.min(plain, performance.now() - t); // (out of it and on his feet)
+      }
+    }
+    const most = Math.max(...least);
+    assert.ok(most < 30 * plain, `frame ${least.indexOf(most)}: ${most.toFixed(2)} ms, ${(most / plain).toFixed(0)} times`);
+  } finally {
+    Object.assign(P, kept);
   }
 });

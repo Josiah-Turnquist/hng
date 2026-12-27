@@ -9,8 +9,8 @@
 import * as THREE from 'three';
 import { B, FINGER_BONES, LEN, solveTwoBone, setModelRotation } from '../actors/soldierRig.js';
 import { Xf } from '../actors/soldierArms.js';
-import { GunWay, seenFrom, nearGun, nearSkin, holds } from './gunWay.js';
-import { tumblePose, settle, riseFor, clearWay, roomAt, landing, keepOff, WayOut } from './tumble.js';
+import { GunWay, seenFrom, nearGun, nearSkin, getReady, holds } from './gunWay.js';
+import { tumblePose, follow, settle, riseFor, clearWay, roomAt, landing, keepOff, WayOut } from './tumble.js';
 
 const EASE = 0.45, // getting in, out or over to another seat takes this long (s)
   THROWN = 0.9, // thrown off a machine that goes down: over the ground and up again
@@ -42,7 +42,9 @@ const SUDDEN = 2.2, // his speed changes by more than this in a frame: he was pu
   PUT_RATE = 9, // and he goes the rest of the way at this rate (1/s)
   TURN_FAST = 6, // he turns no faster than this (rad/s)
   UP_FAST = 2.5, // nor do his hips go up or down faster in his pose (m/s),
-  LEG_FAST = 9; // or his legs bend (rad/s)
+  LEG_FAST = 9, // or his legs bend (rad/s),
+  LEG_GOES = 120, // and how soon they get under way and stop (rad/s2)
+  LEG_ENDS = 0.1; // (made up in the last of it, s)
 
 const smooth = (t) => t * t * (3 - 2 * t);
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -69,8 +71,8 @@ const ARM_AT = [
     [0, 1, 0.75, 0.055],
   ],
   ASIDE = [0.3, 0.1, 0.15]; // (of how deep it is, each frame; and back; the most, m)
-const ARMS = [B.upperArmL, B.upperArmR],
-  FAR_ROUND = 1.4; // (rad)
+const ARMS = [B.upperArmL, B.upperArmR, B.handL, B.handR],
+  FAR_ROUND = [1.4, 1.4, 2, 2]; // (rad)
 const LEGS = [B.thighL, B.thighL + 1, B.thighL + 2, B.thighR, B.thighR + 1, B.thighR + 2];
 // What swings as he runs: it goes on from there as he climbs on.
 const SWINGS = [...LEGS, B.upperArmL, B.upperArmL + 1, B.upperArmR, B.upperArmR + 1],
@@ -91,6 +93,8 @@ const HANDS = [[B.upperArmL, 0], [B.upperArmR, 1]],
   OWN_FAST = 3, // and at least so much of its own)
   HAND_GOES = 110, // (m/s2: how fast it gets under way or stops)
   CLOSE = 0.3, // (his hand comes no nearer to his shoulder than this, m)
+  UP_TO = 0.15, // (over his shoulder, m)
+  PASSES = 0.3, // (nor on its way there, m)
   FOLDED = 0.35, // nor nearer to his shoulder than this (m)
   WRIST = 0.06, // how thick his forearm is by the wrist, sleeve and all (m)
   BENT = 1.0; // and as far as his hand turns on his forearm (rad)
@@ -123,6 +127,7 @@ export class Mount {
     this.fell = null; // where he was let fall (his root)
     this.tank = false; // he is in a tank,
     this.inside = false; // and was killed there: he stays in it
+    this.ready = null; // the gun whose shape is worked out (gunWay.js getReady)
     this.look = 0; // his head's turn into the bend (rad, + to the left)
     this.push = new THREE.Vector3(); // how he goes out (m/s, in the world)
     this.rise = LIFT; // how far he comes up on the way
@@ -157,6 +162,8 @@ export class Mount {
     }
     this.dying = this.fell = null;
     this.inside = false;
+    const { arms, gun } = this.m;
+    if (gun && arms?.info && this.ready !== arms.info && getReady(arms.info, gun)) this.ready = arms.info;
     this.tank = v?.def.kind === 'tracked';
     const been = this.known,
       left = this.v;
@@ -255,7 +262,7 @@ export class Mount {
     F.at.copy(m.root.position);
     F.way.copy(m.root.quaternion);
     F.fresh = true;
-    (F.round = false), (F.by = [false, false]);
+    (F.round = false), (F.by = ARMS.map(() => false));
     F.on = false;
     if (base) {
       const r = base.model.root;
@@ -273,7 +280,7 @@ export class Mount {
       F.lay = null;
       if (left && F.gun.point(m.arms.info.anchors.gripR, _p).distanceTo(m.mp.p[B.chest]) > LIES) F.lay = left.model.root.matrixWorld.clone().invert().multiply(m.gun.matrixWorld);
       seenFrom(F.gun, m.mp.p[B.chest], m.mp.q[B.chest], F.carry.from);
-      F.carry.way = null;
+      F.carry.way = F.carry.left = null;
       (F.aside ??= new THREE.Vector3()).set(0, 0, 0);
       F.held ??= [0, 1].map(() => ({ on: false, was: new Xf(), to: new Xf(), at: new Xf(), last: new THREE.Vector3(), moved: new THREE.Vector3(), at0: new THREE.Vector3(), elbow: new THREE.Vector3(), bent: false }));
       F.held.dt = undefined;
@@ -281,6 +288,10 @@ export class Mount {
       for (const H of F.held) (H.w = H.go = 0), (H.seen = -9), (H.bent = false);
       for (const [a, i] of HANDS) this._hold(F.held[i].was, F.gun, m.mp, a + 2), (F.held[i].on = onIt(m, F.held[i].was.p) > 0.6 ? 1 : 0);
     }
+    // (His arms bring a gun from the one hold to the next by themselves, after the
+    // wheel too: here its way is found, and to where it will be at the end, not to
+    // where they have it as yet.)
+    if (!base && m.arms?.was === 'use') m.arms.was = null;
     this.base = base;
     Object.assign(this.put, { on: !base, first: true, turn: 0, dt: 0, vx: 0, vz: 0 }).off.set(0, 0, 0);
     this.put.go.set(0, 0, 0);
@@ -427,8 +438,16 @@ export class Mount {
       // (And his legs straighten with them, or his feet went through the ground.)
       LEGS.forEach((b, i) => {
         const was = (F.legs ??= LEGS.map(() => new THREE.Quaternion()))[i];
-        if (F.fresh) was.copy(pose.q[b]);
-        else pose.q[b].copy(was.rotateTowards(pose.q[b], LEG_FAST * this.put.step));
+        const goes = (F.leg ??= LEGS.map(() => new THREE.Vector3()))[i];
+        if (F.fresh) return void (was.copy(pose.q[b]), goes.set(0, 0, 0));
+        // (Nor do they start, stop or turn about at once: a foot that was still
+        // behind when the next step began leapt after it. There when he is.)
+        const dt = this.put.step;
+        if (!(dt > 0)) return void pose.q[b].copy(was);
+        follow(was, goes, pose.q[b], LEG_FAST, LEG_GOES, dt);
+        const rest = this.T - this.t;
+        if (rest < LEG_ENDS) was.slerp(pose.q[b], Math.min(1, dt / Math.max(rest, dt)));
+        pose.q[b].copy(was);
       });
       _p.copy(F.at);
       _q.copy(F.way);
@@ -490,10 +509,11 @@ export class Mount {
         if (a > 1e-4) from.multiply(_q2.setFromAxisAngle(_p2.copy(w).normalize(), a));
       }
       // (An arm that has far to turn goes by way of hanging down: nearly half a turn
-      // straight over went the one way round in one frame and the other in the next.)
+      // straight over went the one way round in one frame and the other in the next. So
+      // does a hand, by way of straight on: a wrist does not turn right round.)
       const arm = ARMS.indexOf(i);
       if (arm >= 0) {
-        if (!F.round) F.by[arm] = pose.q[i].angleTo(from) > FAR_ROUND;
+        if (!F.round) F.by[arm] = pose.q[i].angleTo(from) > FAR_ROUND[arm];
         if (F.by[arm]) {
           _q4.copy(from).slerp(NONE, k);
           pose.q[i].slerp(NONE, off).slerp(_q4, off);
@@ -624,6 +644,9 @@ export class Mount {
       // (Not behind his back.)
       const behind = _p2.copy(to).sub(mp.p[B.chest]).applyQuaternion(_q.copy(mp.q[B.chest]).invert()).z;
       w *= (1 - smooth(clamp01((d - REACH) / 0.2))) * smooth(clamp01((d - FOLDED) / 0.2)) * (1 - smooth(clamp01(behind / 0.2)));
+      // (One that lets go of it does not go up over his head with it first: it was late
+      // back down at his side.)
+      if (on > takes) w *= 1 - (1 - takes) * smooth(clamp01((_p2.copy(to).sub(mp.p[a]).applyQuaternion(_q).y - UP_TO) / 0.25));
       // (Its reach comes and goes as the gun swings by: never at once.)
       if (F.held.dt === undefined) (H.w = w), (H.go = 0);
       else {
@@ -687,6 +710,13 @@ export class Mount {
         }
         // (But there when he is: what is left of it in even steps over the last of the way.)
         now.lerp(goes, ends(now.distanceTo(goes), LATE[0]));
+        // (Nor past his shoulder too near it, the short way between two places: his
+        // elbow had to whip round.)
+        const from0 = _at.copy(mp.p[a]).sub(mp.p[B.chest]).applyQuaternion(_q.copy(chest).invert());
+        const by1 = _p2.copy(now).sub(from0),
+          near1 = by1.length(),
+          room = Math.min(PASSES, mp.p[hand].distanceTo(mp.p[a]));
+        if (near1 < room && near1 > 0.02) now.addScaledVector(by1, (room - near1) / near1);
         H.moved.subVectors(now, H.last);
         H.late = now.distanceTo(goes);
       } else H.moved.set(0, 0, 0);
@@ -739,9 +769,10 @@ export class Mount {
     _q.copy(G.q).invert();
     for (let n = 0; n < 2; n++) {
       const at = _p2.lerpVectors(to, elbow, 0.2).sub(G.p).applyQuaternion(_q),
-        d = nearSkin(info, gun, at);
+        d = nearSkin(info, gun, at, WRIST);
       if (d >= WRIST) return;
-      _side.set(nearSkin(info, gun, _elbow.copy(at).setX(at.x + 0.01)) - d, nearSkin(info, gun, _elbow.copy(at).setY(at.y + 0.01)) - d, nearSkin(info, gun, _elbow.copy(at).setZ(at.z + 0.01)) - d);
+      const by = WRIST + 0.02;
+      _side.set(nearSkin(info, gun, _elbow.copy(at).setX(at.x + 0.01), by) - d, nearSkin(info, gun, _elbow.copy(at).setY(at.y + 0.01), by) - d, nearSkin(info, gun, _elbow.copy(at).setZ(at.z + 0.01), by) - d);
       if (_side.lengthSq() < 1e-8) return;
       to.addScaledVector(_side.normalize().applyQuaternion(G.q), (WRIST - d) * all);
     }
@@ -762,7 +793,7 @@ export class Mount {
       let bad = 0.012 * Math.abs(by);
       for (const [a, , t, r] of ARM_AT) {
         _side.lerpVectors(a ? _elbow : from, a ? to : _elbow, t).sub(G.p).applyQuaternion(_q);
-        bad += Math.max(0, r - nearSkin(info, this.m.gun, _side));
+        bad += r - nearSkin(info, this.m.gun, _side, r);
       }
       if (bad < best) (best = bad), (turn = by);
       if (bad < 0.01 + 0.012 * Math.abs(by)) break;
@@ -780,7 +811,7 @@ export class Mount {
     for (const [a] of HANDS)
       for (const [from, to, t, r] of ARM_AT) {
         const at = _p2.lerpVectors(mp.p[a + from], mp.p[a + to], t).sub(G.p).applyQuaternion(_q),
-          d = nearSkin(info, gun, at);
+          d = nearSkin(info, gun, at, r - most);
         if (r - d <= most) continue;
         most = r - d;
         _side.copy(at);
@@ -788,8 +819,9 @@ export class Mount {
       }
     out.multiplyScalar(1 - ASIDE[1]);
     if (!most) return;
-    const d = _goal.x;
-    _goal.set(d - nearSkin(info, gun, _elbow.copy(_side).setX(_side.x + 0.01)), d - nearSkin(info, gun, _elbow.copy(_side).setY(_side.y + 0.01)), d - nearSkin(info, gun, _elbow.copy(_side).setZ(_side.z + 0.01)));
+    const d = _goal.x,
+      by = d + 0.02;
+    _goal.set(d - nearSkin(info, gun, _elbow.copy(_side).setX(_side.x + 0.01), by), d - nearSkin(info, gun, _elbow.copy(_side).setY(_side.y + 0.01), by), d - nearSkin(info, gun, _elbow.copy(_side).setZ(_side.z + 0.01), by));
     if (_goal.lengthSq() > 1e-8) out.addScaledVector(_goal.normalize().applyQuaternion(G.q), Math.min(most, 0.04) * ASIDE[0]).clampLength(0, ASIDE[2]);
   }
 

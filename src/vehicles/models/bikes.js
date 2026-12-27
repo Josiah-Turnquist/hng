@@ -269,7 +269,10 @@ function mgBrowning(b, p) {
   b.rod({ from: [x - 0.035, y + 0.03, z + 0.06], to: [x - 0.035, y + 0.04, z + 0.02], r: 0.012, mat: 'brass' }); // belt
   b.cyl({ z0: z + 0.33, z1: z + 0.37, r0: 0.008, x, y, mat: M, seg: 8 }); // back plate buffer
   b.anchor('mgGripR', x, y - 0.06, z + 0.31);
-  b.anchor('mgGripL', x - 0.05, y + 0.02, z + 0.2);
+  // (The gunner's left hand: a grip under the tray the box stands in. On the box's
+  // corner there was nothing to hold and his wrist was bent 86 degrees.)
+  b.rod({ from: [x - 0.075, y - 0.07, z + 0.082], to: [x - 0.075, y - 0.19, z + 0.12], r: 0.015, mat: 'wood' });
+  b.anchor('mgGripL', x - 0.075, y - 0.145, z + 0.106);
   b.anchor('mgMuzzle', x, y, z - 0.73);
 }
 
@@ -332,6 +335,10 @@ function mgDP(b, p) {
     mat: 'wood',
     bevel: 0.006,
   });
+  // (The hump of the stock behind the trigger, that his hand closes round, and the guard.)
+  b.box({ x: x + 0.006, y: y - 0.083, z: z + 0.246, w: 0.032, h: 0.115, d: 0.042, r: 0.01, mat: 'wood', rx: -0.3 });
+  b.rod({ from: [x, y - 0.03, z + 0.13], to: [x, y - 0.065, z + 0.16], r: 0.004, mat: M });
+  b.rod({ from: [x, y - 0.065, z + 0.16], to: [x, y - 0.065, z + 0.215], r: 0.004, mat: M });
   b.anchor('mgGripR', x, y - 0.06, z + 0.24);
   b.anchor('mgGripL', x - 0.03, y + 0.0, z - 0.12);
   b.anchor('mgMuzzle', x, y, z - 0.78);
