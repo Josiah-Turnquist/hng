@@ -324,6 +324,7 @@ export class OnlineBattle {
       me.alive = false;
       me.health = 0;
       me.deathTime = 0;
+      me.gunDropped = !me.vehicle && !!me.weapons[0];
       me.weapon?.setTrigger(false);
       this.history.length = 0;
       // His main weapon lies where he fell (the server's, told in its list: no
@@ -336,6 +337,7 @@ export class OnlineBattle {
     if (!me.alive && st.alive) {
       this.deployAt = null;
       me.alive = true;
+      me.gunDropped = false;
       me.bleed = 0;
       me.deathTime = 0;
       me.rearm();
@@ -396,7 +398,7 @@ export class OnlineBattle {
     for (const r of this.pickupRows) {
       if (held.has(r.id)) continue;
       let d = was.get(r.id);
-      if (!d || d.w.def !== r.def) d = { id: r.id, w: setGunState(new Weapon(r.def), r.state), x: r.x, y: r.y, z: r.z, yaw: r.yaw, t: this.game.time };
+      if (!d || d.w.def !== r.def) d = { id: r.id, w: setGunState(new Weapon(r.def), r.state), x: r.x, y: r.y, z: r.z, yaw: r.yaw, t: this.game.time, since: this.snaps.at(-1)?.time ?? -9 };
       list.push(d);
     }
     for (const g of this.guesses) if (g.left) list.push(g.left);
@@ -672,6 +674,9 @@ export class OnlineBattle {
     // The moment in the past that is shown, and the two snapshots either side
     // of it (shown.js).
     const at = this.shown.at(snaps, dt);
+    // (The others are shown a moment in the past: so is a gun that falls from one's
+    // hands, or it would lie there before they were seen to drop it.)
+    if (this.game.pickups) this.game.pickups.shownAt = this.shown.clock;
     this._vehiclesAt(at.a, at.b, at.t);
     this._soldiersAt(at.a, at.b, at);
   }
@@ -697,6 +702,8 @@ export class OnlineBattle {
         if (!nb.alive) s.deathTime = 5; // (fallen while out of sight: lying there)
       }
       // Where he is, and his speed for the walking and running of his legs.
+      const vx = bd.vx,
+        vz = bd.vz;
       const put = this.shown.place(bd, na, nb, at);
       // (Put somewhere new, or out of a seat: he faces as he does there, too.)
       bd.yaw = put ? nb.yaw : lerpAngle(na.yaw, nb.yaw, t);
@@ -726,8 +733,13 @@ export class OnlineBattle {
       if (s.alive && !nb.alive) {
         s.alive = false;
         s.deathTime = 0;
+        s.gunDropped = this._fell(nb.x, nb.z, nb.vehicle);
+        // (The fallen go no further on the server, but they fall here as they were
+        // running: stopped dead, a runner stood bolt upright and then dropped.)
+        if (!nb.vehicle && !put) (bd.vx = vx), (bd.vz = vz);
       } else if (!s.alive && nb.alive) {
         s.alive = true;
+        s.gunDropped = false;
         s.deathTime = 0;
         bd.vx = bd.vz = 0;
       }
@@ -748,6 +760,15 @@ export class OnlineBattle {
     for (const s of this.puppets.values()) if (s.vehicle && s.seat >= 0) s.vehicle.occupants[s.seat] = s;
     const me = this.me;
     if (me.vehicle && me.seat >= 0) me.vehicle.occupants[me.seat] = me;
+  }
+
+  // Has the gun of a soldier who falls here just now come down beside them? (Then
+  // it is no longer in their hands, as offline: game/pickups.js dropFrom.)
+  _fell(x, z, inSeat) {
+    if (inSeat) return false;
+    const now = this.shown.clock;
+    for (const d of this.game.pickups?.list || []) if (Math.abs(d.since - now) < 0.3 && Math.hypot(d.x - x, d.z - z) < 0.9) return true;
+    return false;
   }
 
   // Is he jumping or falling, where a snapshot has him? A man on his feet is sent

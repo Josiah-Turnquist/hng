@@ -11,13 +11,10 @@ import { B } from '../src/actors/soldierRig.js';
 import { man, STATES } from '../tools/pose_check.mjs';
 
 const hf = { getHeight: () => 0, getSurface: () => 0, size: 200, half: 100 };
-const STEPS = 8,
-  RISE = 0.18;
-
 // A man going up (or down) a flight of steps that deep at that speed: the most
 // that root, feet and knees do in one frame on top of what they were doing (cm),
 // how often more than a leap (battle_watch's limits), and how deep a foot is in a step.
-function flight(deep, down, speed) {
+function flight(deep, down, speed, RISE = 0.18, STEPS = 8) {
   const world = new CollisionWorld(hf);
   for (let i = 0; i < STEPS; i++) {
     const last = i === STEPS - 1 ? 3 : 0;
@@ -34,7 +31,7 @@ function flight(deep, down, speed) {
   const state = { ...STATES.stand, speed, localVelZ: -speed, sprinting: speed > 5, yaw: down ? Math.PI : 0 };
   const parts = { foot: [B.footL, B.footR], knee: [B.shinL, B.shinR] },
     was = [];
-  const out = { root: 0, foot: 0, knee: 0, leaps: 0, sunk: 0 };
+  const out = { root: 0, foot: 0, knee: 0, leaps: 0, sunk: 0, high: 0 };
   let z = down ? -long - 2.5 : 2.5;
   for (let i = 0; i < ((5 + long) / speed) * 60; i++) {
     z += (way * speed) / 60;
@@ -47,6 +44,7 @@ function flight(deep, down, speed) {
     const now = { root: [m.root.position.y] };
     for (const k in parts) now[k] = parts[k].map((j) => m.mp.p[j].clone());
     for (const j of parts.foot) {
+      out.high = Math.max(out.high, 100 * m.mp.p[j].y);
       const p = m.mp.p[j].clone().applyMatrix4(m.root.matrixWorld);
       out.sunk = Math.max(out.sunk, 100 * (0.085 - (p.y - under.at(p.x, p.z))));
     }
@@ -137,4 +135,13 @@ test('thinking better of lying down half way, his knees do not leap', () => {
     }
   assert.ok(worst < 7, `${worst.toFixed(1)} cm in a frame`); // 12
   assert.ok(most < 0.16, `${most}`);
+});
+
+test('sprinting on stairs no foot snaps to another step or swings up beside the hip', () => {
+  for (const [rise, deep, down, speed] of [[0.18, 0.28, true, 5.8], [0.2, 0.25, true, 4.4], [0.2, 0.25, true, 5.8], [0.18, 0.22, false, 5.8], [0.2, 0.25, false, 4.4]]) {
+    const r = flight(deep, down, speed, rise, 14);
+    assert.ok(r.foot < 20 && r.knee < 20, `${down ? 'down' : 'up'} steps ${rise} m high at ${speed} m/s: ${JSON.stringify(r)}`); // 46 to 54, 87
+  }
+  const { high } = flight(0.35, true, 3.5, 0.2, 14);
+  assert.ok(high < 60, `a foot ${high.toFixed(0)} cm up`); // 72
 });

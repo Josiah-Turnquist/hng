@@ -111,7 +111,9 @@ export class Shown {
     body.x = x;
     body.y = y;
     body.z = z;
-    if (vx * vx + vz * vz > TOP_SPEED * TOP_SPEED) vx = vz = 0;
+    // (No word for so long that he is carried on no further: his legs stop with
+    // him, or he would run on the spot until the next one came.)
+    if (vx * vx + vz * vz > TOP_SPEED * TOP_SPEED || t * span >= span + AHEAD - 1e-6) vx = vz = 0;
     body.vx = vx;
     body.vz = vz;
     return jumped;

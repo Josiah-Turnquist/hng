@@ -43,7 +43,9 @@ export class PickupView {
     const keep = (this._keep ||= new Set());
     keep.clear();
     const range = RANGE * viewZoom(this.game);
+    const now = this.game.pickups.shownAt ?? Infinity; // (online: net/online.js)
     for (const d of list) {
+      if (d.since > now) continue;
       if (Math.hypot(d.x - camPos.x, d.z - camPos.z) > range) continue;
       let o = this.shown.get(d.id);
       if (!o) {

@@ -320,6 +320,28 @@ export function stepLag(v, b, dt, on) {
   return (v.lag = Math.max(-STEP_MOST, Math.min(STEP_MOST, v.lag)));
 }
 
+// Another player's soldier faces where his mouse has just thrown him: half way
+// round between two pictures. He is drawn turning no faster than a man can spin
+// on his heel, and slowing as he gets there: how far behind where he really faces
+// he is drawn just now (radians). Any turn slower than that is drawn as it is, so a
+// computer's soldier (5 a second at most) never lags. Only the picture: nothing
+// about where he aims or is hit goes by it.
+const SPIN_MOST = 14, // radians a second
+  SPIN_SLOWS = 200; // radians a second, each second
+export function spinLag(v, b, dt, on) {
+  const was = v.spinAt;
+  v.spinAt = b.yaw;
+  // (Put somewhere else, or out of a seat: he faces as he does there.)
+  if (was == null || !on || !(dt > 0) || v.stepY == null || Math.abs(b.x - v.stepX) + Math.abs(b.z - v.stepZ) > 1) return (v.spin = 0);
+  const turned = b.yaw - was;
+  if (!v.spin && Math.abs(turned) <= SPIN_MOST * dt) return 0;
+  const off = (v.spin || 0) - Math.atan2(Math.sin(turned), Math.cos(turned));
+  const lag = Math.atan2(Math.sin(off), Math.cos(off)),
+    far = Math.abs(lag);
+  const left = far - Math.min(SPIN_MOST, Math.sqrt(2 * SPIN_SLOWS * far)) * dt;
+  return (v.spin = left > 1e-3 ? Math.sign(lag) * left : 0);
+}
+
 // The dead men lying where one more falls (their models).
 const _fallen = [];
 function fallenBy(game, s, at) {
@@ -382,16 +404,17 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   const smooth = (t) => t * t * (3 - 2 * t);
   st.stance = b.targetStance;
   st.stanceBlend = stanceNow(b) + (s.isPlayer ? 0 : turnLag(s.view, b, dt));
-  const fx = -Math.sin(b.yaw),
-    fz = -Math.cos(b.yaw);
-  const rx = Math.cos(b.yaw),
-    rz = -Math.sin(b.yaw);
+  const yaw = b.yaw + (!s.puppet ? 0 : !alive ? s.view.spin || 0 : spinLag(s.view, b, dt, !v && !clear && mount.t >= mount.T));
+  const fx = -Math.sin(yaw),
+    fz = -Math.cos(yaw);
+  const rx = Math.cos(yaw),
+    rz = -Math.sin(yaw);
   st.localVelX = b.vx * rx + b.vz * rz;
   st.localVelZ = -(b.vx * fx + b.vz * fz);
   st.speed = Math.hypot(b.vx, b.vz);
   st.sprinting = b.sprinting;
   st.onGround = b.onGround || !!v;
-  st.yaw = b.yaw;
+  st.yaw = yaw;
   st.aimPitch = s.pitch;
   st.aimYawOffset = 0;
   st.aiming = s.aiming && !s.vehicle;

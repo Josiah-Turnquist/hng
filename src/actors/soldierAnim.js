@@ -91,6 +91,7 @@ const _q = new THREE.Quaternion(),
   _v2 = new THREE.Vector3(),
   _v3 = new THREE.Vector3();
 
+const TREAD = 0.05; // m a foot clears the edge of the step it comes from
 // A planted foot further than this from where it would rest (m) has been left
 // behind (a running stride puts it 0.85 m back at most): it is picked up.
 const FAR_BEHIND = 0.92;
@@ -1250,7 +1251,9 @@ export class SoldierAnimator {
       // (A foot he stands on goes up with an edge it slid under as gently.)
       // (Level again after a rise is no edge: taken for one, he lifted that foot
       // higher and higher.)
-      if ((more > 0.04 || more < -0.04) && Math.abs(v * dt) > 0.04) f.go -= more;
+      // (And a foot as far up behind him as it is let go, on stairs he runs
+      // down, comes down with him: that is no edge either.)
+      if ((more > 0.04 || more < -0.04) && Math.abs(v * dt) > 0.04 && !(v < 0 && gy >= most)) f.go -= more;
       else f.gv = v;
       if (f.go !== 0) {
         // (Up, quicker: until then it is in the step.)
@@ -1258,7 +1261,10 @@ export class SoldierAnimator {
         f.gs -= (w * w * f.go + 2 * w * f.gs) * Math.min(dt, 0.02);
         f.go += f.gs * dt;
         if (f.go < 5e-4 && f.go > -5e-4 && f.gs < 0.02 && f.gs > -0.02) f.go = f.gs = 0;
-        else if (f.go > 0.4 || f.go < -0.4) f.go = f.gs = 0; // (put somewhere else)
+        // (Put somewhere else. A foot goes from the lowest ground he reaches to the
+        // highest and no further: with less let through, one two steps behind
+        // him on steep stairs was on the next step in a single frame.)
+        else if (f.go > 0.8 || f.go < -0.8) f.go = f.gs = 0;
         // (Never in the step: only as far under it as he has that foot up.)
         const least = f.planted ? -0.03 : here - gy - f.h - 0.04;
         if (f.go < least) {
@@ -1271,6 +1277,14 @@ export class SoldierAnimator {
     f.g = gw;
     f.gn = this.frameN;
     f.gy = gy;
+    // (Down a flight of stairs at a run the step behind him is already high: he
+    // need not kick his heel up over it as he does on the level. His back foot came
+    // up beside his hip, the leg straight out behind him.)
+    let h = f.h;
+    if (this.steps && !f.planted && gy > 0 && h > TREAD) {
+      const v = len2(this.vx, this.vz);
+      if (v > 0.5) h -= Math.min(gy, h - TREAD) * smooth(0, 0.25, -(f.x * this.vx + f.z * this.vz) / v);
+    }
     f.fx = fwdX;
     f.fz = fwdZ;
     if (f.planted && f.pitch > 0) {
@@ -1279,7 +1293,7 @@ export class SoldierAnimator {
       const ux = ANKLE_H * sn - BALL * c,
         uy = BALL * sn + ANKLE_H * c;
       t.set(f.x + fwdX * (BALL + ux), gy + uy, f.z + fwdZ * (BALL + ux));
-    } else t.set(f.x, gy + ANKLE_H + f.h + HEEL * Math.max(0, -Math.sin(f.pitch)), f.z); // (toes up: on the heel)
+    } else t.set(f.x, gy + ANKLE_H + h + HEEL * Math.max(0, -Math.sin(f.pitch)), f.z); // (toes up: on the heel)
     this.footQ[i].setFromAxisAngle(AY, fy).multiply(qAxis(_q, AX, -f.pitch));
     return fwdX;
   }
