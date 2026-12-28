@@ -928,6 +928,7 @@ export class SoldierArms {
     this.weld = 0;
     this.weldK = 1; // how much of the cheek's place on the stock he keeps while he works the action
     this.port = 0;
+    this.deep = 0; // how much higher he carries it in deep water (m)
     this.v = {}; // how fast the eased values are moving
     this.dt = 0;
     // Which way each elbow is out from its arm: last frame, this one.
@@ -1234,10 +1235,13 @@ export class SoldierArms {
     dt = Math.min(dt, 0.1);
     const g = anim.g;
     const up = 1 - anim.info.prone;
-    ease(this, this.v, 'port', up * (1 - anim.info.crouch) * Math.max(g ? g.run : 0, sm.sprint) * sm.moving, 5.5, dt);
+    // (Wading in over his hips he carries it high too, out of the water.)
+    const wade = s.water > 0.6 ? smooth(0.6, 0.85, s.water) : 0;
+    if (wade || this.deep) ease(this, this.v, 'deep', up * clamp(s.water - 0.9, 0, 0.32), 4, dt);
+    ease(this, this.v, 'port', up * Math.max(wade, (1 - anim.info.crouch) * Math.max(g ? g.run : 0, sm.sprint) * sm.moving), 5.5, dt);
     this.hotT = s.recoil > 0.3 ? 1.5 : Math.max(0, (this.hotT || 0) - dt);
     this.hot += ((this.hotT > 0 ? 1 : 0) - this.hot) * (1 - Math.exp(-(this.hotT > 0 ? 20 : 4) * dt));
-    this.easy = (sm.relax || 0) * up;
+    this.easy = (sm.relax || 0) * up * (1 - wade);
     // (He looks down at a reload or a bandage, and up again before it is done.)
     const a = s.action;
     anim.lookDown = a === 'reload' || a === 'bandage' || (a === 'use' && !anim.info.seated) ? env(clamp(s.actionT || 0, 0, 1), 0.16, 0.7) : 0;
@@ -1342,6 +1346,9 @@ export class SoldierArms {
         carryMix(C, anim.habit < 0.5 ? K.easy : K.easy2, this.easy);
         carryMix(C, K.port, this.port || 0);
         carryMix(C, K.hip, this.hot);
+        // (In to his chest and over, up with it before him, as far as his arms go.)
+        const deep = this.deep;
+        if (deep > 0) C.y += deep;
         // The stride in it: it rides up and down and swings a little with each
         // step, a moment after the body.
         const g = anim.g || { run: 0, sprint: 0 };

@@ -38,7 +38,7 @@ import { ACTION_LIST, encodeInput, readSnapshot, ammoOf, applyVehicleState, read
 import { badgeValue } from '../game/badges.js';
 import { token } from './auth.js';
 import { Shown, MIN_DELAY } from './shown.js';
-import { Seen, setSpent, hitCode, GRAZE } from './doing.js';
+import { Seen, setSpent, hitCode, GRAZE, isThrow } from './doing.js';
 import { ListReader } from './shared.js';
 import { turnStance, STEP_HEIGHT } from '../actors/body.js';
 import { Soldier } from '../game/soldier.js';
@@ -57,6 +57,13 @@ const CORRECT_MIN = 0.08;
 const CORRECT_TURN = 0.02;
 const SNAP_DIST = 5;
 const SNAP_TURN = 0.8;
+// His own soldier put right (_correct): it gathers speed and loses it again, so
+// his view is not jerked; 1/s, the higher the sooner.
+const PULL_ME = 9;
+const PULL_WHEELS = 7; // and the vehicle he drives
+// How many steps the server may be behind on the way he went, and be right.
+const BEHIND = 3;
+const LEAD_MOST = 40; // and how many ahead on it at most
 const _qd = new THREE.Quaternion();
 const _qi = new THREE.Quaternion();
 const _vd = new THREE.Vector3();
@@ -124,6 +131,7 @@ export class OnlineBattle {
     this.seq = 0;
     this.history = []; // [{ seq, x, y, z }] where the player was as each input went
     this.driving = null; // the vehicle he drives, run here (not a puppet)
+    this.lead = 0; // steps the server has run on without his inputs (_wayPoint)
     this.vhistory = []; // [{ seq, p, q }] where it was as each input went
     this.vcorrect = null; // { e: Vector3, q: Quaternion, left } still to put right
     this.pressed = new Set();
@@ -226,6 +234,9 @@ export class OnlineBattle {
       this.shown.arrived(snap.time, performance.now() / 1000);
       this.seen.arrived(snap);
       this._events(snap.events);
+      // (How many steps the server has gone on past his last input it had: _wayPoint.)
+      const last = this.snaps.at(-2);
+      this.lead = last ? Math.max(0, Math.min(LEAD_MOST, this.lead + Math.round((snap.time - last.time) * 60) - (snap.ack - last.ack))) : 0;
       this._self(snap);
       this._unguess(snap.ack);
       this._driven(snap);
@@ -358,9 +369,8 @@ export class OnlineBattle {
     if (me.vehicle) return;
     // Where he was when the server used his last input, against where the
     // server has him: the difference is taken off a little each step.
-    while (this.history.length && this.history[0].seq < snap.ack) this.history.shift();
-    const h = this.history[0];
-    if (!h || h.seq !== snap.ack) return;
+    const h = this._wayPoint(this.history, snap.ack, st);
+    if (!h) return;
     const ex = st.x - h.x,
       ey = st.y - h.y,
       ez = st.z - h.z;
@@ -373,7 +383,40 @@ export class OnlineBattle {
         q.y += ey;
         q.z += ez;
       }
-    } else if (err > 0.05) this.correct = { x: ex, z: ez, left: 0.25 };
+    } else if (err > 0.05) this.correct = Object.assign(this.correct || { vx: 0, vz: 0 }, { x: ex, z: ez });
+  }
+
+  // Of the way he went (hist: a place for each input), the place to compare with
+  // where the server has him (at: x, z): the one of the input it last used, or, when
+  // that is nearer, one just before it, or as many after it as the server has run
+  // on without word of him. His inputs come late now and then: the server
+  // plays the last one on meanwhile, and is where he went next, though it has not
+  // had those inputs yet. (Taken for a mistake, that pulled him over a meter
+  // forward and back again.) What is before those is dropped.
+  _wayPoint(hist, ack, at) {
+    let i = 0;
+    while (i < hist.length && hist[i].seq < ack) i++;
+    const was = hist[i];
+    if (!was || was.seq !== ack) return null;
+    if (i > BEHIND) hist.splice(0, i - BEHIND), (i = BEHIND);
+    const end = Math.min(hist.length - 1, i + this.lead + 1);
+    let best = null,
+      near = Infinity;
+    const p = (h) => h.p || h;
+    for (let k = 0; k < Math.max(1, end); k++) {
+      const a = p(hist[k]),
+        b = p(hist[Math.min(end, k + 1)]);
+      const dx = b.x - a.x,
+        dz = b.z - a.z,
+        l = dx * dx + dz * dz;
+      const t = l > 1e-9 ? Math.max(0, Math.min(1, ((at.x - a.x) * dx + (at.z - a.z) * dz) / l)) : 0;
+      const d = (a.x + dx * t - at.x) ** 2 + (a.z + dz * t - at.z) ** 2;
+      if (d < near - 1e-9) {
+        near = d;
+        best = { x: a.x + dx * t, y: a.y + (b.y - a.y) * t, z: a.z + dz * t, k, t };
+      }
+    }
+    return best;
   }
 
   // --- Weapons on the ground ------------------------------------------------------------
@@ -542,6 +585,9 @@ export class OnlineBattle {
       was.puppet = true;
       was._pm = null; // (its speed worked out afresh from the snapshots)
       was._state = null;
+      // (It is a moment ahead here of where the updates have it: it slides back.)
+      const p = was.body.position;
+      was._shown = { on: true, x: p.x, y: p.y, z: p.z, vx: 0, vz: 0, sx: 0, sz: 0, q: was.body.quaternion.clone(), to: { x: p.x, y: p.y, z: p.z, q: was.body.quaternion.clone() }, off: false };
     }
     this.driving = v;
     this.vhistory.length = 0;
@@ -557,34 +603,38 @@ export class OnlineBattle {
     const st = snap.vehicles.find((x) => x.id === v.id);
     if (!st) return;
     const hist = this.vhistory;
-    while (hist.length && hist[0].seq < snap.ack) hist.shift();
-    const h = hist[0];
-    if (!h || h.seq !== snap.ack) return;
-    const e = new THREE.Vector3(st.x - h.p.x, st.y - h.p.y, st.z - h.p.z);
+    const h = this._wayPoint(hist, snap.ack, st);
+    if (!h) return;
+    const e = new THREE.Vector3(st.x - h.x, st.y - h.y, st.z - h.z);
     // The turn from where it pointed here to where it pointed there.
-    const q = new THREE.Quaternion(...st.q).normalize().multiply(_qi.copy(h.q).invert());
+    _qi.copy(hist[h.k].q).slerp(hist[Math.min(hist.length - 1, h.k + 1)].q, h.t);
+    const q = new THREE.Quaternion(...st.q).normalize().multiply(_qi.invert());
     const turn = 2 * Math.acos(Math.min(1, Math.abs(q.w)));
     const off = Math.hypot(e.x, e.z);
     if (off > SNAP_DIST || turn > SNAP_TURN) {
       // Far off (a crash here that didn't happen there, say): where the server has it, at once.
       this._moveDriven(e, q);
       this.vcorrect = null;
-    } else if (off > CORRECT_MIN || turn > CORRECT_TURN || Math.abs(e.y) > 0.3) this.vcorrect = { e, q, left: CORRECT_TIME };
-    else this.vcorrect = null;
+    } else if (off > CORRECT_MIN || turn > CORRECT_TURN || Math.abs(e.y) > 0.3) {
+      e.vx = this.vcorrect?.e.vx || 0;
+      e.vz = this.vcorrect?.e.vz || 0;
+      this.vcorrect = { e, q, left: CORRECT_TIME };
+    }
+    else if (this.vcorrect) this.vcorrect.e.copy(e), this.vcorrect.q.copy(q);
   }
 
   // A share of the correction each step.
   _correctVehicle(dt) {
     const c = this.vcorrect;
     if (!c || !this.driving) return;
-    const k = Math.min(1, dt / c.left);
-    _vd.copy(c.e).multiplyScalar(k);
+    const k = Math.min(1, dt / Math.max(dt, c.left));
+    _vd.set(ease(c.e, 'x', 'vx', PULL_WHEELS, dt), c.e.y * k, ease(c.e, 'z', 'vz', PULL_WHEELS, dt));
+    c.e.y *= 1 - k;
     _qd.identity().slerp(c.q, k);
     this._moveDriven(_vd, _qd);
-    c.e.multiplyScalar(1 - k);
     c.q.premultiply(_qd.invert());
     c.left -= dt;
-    if (c.left <= 0) this.vcorrect = null;
+    if (c.left <= 0 && Math.abs(c.e.x) + Math.abs(c.e.z) < 0.004 && Math.abs(c.e.vx) + Math.abs(c.e.vz) < 0.02) this.vcorrect = null;
   }
 
   // Moved by e and turned by q (about its own middle), with where it was
@@ -611,22 +661,20 @@ export class OnlineBattle {
     b.vx = b.vy = b.vz = 0;
   }
 
-  // Each step: a share of the correction (a quarter second in all).
+  // Each step: a share of the correction (about a third of a second in all).
   _correct(dt) {
     const c = this.correct;
-    if (!c || !this.me.alive) return;
-    const k = Math.min(1, dt / c.left);
+    if (!c || !this.me.alive || this.me.vehicle) return (this.correct = null);
     const b = this.me.body;
-    b.x += c.x * k;
-    b.z += c.z * k;
+    const x = ease(c, 'x', 'vx', PULL_ME, dt),
+      z = ease(c, 'z', 'vz', PULL_ME, dt);
+    b.x += x;
+    b.z += z;
     for (const q of this.history) {
-      q.x += c.x * k;
-      q.z += c.z * k;
+      q.x += x;
+      q.z += z;
     }
-    c.x *= 1 - k;
-    c.z *= 1 - k;
-    c.left -= dt;
-    if (c.left <= 0) this.correct = null;
+    if (Math.abs(c.x) + Math.abs(c.z) < 0.002 && Math.abs(c.vx) + Math.abs(c.vz) < 0.02) this.correct = null;
   }
 
   // --- What the player does -----------------------------------------------------------
@@ -677,7 +725,7 @@ export class OnlineBattle {
     // (The others are shown a moment in the past: so is a gun that falls from one's
     // hands, or it would lie there before they were seen to drop it.)
     if (this.game.pickups) this.game.pickups.shownAt = this.shown.clock;
-    this._vehiclesAt(at.a, at.b, at.t);
+    this._vehiclesAt(at.a, at.b, at);
     this._soldiersAt(at.a, at.b, at);
   }
 
@@ -702,8 +750,9 @@ export class OnlineBattle {
         if (!nb.alive) s.deathTime = 5; // (fallen while out of sight: lying there)
       }
       // Where he is, and his speed for the walking and running of his legs.
-      const vx = bd.vx,
-        vz = bd.vz;
+      const was = bd._shown,
+        vx = was?.on ? was.gx : bd.vx,
+        vz = was?.on ? was.gz : bd.vz;
       const put = this.shown.place(bd, na, nb, at);
       // (Put somewhere new, or out of a seat: he faces as he does there, too.)
       bd.yaw = put ? nb.yaw : lerpAngle(na.yaw, nb.yaw, t);
@@ -746,6 +795,7 @@ export class OnlineBattle {
       if (!s.alive) s.deathTime += dt;
       // What he is doing with his hands, from the moment he began it.
       s.doing = this.seen.at(s.id, this.shown.clock, this.shown.clock + this.shown.delay, (s._doing ??= {}));
+      this._catchUp(s, dt, was);
       // Hit just now, and what he has used up (an empty launcher, his last grenade).
       const how = this.seen.struck(s.id);
       if (how != null && s.alive) s.struck = how;
@@ -760,6 +810,21 @@ export class OnlineBattle {
     for (const s of this.puppets.values()) if (s.vehicle && s.seat >= 0) s.vehicle.occupants[s.seat] = s;
     const me = this.me;
     if (me.vehicle && me.seat >= 0) me.vehicle.occupants[me.seat] = me;
+  }
+
+  // Told of late, what he does with his hands had begun already: he is seen to begin
+  // it all the same, at twice the pace until he is where he should be in it. Not a
+  // throw: the grenade leaves his hand when it does, and he must be there by then.
+  // One who was at it before he came in sight is where he is.
+  _catchUp(s, dt, seen) {
+    const d = s.doing,
+      c = (s._late ??= { kind: null, t: 0, lag: 0 });
+    if (!d) return (c.kind = null);
+    if (c.kind !== d.kind || d.t < c.t) c.lag = seen && !isThrow(d.kind) && d.t > 0.06 && d.t < 0.5 ? d.t : 0;
+    else if (c.lag > 0) c.lag = Math.max(0, c.lag - dt);
+    c.kind = d.kind;
+    c.t = d.t;
+    d.t -= c.lag;
   }
 
   // Has the gun of a soldier who falls here just now come down beside them? (Then
@@ -816,7 +881,9 @@ export class OnlineBattle {
 
   // Vehicles between two updates. (One left out of an update hasn't moved: it
   // stays where it is.)
-  _vehiclesAt(a, b, t0) {
+  _vehiclesAt(a, b, at) {
+    const t0 = at.t,
+      span = at.span;
     const g = this.game;
     // (Turning stops at the newest snapshot; going carries on a moment past it.)
     const t = Math.min(1, t0);
@@ -837,21 +904,23 @@ export class OnlineBattle {
       // The one he drives goes as it goes here: only its damage, fire and
       // guns are the server's (where it is: _driven).
       if (v === this.driving) {
+        v._shown = null;
         v.hp = nb.hp;
         this._wrecked(v, nb.alive);
         if (nb.state) applyVehicleState(v, nb.state, { motion: false });
         continue;
       }
       const na = prev.get(nb.id) || nb;
-      const p = v.body.position;
       // (Carried on past the newest snapshot the way it was going, unless it was put somewhere new; its turning stops there.)
-      const tp = Math.hypot(nb.x - na.x, nb.y - na.y, nb.z - na.z) > 6 ? t : t0;
-      p.set(lerp(na.x, nb.x, tp), lerp(na.y, nb.y, tp), lerp(na.z, nb.z, tp));
+      const put = Math.hypot(nb.x - na.x, nb.y - na.y, nb.z - na.z) > 6;
+      const tp = put ? t : t0;
       const q = v.body.quaternion;
       q.set(...na.q);
       q.slerp(v._qb || (v._qb = q.clone()), 0);
       v._qb.set(...nb.q);
       q.slerp(v._qb, t);
+      const go = put || !(span > 0) ? 0 : 1 / span;
+      this.shown.drive(v, lerp(na.x, nb.x, tp), lerp(na.y, nb.y, tp), lerp(na.z, nb.z, tp), q, (nb.x - na.x) * go, (nb.z - na.z) * go, at, put);
       v.body.updateDerived?.();
       v.turretYaw = lerpAngle(na.turretYaw, nb.turretYaw, t);
       v.gunElev = lerp(na.gunElev, nb.gunElev, t);
@@ -869,11 +938,15 @@ export class OnlineBattle {
     for (const na of a.vehicles) {
       const v = inB.has(na.id) ? null : this.vehicles.get(na.id);
       if (!v || v === this.driving) continue;
-      v.body.position.set(na.x, na.y, na.z);
-      v.body.quaternion.set(...na.q);
+      this.shown.drive(v, na.x, na.y, na.z, v.body.quaternion.set(...na.q), 0, 0, at, false);
       v.body.updateDerived?.();
       v.turretYaw = na.turretYaw;
       v.gunElev = na.gunElev;
+    }
+    for (const v of this.vehicles.values()) {
+      if (!v._shown?.off || v === this.driving || inB.has(v.id) || prev.has(v.id)) continue;
+      this.shown.rest(v, at);
+      v.body.updateDerived?.();
     }
   }
 
@@ -1030,6 +1103,18 @@ export class OnlineBattle {
       /* already closed */
     }
   }
+}
+
+// How far to go now of what is left of c[at] (then taken off it), at the speed c[v]
+// it has gathered: without a jerk at either end.
+function ease(c, at, v, pull, dt) {
+  const e = Math.exp(-pull * dt),
+    k = pull * c[at] - c[v];
+  const left = (c[at] + k * dt) * e;
+  const go = c[at] - left;
+  c[v] = (c[v] + pull * k * dt) * e;
+  c[at] = left;
+  return go;
 }
 
 const lerp = (a, b, t) => a + (b - a) * t;

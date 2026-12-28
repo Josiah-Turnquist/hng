@@ -16,13 +16,54 @@
 //   shown.arrived(snap.time, performance.now() / 1000)   // as each snapshot comes
 //   const at = shown.at(snaps, dt)        // each frame: { a, b, t, span, dt }
 //   shown.place(body, na, nb, at)         // each soldier: x, y, z, vx, vz of body
+//   shown.drive(v, x, y, z, q, vx, vz, at) // each vehicle
 export const MIN_DELAY = 0.075; // s
 export const MAX_DELAY = 0.15;
 export const SNAP = 1 / 30; // s between snapshots
 const AHEAD = 0.12; // s others may be carried on past the newest snapshot
 const JUMP = 3; // m between two snapshots: he was put somewhere new (a respawn), not moved
+const CLIMB = 8; // m/s: a vehicle goes up or down no quicker by itself,
+const TURN = 3; // rad/s: and turns no quicker
 const TOP_SPEED = 12; // m/s: faster than a man runs (he is riding): his legs are told nothing
-const EASE = 14; // 1/s: how fast what is shown closes on where the snapshots say
+const EASE = 14; // 1/s: how fast what is shown closes on where the snapshots say (how high)
+const PULL = 22; // 1/s: and over the ground, gathering speed and losing it again
+const HOLD = 9; // 1/s: and coming to a stop, no word for long, gentler: the next is mostly just late
+const FAR = 0.6; // m: from about here on it gathers no more speed for being further off
+const GRIP = 110; // m/s each second: a change of speed quicker than this was no one's doing, but a late update's
+
+// Something drawn at `at` ({ on, x, z, ... }: where it was drawn last, and how fast it
+// was meant to go) that belongs at x, z, going vx, vz. As long as it goes as things
+// go it is drawn just there. When late updates move it, or stop it, all at once, it
+// slides over, with no jerk at either end. False if it was too far off (most, m)
+// for that, or not drawn before (at.on): it is there at once.
+export function glide(at, x, z, vx, vz, dt, most, hold = false) {
+  const ox = at.x + vx * dt - x,
+    oz = at.z + vz * dt - z;
+  const slides = at.on && dt > 0 && ox * ox + oz * oz < most * most;
+  if (slides) {
+    // (Of a sudden change of speed: what it cannot have done by itself.)
+    const dx = at.vx - vx,
+      dz = at.vz - vz,
+      d = Math.hypot(dx, dz);
+    const odd = d > GRIP * dt ? 1 - (GRIP * dt) / d : 0;
+    const wx = at.sx + dx * odd,
+      wz = at.sz + dz * odd;
+    const pull = (hold ? HOLD : PULL) / Math.sqrt(1 + Math.hypot(ox, oz) / FAR);
+    const e = Math.exp(-pull * dt),
+      kx = wx + pull * ox,
+      kz = wz + pull * oz;
+    x += (ox + kx * dt) * e;
+    z += (oz + kz * dt) * e;
+    at.sx = (wx - pull * kx * dt) * e;
+    at.sz = (wz - pull * kz * dt) * e;
+  } else at.sx = at.sz = 0;
+  at.on = true;
+  at.x = x;
+  at.z = z;
+  at.vx = vx;
+  at.vz = vz;
+  return slides;
+}
 
 export class Shown {
   constructor() {
@@ -93,29 +134,57 @@ export class Shown {
       vx = dx / span;
       vz = dz / span;
     }
-    const was = body._shown;
-    if (was && !jumped && dt > 0) {
-      // Eased: from where carrying on would put him toward where the snapshots say.
-      const ex = was.x + vx * dt,
-        ez = was.z + vz * dt;
-      if ((ex - x) ** 2 + (ez - z) ** 2 < 1.5 * 1.5) {
-        const k = Math.exp(-EASE * dt);
-        x += (ex - x) * k;
-        z += (ez - z) * k;
-        y += (was.y - y) * k;
-      }
-    }
-    (body._shown ||= { x: 0, y: 0, z: 0 }).x = x;
-    body._shown.y = y;
-    body._shown.z = z;
-    body.x = x;
-    body.y = y;
-    body.z = z;
     // (No word for so long that he is carried on no further: his legs stop with
     // him, or he would run on the spot until the next one came.)
-    if (vx * vx + vz * vz > TOP_SPEED * TOP_SPEED || t * span >= span + AHEAD - 1e-6) vx = vz = 0;
+    const held = t * span >= span + AHEAD - 1e-6;
+    const at = (body._shown ||= { on: false, x: 0, y: 0, z: 0, vx: 0, vz: 0, sx: 0, sz: 0, gx: 0, gz: 0 });
+    if (jumped) at.on = false;
+    const high = at.on ? (at.y - y) * Math.exp(-EASE * dt) : 0;
+    const near = glide(at, x, z, held ? 0 : vx, held ? 0 : vz, dt, 2.5, held);
+    at.y = near ? y + high : y;
+    body.x = at.x;
+    body.y = at.y;
+    body.z = at.z;
+    if (vx * vx + vz * vz > TOP_SPEED * TOP_SPEED || held) vx = vz = 0;
+    // (How he went before that, for one who is seen to fall when the word comes: online.js.)
+    if (!held) (at.gx = vx), (at.gz = vz);
     body.vx = vx;
     body.vz = vz;
     return jumped;
+  }
+  // One vehicle: at x, y, z, turned as q (kept: it is changed), going vx, vz. It
+  // slides over a late update's jump too, and turns over it (it leaped half a
+  // meter and its driver with it). put: it was put somewhere new, there at once.
+  drive(v, x, y, z, q, vx, vz, { t, span, dt }, put) {
+    const at = (v._shown ||= { on: false, x: 0, y: 0, z: 0, vx: 0, vz: 0, sx: 0, sz: 0, q: q.clone(), to: { x: 0, y: 0, z: 0, q: q.clone() }, off: false });
+    at.to.x = x;
+    at.to.y = y;
+    at.to.z = z;
+    at.to.q.copy(q);
+    if (put) at.on = false;
+    const held = t * span >= span + AHEAD - 1e-6;
+    const y0 = at.y,
+      p = v.body.position;
+    if (glide(at, x, z, held ? 0 : vx, held ? 0 : vz, dt, 4, held)) {
+      // (Only what is more than it climbs or turns by itself: the rest is as sent.)
+      const up = y0 - y,
+        more = Math.max(0, Math.abs(up) - CLIMB * dt);
+      y += Math.sign(up) * more * Math.exp(-EASE * dt);
+      const c = Math.min(1, Math.abs(q.x * at.q.x + q.y * at.q.y + q.z * at.q.z + q.w * at.q.w)),
+        off = 2 * Math.acos(c);
+      const lag = Math.max(0, off - TURN * dt) * Math.exp(-EASE * dt);
+      if (lag > 1e-3) q.slerp(at.q, lag / off);
+    }
+    at.y = y;
+    at.q.copy(q);
+    p.set(at.x, y, at.z);
+    // (Still on its way there: seen to, even when no update names it any more.)
+    at.off = Math.abs(at.x - x) + Math.abs(at.z - z) > 0.002 || Math.abs(y - at.to.y) > 0.002 || Math.abs(q.dot(at.to.q)) < 1 - 1e-7;
+  }
+
+  // On to where it belongs, for a vehicle no update speaks of any more.
+  rest(v, at) {
+    const to = v._shown.to;
+    this.drive(v, to.x, to.y, to.z, v.body.quaternion.copy(to.q), 0, 0, at, false);
   }
 }

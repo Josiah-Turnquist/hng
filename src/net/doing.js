@@ -61,7 +61,7 @@ const SIGHT = 2.5;
 const SLACK = 0.05; // s: an action this far off what was told is told again
 const REPAIR_STROKE = 2.5; // s: the wrench there and back
 
-const isThrow = (kind) => kind === DRAW_BACK || kind === THROW;
+export const isThrow = (kind) => kind === DRAW_BACK || kind === THROW;
 
 // The seconds a kind goes on for (Infinity: until he stops).
 const lasts = (kind, dur) => (kind === THROW ? SWING + FOLLOW : kind === REPAIR || kind === DRAW_BACK ? Infinity : dur);

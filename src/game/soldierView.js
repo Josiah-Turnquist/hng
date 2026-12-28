@@ -228,6 +228,7 @@ const _state = {
   localVelX: 0,
   localVelZ: 0,
   sprinting: false,
+  water: 0,
   onGround: true,
   yaw: 0,
   aimPitch: 0,
@@ -413,6 +414,8 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   st.localVelZ = -(b.vx * fx + b.vz * fz);
   st.speed = Math.hypot(b.vx, b.vz);
   st.sprinting = b.sprinting;
+  // How deep he stands in the river (a player online is told only where he is, not that).
+  st.water = v ? 0 : s.puppet ? Math.max(0, (game.world.waterLevelAt?.(b.x, b.z) ?? -1e9) - b.y) : b.inWater || 0;
   st.onGround = b.onGround || !!v;
   st.yaw = yaw;
   st.aimPitch = s.pitch;
