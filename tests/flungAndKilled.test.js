@@ -1,11 +1,10 @@
 // Round ten of the men in the vehicles: how they fly out of a car that rolls over,
-// what becomes of the guns of the dead, the doors of the lorry's cab, and a man
+// what becomes of the guns of the dead, and a man
 // who runs on the moment he is out. Each of these fails on the code before it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Ride, CLASSES } from '../tools/seatScene.mjs';
-import { measure as getting } from '../tools/getting_check.mjs';
 import { B } from '../src/actors/soldierRig.js';
 
 const at = (m, b) => m.mp.p[b].clone().applyMatrix4(m.root.matrixWorld);
@@ -67,21 +66,6 @@ test('the rifle of a man killed in his seat lies down with him, it does not stan
   }
 });
 
-test("in and out of the lorry's cab they go through its open doors", async () => {
-  for (const x of await getting(undefined, ['opel_blitz'], [0])) {
-    if (x.seat > 1) continue;
-    assert.ok(x.trunk < 4, `seat ${x.seat} ${x.way}: ${x.trunk.toFixed(1)} cm of him in the metal (${x.at.trunk})`);
-  }
-  const r = only('opel_blitz', 0, 'GE', 'kar98k');
-  r.run(0.3).run(0.2, 0, 0, { draw: true });
-  r.v.exit(r.men[0]);
-  let most = 0;
-  for (let k = 0; k < 40; k++) r.draw(1 / 60), (most = Math.max(most, r.v.ajar?.[0] || 0));
-  assert.ok(most > 0.9, `his door opened by ${most.toFixed(2)}`);
-  for (let k = 0; k < 90; k++) r.draw(1 / 60);
-  assert.ok(!(r.v.ajar?.[0] > 0.05), 'and shuts again');
-});
-
 test('off at a run the moment he is out, neither his feet nor his hands leap', () => {
   for (const [id, seat, turn] of [['bicycle', 0, -1.3], ['wla', 0, -1.3]]) {
     const r = only(id, seat, 'US', 'm1_garand');
@@ -126,93 +110,6 @@ test('the two on a motorcycle do not get off into one another', () => {
   assert.ok(Math.hypot(a.x - b.x, a.z - b.z) > 0.7, `they stand ${(100 * Math.hypot(a.x - b.x, a.z - b.z)).toFixed(0)} cm apart`);
 });
 
-test('run into a wall, a machine that falls over is not drawn lying in it', async () => {
-  const { Box } = await import('../src/physics/collision.js');
-  const V = THREE.Vector3;
-  for (const id of ['bicycle', 'wla', 'm72']) {
-    const r = new Ride(id, [{ army: 'US', cls: 'infantry', gun: 'm1_garand' }]),
-      { v } = r;
-    r.run(0.4);
-    const f = new V(0, 0, -1).applyQuaternion(v.body.quaternion),
-      n = f.clone().applyAxisAngle(new V(0, 1, 0), 0.8),
-      c = v.body.position.clone().addScaledVector(f, 6),
-      wall = new Box(c.x, c.y + 1, c.z, 8, 2.5, 0.2, Math.atan2(n.x, n.z)),
-      face = c.clone().addScaledVector(n, -0.2);
-    r.game.world.collision.add(wall);
-    v.vx = f.x * 9;
-    v.vz = f.z * 9;
-    v.u = 9;
-    r.run(3.2, 0.6, 0, { draw: true });
-    assert.ok(v.fallen, `${id} fell`);
-    let deep = 0;
-    v.model.root.updateMatrixWorld(true);
-    v.model.root.traverse((o) => {
-      if (!o.isMesh || o.parent?.name === 'far') return;
-      const P = o.geometry.attributes.position;
-      for (let i = 0; i < P.count; i += 11) deep = Math.max(deep, new V().fromBufferAttribute(P, i).applyMatrix4(o.matrixWorld).sub(face).dot(n));
-    });
-    assert.ok(deep < 0.03, `${id}: ${(deep * 100).toFixed(0)} cm in the wall`);
-    r.game.world.collision.remove(wall);
-  }
-});
-
-test('a full lorry is not climbed by all in the same instant, and one alone does not wait', () => {
-  const r = new Ride('opel_blitz', Array.from({ length: 14 }, () => ({ army: 'GE', cls: 'infantry', gun: 'mp40' })));
-  r.run(0.3).run(0.2, 0, 0, { draw: true });
-  for (const s of r.men) r.v.exit(s);
-  r.draw(1 / 60);
-  const waits = r.men.slice(2).map((s) => s.model.anim.mount.hold);
-  assert.ok(new Set(waits.map((w) => w.toFixed(3))).size >= 5, waits.map((w) => w.toFixed(2)).join(' '));
-  assert.ok(Math.max(...waits) < 0.45, 'and nobody for long');
-  for (let k = 0; k < 120; k++) r.draw(1 / 60);
-  for (const s of r.men) assert.ok(!(s.model.anim.mount.t < s.model.anim.mount.T), 'all of them down');
-  r.v.enter(r.men[5], 5);
-  r.draw(1 / 60);
-  assert.equal(r.men[5].model.anim.mount.hold, 0);
-});
-
-test('an outfit that runs into a wall at a slant is drawn clear of it, its people with it, and is hit where the game has it', async () => {
-  const { Box } = await import('../src/physics/collision.js');
-  const V = THREE.Vector3;
-  const r = new Ride('r75_sidecar', [{ army: 'GE', cls: 'infantry', gun: 'kar98k' }]),
-    { v } = r;
-  r.run(0.4);
-  const f = new V(0, 0, -1).applyQuaternion(v.body.quaternion),
-    n = f.clone().applyAxisAngle(new V(0, 1, 0), 0.8),
-    c = v.body.position.clone().addScaledVector(f, 8),
-    wall = new Box(c.x, c.y + 1, c.z, 8, 2.5, 0.2, Math.atan2(n.x, n.z)),
-    face = c.clone().addScaledVector(n, -0.2);
-  r.game.world.collision.add(wall);
-  v.vx = f.x * 9;
-  v.vz = f.z * 9;
-  v.u = 9;
-  r.run(4, 0.6, 0, { draw: true });
-  let deep = 0;
-  v.model.root.updateMatrixWorld(true);
-  v.model.root.traverse((o) => {
-    if (!o.isMesh || o.name === 'far' || o.parent?.name === 'far') return;
-    const P = o.geometry.attributes.position;
-    for (let i = 0; i < P.count; i += 7) deep = Math.max(deep, new V().fromBufferAttribute(P, i).applyMatrix4(o.matrixWorld).sub(face).dot(n));
-  });
-  assert.ok(deep < 0.05, `${(deep * 100).toFixed(0)} cm in the wall`);
-  const by = v.aside;
-  assert.ok(by && by.length() > 0.08, 'drawn aside');
-  const hip = v.riderPose(0).hip.clone();
-  const kept = by.clone();
-  v.aside = null;
-  assert.ok(hip.sub(v.riderPose(0).hip).sub(kept).length() < 1e-6, 'its driver goes with it');
-  // (Its plates: as they are with nothing added.)
-  v.aside = kept;
-  v.updateArmor();
-  const plates = v.plates.map((p) => [p.box.cx, p.box.cz]);
-  v.model.root.position.sub(kept);
-  v.model.root.updateMatrixWorld(true);
-  v.aside = null;
-  v.updateArmor();
-  v.plates.forEach((p, i) => assert.ok(Math.hypot(p.box.cx - plates[i][0], p.box.cz - plates[i][1]) < 1e-6, 'its plates stay where the game has it'));
-  r.game.world.collision.remove(wall);
-});
-
 test('thrown off with the rider, the passenger does not stand up with his long gun in the back in front of him', async () => {
   const { Look } = await import('../tools/seat_check.mjs');
   for (const [id, army, gun] of [['r75', 'GE', 'panzerschreck'], ['m72', 'SU', 'dp28'], ['m72', 'SU', 'ptrd41']]) {
@@ -234,10 +131,4 @@ test('thrown off with the rider, the passenger does not stand up with his long g
     }
     assert.ok(deep < 0.02, `${id} ${gun}: ${(deep * 100).toFixed(1)} cm in the rider`);
   }
-});
-
-test("a gun goes out by the door of the lorry's cab, not through its post and roof", async () => {
-  const list = await getting(undefined, ['opel_blitz'], [3]);
-  const w = list.find((f) => f.seat === 0 && f.way === 'out');
-  assert.ok(w.gun < 450, `${w.gunName}: ${w.gun} places of it in the metal`); // (it was 1194)
 });

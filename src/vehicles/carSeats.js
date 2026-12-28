@@ -106,10 +106,10 @@ const OVER = {
 };
 // Off a saddle and on: he comes up from it (rise, m) and his far leg swings back over
 // it (swing: that thigh out, down and back, and the knee bent, rad). And over the edge of a sidecar's boat.
-const SADDLE = { side: 0.25, half: 0.45, rise: 0.16, bends: [-0.15, -0.15, -0.15], swing: [0.7, 0.35, 0.5, 0.6], long: 0.64 };
-const BESIDE_BOAT = { ...SADDLE, rise: 0.18, swing: [0.88, 0.2, 0.4, 0.9], long: 0.77 }; // (he stands further off: the outfit is wider)
-const BOAT = { wla_sidecar: [1.1, 1.15], r75_sidecar: [1.12, 1.15], m72_sidecar: [1.06, 1.15] };
-for (const id in BOAT) BOAT[id] = { side: BOAT[id][0], tops: [0, BOAT[id][1]], bends: [0, 0.1], slow: true, long: 0.8 };
+const SADDLE = { side: 0.25, half: 0.45, rise: 0.1, bends: [-0.15, -0.15, -0.15], swing: [0.7, 0.35, 0.5, 0.6], long: 0.64 };
+const BESIDE_BOAT = { ...SADDLE, rise: 0.12, swing: [0.88, 0.2, 0.4, 0.9], long: 0.77 }; // (he stands further off: the outfit is wider)
+const BOAT = { wla_sidecar: [1.1, 1.05], r75_sidecar: [1.12, 1.05], m72_sidecar: [1.06, 1.05] };
+for (const id in BOAT) BOAT[id] = { side: BOAT[id][0], tops: [0, BOAT[id][1]], bends: [0, 0.1], slow: true, long: 0.8, floor: [0.37, 0.92, -0.15, BOAT[id][0] - 0.28] };
 export function wayOver(v, seat) {
   const id = v?.def.id ?? v?.model?.id;
   if (v?.isBike) return v.seats[seat]?.style === 'sidecar' ? BOAT[id] || null : BOAT[id] ? BESIDE_BOAT : SADDLE;

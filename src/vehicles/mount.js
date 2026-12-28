@@ -339,6 +339,7 @@ export class Mount {
       F.carry.way = F.carry.left = null;
       (F.aside ??= new THREE.Vector3()).set(0, 0, 0);
       (F.clear ??= new THREE.Vector3()).set(0, 0, 0);
+      F.clears?.set(0, 0, 0);
       F.held ??= [0, 1].map(() => ({ on: false, was: new Xf(), to: new Xf(), at: new Xf(), last: new THREE.Vector3(), moved: new THREE.Vector3(), at0: new THREE.Vector3(), elbow: new THREE.Vector3(), bent: false }));
       F.held.dt = undefined;
       F.held.n = 0;
@@ -622,6 +623,8 @@ export class Mount {
     }
     m.mp.fk(pose);
     if (over > 0) this._bend(F, pose, over);
+    if (over > 0 && F.over.floor) this._outOfBoat(F, pose, r ? off : k);
+    else if (over > 0 && F.over.swing) this._offSaddle(F, pose, r ? off : k);
     if (F.cab) this._stepsOver(pose, this.other, smooth(clamp01(5 * Math.min(u, 1 - u))));
     // (His gun goes from the one place to the other by itself: in his hands at
     // both ends it stays by them.)
@@ -650,7 +653,17 @@ export class Mount {
       chest = mp.q[B.chest],
       turn = _q3.copy(off).applyQuaternion(chest).multiplyScalar(0.8);
     outOfHim(arms.info, gun, arms.G, mp, turn).clampLength(0, F.cab ? 0.35 : 0.15).applyQuaternion(_q.copy(chest).invert());
-    off.add(turn.sub(off).clampLength(0, OFF_FAST * this.was.dt));
+    if (F.cab) {
+      // (There he carries it close by himself: as fast as it takes, but never at once.)
+      const go = (F.clears ??= new THREE.Vector3()),
+        dt = this.was.dt || 0,
+        c = _p2.copy(off).sub(turn),
+        f = DOOR[F.seat].f,
+        g = _side.copy(go).addScaledVector(c, f),
+        e = Math.exp(-f * dt);
+      go.addScaledVector(g, -f * dt).multiplyScalar(e);
+      off.copy(turn).add(c.addScaledVector(g, dt).multiplyScalar(e));
+    } else off.add(turn.sub(off).clampLength(0, OFF_FAST * this.was.dt));
     arms.G.p.addScaledVector(_q3.copy(off).applyQuaternion(chest), all);
   }
 
@@ -673,10 +686,11 @@ export class Mount {
   // it stood upright beside him, and went out through the door post and the roof.
   // (o: how far out of it he is, 0 to 1.)
   _throughDoor(F, o) {
-    const { arms, root } = this.m,
+    const C = DOOR[F.seat],
+      { arms, root } = this.m,
       { G } = arms,
       a = arms.info.anchors,
-      w = smooth(clamp01((o - 0.02) / 0.4)) * (1 - smooth(clamp01((o - 0.5) / 0.3)));
+      w = smooth(clamp01((o - C.a) / C.b)) * (1 - smooth(clamp01((o - C.c) / C.d)));
     if (w <= 0) return;
     root.updateMatrixWorld(true);
     // (All of it as the cab has it.)
@@ -687,8 +701,8 @@ export class Mount {
       mid = _q3.copy(end).add(butt).multiplyScalar(0.5),
       along = end.sub(butt).normalize();
     // (The barrel first on the driver's side, the butt on the other: as he will hold it.)
-    _q.slerpQuaternions(NONE, _q2.setFromUnitVectors(along, _side.set(-1, 0.47, 0).normalize()), w);
-    const to = _goal.set(mid.x, 1.4, -0.7).sub(mid).multiplyScalar(w);
+    _q.slerpQuaternions(NONE, _q2.setFromUnitVectors(along, _side.set(-1, C.t, C.s).normalize()), w);
+    const to = _goal.set(mid.x, C.y, C.z).sub(mid).multiplyScalar(w);
     // (Back in his own space.)
     _m2.invert();
     _q4.setFromRotationMatrix(_m2);
@@ -705,7 +719,7 @@ export class Mount {
       if (H.on + H.takes < 1.5) continue;
       const far = _side.copy(H.on > H.takes ? H.was.p : H.to.p).applyQuaternion(G.q).add(G.p).sub(this.m.mp.p[arm]),
         d = far.length();
-      if (d - WITHIN > most) (most = d - WITHIN), _along.copy(far).multiplyScalar(-most / d);
+      if (d - C.r > most) (most = d - C.r), _along.copy(far).multiplyScalar(-most / d);
     }
     G.p.addScaledVector(_along, w);
   }
@@ -1097,9 +1111,14 @@ export class Mount {
       F.goesOver = !(Math.max(a, b) < O.side || Math.min(a, b) > O.side || Math.min(a, b) < -0.1);
       F.side = side;
       // (Never all of it near the one end: his legs had to whip up and down.)
+      (F.ground ??= new THREE.Vector3()).copy(now).addScaledVector(way, (Math.abs(was) > Math.abs(end) ? 1 : 0) - off);
+      F.strays = 0;
+      F.far = Math.hypot(way.x, way.z);
       F.mid = O.half ?? Math.min(0.65, Math.max(0.3, (O.side - a) / (b - a)));
     }
     if (!F.goesOver) return 0;
+    // (Off at a run before he is down: his legs are his own again as he goes.)
+    if (!this.base) F.strays = Math.max(F.strays, Math.hypot(now.x - way.x * off - F.ground.x, now.z - way.z * off - F.ground.z));
     const at = F.mid,
       near = clamp01(off < at ? off / at : (1 - off) / (1 - at)),
       f = (1 - Math.cos(Math.PI * near)) / 2;
@@ -1126,7 +1145,7 @@ export class Mount {
       setModelRotation(pose, mp, b, _q4); // (all round one axis: each may start from how he was)
     }
     const swings = F.over.swing && (F.side > 0 ? B.thighL : B.thighR);
-    for (const th of [B.thighL, B.thighR]) {
+    for (const th of F.over.floor ? [] : [B.thighL, B.thighR]) {
       if (swings) {
         // (Off a saddle his far leg goes out and back over it, nearly level.)
         if (th !== swings) continue;
@@ -1143,6 +1162,92 @@ export class Mount {
       pose.q[th + 1].multiply(_q.setFromAxisAngle(AX, -1.3 * up));
     }
     mp.fk(pose);
+  }
+
+  // Out of a sidecar he stands up on its floor and steps over its edge, the leg on that
+  // side first, and gets in the same way back: he rose out of it as he sat, both feet
+  // in the air. (o: how far out of it he is, 0 to 1. F.over.floor: how high his
+  // ankles are as he stands in it and how high they go over its edge, how far ahead
+  // of his seat, and how far out he sits.)
+  _outOfBoat(F, pose, o) {
+    const { mp, root } = this.m,
+      car = this.other.model.root,
+      [low, high, ahead, seat] = F.over.floor,
+      all = smooth(clamp01(Math.min(o, 1 - o) / 0.25)) * stays(F);
+    if (all <= 0) return;
+    root.updateMatrixWorld(true);
+    _sm.copy(car.matrixWorld).invert().multiply(root.matrixWorld);
+    const to = _m2.copy(_sm).invert(),
+      right = _sa.set(1, 0, 0).transformDirection(_sm),
+      foot = _sp.copy(F.ground).applyMatrix4(car.matrixWorld);
+    foot.y = this.other.world?.hf ? this.other.world.hf.getHeight(foot.x, foot.z) : foot.y;
+    const ground = foot.applyMatrix4(_m.copy(car.matrixWorld).invert()).y + STANDS;
+    for (const th of [B.thighL, B.thighR]) {
+      const s = th === B.thighL ? -1 : 1,
+        [a, b] = s === F.side ? STEPS_OUT[0] : STEPS_OUT[1],
+        u = clamp01((o - a) / (b - a)),
+        g = smooth(u);
+      const goal = _sg.set(seat * F.side + (F.ground.x - seat * F.side) * g, 0, ahead + (F.ground.z - ahead) * g).addScaledVector(right, 0.1 * s);
+      goal.y = u <= 0 ? low : low + (ground - low) * g + (high - Math.max(low, ground)) * smooth(Math.min(1, u / 0.42)) * (1 - smooth(clamp01((u - 0.5) / 0.5)));
+      this._footTo(pose, th, goal.applyMatrix4(to), all);
+    }
+  }
+
+  // Off a saddle the near foot comes down from its rest to the road first, and he stands
+  // on it while the other leg swings over; then it takes a short step to where he
+  // stands. (Getting on, the same way back. It hung in the air by its rest the whole way.)
+  _offSaddle(F, pose, o) {
+    const { mp, root } = this.m,
+      car = this.other.model.root,
+      s = F.side,
+      th = s > 0 ? B.thighR : B.thighL;
+    root.updateMatrixWorld(true);
+    _sm.copy(car.matrixWorld).invert().multiply(root.matrixWorld);
+    const goal = _sg.copy(mp.p[th + 2]).applyMatrix4(_sm),
+      foot = _sp.copy(F.ground).applyMatrix4(car.matrixWorld),
+      right = _sa.set(1, 0, 0).transformDirection(_sm);
+    if (this.other.world?.hf) foot.y = this.other.world.hf.getHeight(foot.x, foot.z);
+    foot.applyMatrix4(_m.copy(car.matrixWorld).invert());
+    const end = foot.x + 0.1 * s * right.x,
+      by = s * Math.min(Math.abs(end), BY_WHEEL),
+      // (One who comes from further off, or goes further, takes longer over it.)
+      long = Math.max(1, (Math.max(F.far, Math.abs(end)) - BY_WHEEL) / STEP),
+      takes = Math.min(0.85, (STEPS_OFF[1] - STEPS_OFF[0]) * long),
+      step = smooth(clamp01((o - STEPS_OFF[1] + takes) / takes)),
+      all = smooth(clamp01(o / STANDS_BY)) * smooth(clamp01((1 - o) / (0.1 * long * long))) * stays(F);
+    if (all <= 0) return;
+    goal.set(by + (end - by) * step, foot.y + STANDS + 0.08 * Math.sin(Math.PI * step), goal.z);
+    this._footTo(pose, th, goal.applyMatrix4(_m2.copy(_sm).invert()), all, 0.9, 0.7);
+  }
+
+  // One leg to where its ankle goes (in his own space), all: how much of the way.
+  // (long: how much of the leg he uses before it gives; toe: that foot stands on its
+  // toes as far as it stays off the ground.)
+  _footTo(pose, th, goal, all, long = 0.88, toe = 0) {
+    const { mp } = this.m;
+    goal.lerpVectors(mp.p[th + 2], goal, all);
+    // (Not out to a straight leg at once: near that his knee snaps.)
+    const far = _sb.copy(goal).sub(mp.p[th]),
+      l = far.length(),
+      leg = LEN.thigh + LEN.shin,
+      most = long * leg,
+      gives = (0.98 - long) * leg;
+    let off = 0;
+    if (l > most) {
+      off = l - most - gives * (1 - Math.exp((most - l) / gives));
+      goal.addScaledVector(far, (-all * off) / l);
+    }
+    _sq.copy(mp.q[th + 2]);
+    // (His knee turns from where it points to where it will as the foot goes, not at once.)
+    const knee = _sp.set((th === B.thighL ? -1 : 1) * 0.15, 0.5, -1).normalize().applyQuaternion(mp.q[B.hips]);
+    const line = _sb.copy(mp.p[th + 2]).sub(mp.p[th]).normalize(),
+      was = _sk.copy(mp.p[th + 1]).sub(mp.p[th]);
+    was.addScaledVector(line, -was.dot(line));
+    if (was.lengthSq() > 1e-6) knee.lerp(was.normalize(), 1 - all);
+    solveTwoBone(pose, mp, th, th + 1, goal, knee);
+    setModelRotation(pose, mp, th + 2, _sq.slerp(_sr.copy(mp.q[th + 1]), 0.35 * all));
+    if (toe) pose.q[th + 2].multiply(_sq.setFromAxisAngle(AX, -all * Math.min(toe, off / 0.13)));
+    mp.fk(pose, th, th + 2);
   }
 
   // In or out of the lorry's cab their feet go over its floor, the door sill and the
@@ -1244,20 +1349,19 @@ export class Mount {
     if (slung) {
       arms.G.p.copy(slung.p).applyQuaternion(mp.q[B.chest]).add(mp.p[B.chest]);
       arms.G.q.copy(mp.q[B.chest]).multiply(slung.q);
-      if (arms.holderOut === 'seat') {
-        arms.G.p.y -= 0.06 * k;
-        // (Let go of on its end it would stand on the road for a while.)
-        if (u > 0) {
-          const up = _g.set(0, 1, 0).applyQuaternion(_gq.copy(root.quaternion).invert()),
-            d = _p2.set(0, 0, -1).applyQuaternion(arms.G.q),
-            steep = d.dot(up);
-          if (Math.abs(steep) > LEVEL) {
-            const mid = _mid.copy(arms.info.anchors.gripR),
-              at = _p.copy(mid).applyQuaternion(arms.G.q).add(arms.G.p);
-            const to = _side.copy(d).addScaledVector(up, -steep).normalize().multiplyScalar(Math.sqrt(1 - LEVEL * LEVEL)).addScaledVector(up, Math.sign(steep) * LEVEL);
-            arms.G.q.premultiply(_gq.setFromUnitVectors(d, to).slerp(NONE, 1 - smooth(u)));
-            arms.G.p.copy(at).sub(mid.applyQuaternion(arms.G.q));
-          }
+      if (arms.holderOut === 'seat') arms.G.p.y -= 0.06 * k;
+      // (Let go of on its end it would stand on the road for a while; on the back
+      // of a rider who falls beside it, too.)
+      if (u > 0) {
+        const up = _g.set(0, 1, 0).applyQuaternion(_gq.copy(root.quaternion).invert()),
+          d = _p2.set(0, 0, -1).applyQuaternion(arms.G.q),
+          steep = d.dot(up);
+        if (Math.abs(steep) > LEVEL) {
+          const mid = _mid.copy(arms.info.anchors.gripR),
+            at = _p.copy(mid).applyQuaternion(arms.G.q).add(arms.G.p);
+          const to = _side.copy(d).addScaledVector(up, -steep).normalize().multiplyScalar(Math.sqrt(1 - LEVEL * LEVEL)).addScaledVector(up, Math.sign(steep) * LEVEL);
+          arms.G.q.premultiply(_gq.setFromUnitVectors(d, to).slerp(NONE, 1 - smooth(u)));
+          arms.G.p.copy(at).sub(mid.applyQuaternion(arms.G.q));
         }
       }
     } else if (u > 0 && !D.v.isBike && arms.info && (arms.gunVisible ?? true)) this._gunOver(u);
@@ -1326,7 +1430,7 @@ const SOLE = [[0.1, 0.05, 0.045, 0.05], [0.104, 0.04, -0.165, 0.04]],
   STEP_UP = 2.1,
   LIFTS = 60; // (1/s: how fast a foot follows)
 const _sm = new THREE.Matrix4(),
-  [_sa, _sg, _sp, _sb] = [0, 0, 0, 0].map(() => new THREE.Vector3()),
+  [_sa, _sg, _sp, _sb, _sk] = [0, 0, 0, 0, 0].map(() => new THREE.Vector3()),
   [_sq, _sr] = [0, 0].map(() => new THREE.Quaternion());
 const LEVEL = 0.35, // (how steep it lies at the most as it is let go: the sine)
   OVER_SILL = 0.22; // (m: how high over the side its middle goes)
@@ -1341,7 +1445,21 @@ const OPEN = 0.3, // (s: how long he keeps the door open)
   CAB_AHEAD = -0.15; // (m)
 const CABIN = { roof: true, door: -0.49 }; // (killed there: where along it he falls out)
 const short = (a) => a && (a.shoulder || a.gripR).z - a.muzzle.z < 0.85;
-const WITHIN = 0.56; // (m, from his shoulder)
+const stays = (F) => 1 - smooth(clamp01(F.strays / 0.5));
+const STANDS = 0.1, // (his ankles, over the ground, m)
+  STEPS_OUT = [[0.12, 0.72], [0.32, 0.96]], // (when each foot goes over the edge, of the way)
+  STANDS_BY = 0.4, // (by when the near foot is off its rest and on the road, off a saddle)
+  STEPS_OFF = [0.6, 0.95], // (and when it takes its step)
+  STEP = 0.65, // (m: up to how long a one it takes in that)
+  BY_WHEEL = 0.45; // (m: how far out it stands till then)
+// A gun's way through the cab's door, for each of its two seats, fitted over all guns: when it turns
+// into that way and out of it (a and c, over b and d of the way), which way it lies
+// (up by t and back by s for each 1 across), how high and how far back its middle is (y, z, m), how far
+// from his shoulder a hand can hold it (r, m) and how fast it is moved off him (f, 1/s).
+const DOOR = [
+  { a: 0, b: 0.382, c: 0.623, d: 0.422, t: 0.748, s: -0.029, y: 1.517, z: -0.801, r: 0.477, f: 42 },
+  { a: 0.016, b: 0.436, c: 0.613, d: 0.414, t: 0.988, s: -0.233, y: 1.306, z: -0.859, r: 0.581, f: 32 },
+];
 const TURNS_ASIDE = 0.6; // (rad)
 const _q3 = new THREE.Vector3();
 const _qy = new THREE.Quaternion(),

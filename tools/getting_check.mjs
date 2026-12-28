@@ -25,7 +25,7 @@ function doorway(v, p, r) {
   return i >= 0 && v.ajar[i] > 0.9 && Math.abs(Math.abs(p.x) - 0.96) < 0.3 && p.z - r > -0.92 && p.z + r < -0.22 && p.y - r > 0.98 && p.y + r < 2.07;
 }
 
-export async function measure(root = resolve(new URL('..', import.meta.url).pathname), ids = null, rounds = [0, 3]) {
+export async function measure(root = resolve(new URL('..', import.meta.url).pathname), ids = null, rounds = [0, 3], seats = null) {
   const at = (f) => import(pathToFileURL(`${root}/${f}`));
   const THREE = await import('three');
   const { Ride, CLASSES, GUNS } = await at('tools/seatScene.mjs');
@@ -41,6 +41,7 @@ export async function measure(root = resolve(new URL('..', import.meta.url).path
     const n = Math.min(id === 'opel_blitz' ? 4 : 9, new Ride(id, []).v.seats.length);
     for (const round of rounds)
       for (let seat = 0; seat < n; seat++) {
+        if (seats && !seats.includes(seat)) continue;
         const army = OWN[id];
         const r = new Ride(id, Array.from({ length: seat + 1 }, (_, i) => (i === seat ? { army, cls: CLASSES[(seat + round) % 4], gun: GUNS[army][(seat + round) % GUNS[army].length] } : null)));
         r.run(0.5).run(0.5, 0, 0, { draw: true });
