@@ -55,7 +55,7 @@ export async function measure(root = resolve(new URL('..', import.meta.url).path
           else way === 'out' ? r.v.exit(s) : r.v.enter(s, seat);
           const F = { id, seat, way, gunName: s.weapon?.def.id, legs: 0, trunk: 0, gun: 0, roof: 0, him: 0, leap: 0, at: {} };
           const was = {};
-          for (let k = 0; k < (way === 'thrown' ? 60 : 40); k++) {
+          for (let k = 0; k < (way === 'thrown' ? 60 : way === 'killed' ? 75 : 40); k++) {
             r.game.time += 1 / 60;
             if (way === 'killed') s.deathTime += 1 / 60;
             r.draw(1 / 60);

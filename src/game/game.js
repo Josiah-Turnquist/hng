@@ -1108,6 +1108,7 @@ export class Game {
       const u = new THREE.Vector3(0, 1, 0).applyQuaternion(c.quaternion);
       this.audio.setListener(c.position.x, c.position.y, c.position.z, f.x, f.y, f.z, u.x, u.y, u.z);
     }
+    this.world.vegetation?.underFloors?.(this.vehicles, camPos);
     this.world.update(this.time, camPos);
     this.world.shadows.update();
     this.effects.update(frameDt, camPos, this.world.fogColor);

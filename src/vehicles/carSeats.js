@@ -56,7 +56,7 @@ export const CAR_SEATS = {
     wheel: 0.2,
     seats: [
       { hip: [-0.33, 0.76, 0.15], lean: 0.2, bend: 0.06, foot: [0.14, 0.47, 0.52, 0.54], knee: 0.52, hands: ['wheel', 'wheel'],
-        guns: { short: [0.74, 0.228, -0.75, -1.5, 0.043, -0.12], long: [-0.218, 0.209, -0.752, 1.5, 0, 0], huge: [0.8, 0.268, -0.75, -1.5, 0, 0] } },
+        guns: { short: [0.74, 0.228, -0.65, -1.5, 0.043, -0.12], long: [-0.218, 0.209, -0.652, 1.5, 0, 0], huge: [0.8, 0.268, -0.75, -1.5, 0, 0] } },
       { hip: [0.33, 0.76, 0.13], lean: 0.2, bend: 0.11, leans: 0.14, foot: [0.13, 0.47, 0.5, 0], knee: 0.3, hands: ['knee', 'gun'],
         guns: { short: [0.119, 0.25, -0.181, 0.348, 0.615, 0.075], long: [0.011, -0.28, -0.54, -0.043, -0.2, 0.24], huge: [0, -0.28, -0.4, 0, 0, -0.12] } },
       { hip: [-0.35, 0.895, 0.84], lean: 0.2, bend: 0.11, leans: 0.14, foot: [0.12, 0.47, 0.36, 0], knee: 0.2, elbow: 0.3, hands: ['gun', 'knee'],
@@ -83,9 +83,9 @@ export const CAR_SEATS = {
     at: 1.45, // (the windshield is close behind the top of it)
     seats: [
       // (Low in it, the cab's roof being close above their helmets.)
-      { hip: [-0.45, 1.359, -0.52], lean: 0.4, bend: -0.105, foot: [0.15, 0.95, 0.15, 0.6], knee: 0.1, hands: ['wheel', 'wheel'],
+      { hip: [-0.45, 1.366, -0.52], lean: 0.4, bend: -0.105, foot: [0.15, 0.95, 0.15, 0.6], knee: 0.1, hands: ['wheel', 'wheel'],
         guns: { short: [0.33, -0.25, -0.3, 0, 0.5, 1.5], long: [-0.3, -0.2, 0.04, -0.043, -0.5, 0.12], huge: [0.33, -0.22, -0.3, 0, 0.5, 1.5] } },
-      { hip: [0.45, 1.36, -0.521], lean: 0.375, bend: -0.14, foot: [0.13, 0.95, 0.17, 0.175], knee: 0.237, onKnee: 0.68, hands: ['knee', 'gun'],
+      { hip: [0.45, 1.367, -0.521], lean: 0.375, bend: -0.14, foot: [0.13, 0.95, 0.17, 0.175], knee: 0.237, onKnee: 0.68, hands: ['knee', 'gun'],
         guns: { short: [0.13, 0.2, -0.34, 1.372, 0.5, -0.12], long: [0.03, -0.239, -0.3, 0, -0.4, 0], huge: [0, -0.24, -0.3, 0, -0.4, 0] } },
       // The benches: six men down each side, 47 cm apart.
       ...Array.from({ length: 12 }, (_, i) => ({ hip: [i < 6 ? -0.81 : 0.81, 1.71, 0.437 + (i % 6) * 0.47], turn: i < 6 ? -Math.PI / 2 : Math.PI / 2, lean: 0.02, bend: 0.038, foot: [0.1, 1.17, 0.4, 0], knee: 0.1, elbow: 0.054, hands: ['knee', 'gun'],
@@ -107,7 +107,7 @@ const OVER = {
 // Off a saddle and on: he comes up from it (rise, m) and his far leg swings back over
 // it (swing: that thigh out, down and back, and the knee bent, rad). And over the edge of a sidecar's boat.
 const SADDLE = { side: 0.25, half: 0.45, rise: 0.16, bends: [-0.15, -0.15, -0.15], swing: [0.7, 0.35, 0.5, 0.6], long: 0.64 };
-const BESIDE_BOAT = { ...SADDLE, rise: 0.18, swing: [0.88, 0.2, 0.4, 0.9], long: 0.74 }; // (he stands further off: the outfit is wider)
+const BESIDE_BOAT = { ...SADDLE, rise: 0.18, swing: [0.88, 0.2, 0.4, 0.9], long: 0.77 }; // (he stands further off: the outfit is wider)
 const BOAT = { wla_sidecar: [1.1, 1.15], r75_sidecar: [1.12, 1.15], m72_sidecar: [1.06, 1.15] };
 for (const id in BOAT) BOAT[id] = { side: BOAT[id][0], tops: [0, BOAT[id][1]], bends: [0, 0.1], slow: true, long: 0.8 };
 export function wayOver(v, seat) {

@@ -57,6 +57,7 @@ const SLANT = 0.85; // (rad: no further off upright than this, if it can be)
 const HIGH = 0.22; // (m: and is no higher up it than this)
 const CLEAR = 0.05; // (what a place may cost to be left as it is)
 const SMALL = 0.6; // (cm: not worth moving a gun for)
+const OFF_GROUND = 0.4; // (m)
 const PRESSED = 2.5; // (cm: so far a gun on his back may press into his pack and his clothes)
 const _deep = {};
 const _d = new THREE.Vector3(),
@@ -94,6 +95,11 @@ function cost(R, start, now, tell = null) {
         const level = Math.acos(Math.min(1, Math.abs(Math.cos(now[3]) * Math.cos(now[4]))));
         c += Math.max(0, level - SLANT) * 14 + Math.max(0, Math.abs(now[4]) - 0.12) * 10 + Math.max(0, Math.abs(now[0]) - 0.1) * 60;
       }
+      // Nor does a long one hang down to the ground behind the wheel.
+      let low = 9;
+      const model = r.ride.v.model.root;
+      for (const p of L.men[r.seat].gun) low = Math.min(low, model.worldToLocal(_d.copy(p)).y);
+      c += Math.max(0, OFF_GROUND - low) * 60;
       // It lies on his pack, not in it: here as he is drawn, straps, roll and all.
       if (r.packed) {
         deepest(r.packed, _deep, () => -99);

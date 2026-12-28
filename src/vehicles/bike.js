@@ -2316,7 +2316,10 @@ export class Bike extends Vehicle {
     this._synced = !!this.asleep;
     const parts = this.model.parts || {};
     if (lod === 0) {
-      for (const w of this.wheels) w.angle += w.spin * dt;
+      // (Leaning into a turn a wheel is carried round about its own axle a little,
+      // as a coin that rolls in a ring: it has that much less to turn by itself.)
+      const carried = this.rig ? 0 : (this.yawRate || 0) * Math.sin(this.lean);
+      for (const w of this.wheels) w.angle += (w.spin - carried) * dt;
       // Steering: the bars, fork and front wheel turn about the steering head.
       const bar = this.steerG / Math.max(0.5, Math.cos(this.rake));
       _q2.setFromAxisAngle(this.steerAxis, -bar);

@@ -6,6 +6,7 @@
 // the cascaded shadow maps.
 import * as THREE from 'three';
 import { addPatch, after, before, replace } from '../../render/materialPatch.js';
+import { FLOORS_MAX } from '../../vehicles/floors.js';
 
 // Uniforms shared by every vegetation material (updated once per frame).
 export function makeSharedUniforms(def) {
@@ -21,6 +22,9 @@ export function makeSharedUniforms(def) {
     // Added to the fade dither each frame when TAA is on, so cross-fades between
     // levels of detail blend smoothly over a few frames (0 otherwise).
     uVegDither: { value: 0 },
+    // The floors of the nearest vehicles, which the grass stays under (vehicles/floors.js).
+    uVegFloors: { value: 0 },
+    uVegFloor: { value: Array.from({ length: FLOORS_MAX * 3 }, () => new THREE.Vector4()) },
   };
 }
 
@@ -390,6 +394,8 @@ attribute vec4 iA;
 attribute vec4 iB;
 uniform vec4 uGrassLod;
 uniform vec2 uGrassCells;
+uniform int uVegFloors;
+uniform vec4 uVegFloor[${FLOORS_MAX * 3}];
 varying float vGrassV;
 varying float vGrassTint;
 varying float vGrassGust;`;
@@ -418,7 +424,13 @@ float gC = cos( iA.w ), gS = sin( iA.w );`;
   const placeCode = `
 vec3 gP = position;
 gP.xz *= iB.x * gSize * pow( gK, -0.5 ) * gIn * gFar;
-gP.y *= iB.y * gSize * pow( gK, -0.2 ) * ( 0.6 + 0.4 * gIn ) * gFar;
+float gTall = iB.y * gSize * pow( gK, -0.2 ) * ( 0.6 + 0.4 * gIn ) * gFar;
+// (Under a vehicle: no taller than the room below its floor.)
+for ( int i = 0; i < uVegFloors; i ++ ) {
+  vec4 gB = vec4( iA.xyz, 1.0 );
+  if ( abs( dot( uVegFloor[ i * 3 ], gB ) ) < 1.0 && abs( dot( uVegFloor[ i * 3 + 2 ], gB ) ) < 1.0 ) gTall = min( gTall, max( 0.04, - dot( uVegFloor[ i * 3 + 1 ], gB ) ) );
+}
+gP.y *= gTall;
 gP.xz = vec2( gC * gP.x + gS * gP.z, -gS * gP.x + gC * gP.z );
 // Wind: tips bend downwind with gusts rolling across the field, plus a flicker.
 float gGust = vegGust( iA.xz );

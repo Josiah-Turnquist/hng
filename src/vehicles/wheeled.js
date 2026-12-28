@@ -15,6 +15,7 @@ import { clamp, approach } from '../core/math.js';
 const _v = new THREE.Vector3();
 const _fwd = new THREE.Vector3();
 const _vel = new THREE.Vector3();
+const _left = new THREE.Vector3();
 const _wr = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const Y = new THREE.Vector3(0, 1, 0);
@@ -240,6 +241,10 @@ export class WheeledVehicle extends Vehicle {
     // The driver's wheel: the lock that gives it (the inverse of _drive's).
     const real = Math.atan(Math.tan(Math.abs(a)) * TURN_CIRCLE);
     this.steer = clamp((-Math.sign(a) * real) / (d.steerMax || 0.6), -1, 1);
+    // How fast it slides to its left. (The speed it is worked out from is a tenth
+    // of a second old: it still points the way the car did then.)
+    _left.set(-1, 0, 0).applyQuaternion(this.body.quaternion);
+    const left = this.body.velocity.dot(_left) + 0.1 * u * this.yawRate;
     for (const w of this.wheels) {
       let steerAngle = 0;
       if (w.steer && Math.abs(a) > 1e-4) {
@@ -249,7 +254,9 @@ export class WheeledVehicle extends Vehicle {
       }
       w.steerAngle = steerAngle;
       // (In a turn the outer wheels roll further than the inner ones.)
-      w.spin = (u + this.yawRate * w.model.x) / Math.cos(steerAngle) / w.radius;
+      // (And a steered one goes by all it has of the way the car goes, sideways too.)
+      const on = u + this.yawRate * w.model.x;
+      w.spin = (on * Math.cos(steerAngle) + (left - this.yawRate * (w.model.z - this.cg.z)) * Math.sin(steerAngle)) / w.radius;
     }
     this.wheelSpin = u / d.wheelRadius;
   }

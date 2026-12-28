@@ -35,6 +35,7 @@ import { bakeImpostors } from './vegetation/impostors.js';
 import { makeSharedUniforms, makeTreeMaterial, makeImpostorMaterial, makeGroundMaterial } from './vegetation/materials.js';
 import { InstanceStreamer, ViewFilter, RefillTrigger } from './vegetation/lod.js';
 import { GroundCover } from './vegetation/grass.js';
+import { writeFloors } from '../vehicles/floors.js';
 
 // Level-of-detail distances (m) per tree detail setting: full trees, bushes and hedge
 // sections up to these distances, impostors and simple hedges beyond; and the size
@@ -396,6 +397,8 @@ export function buildVegetation({ terrain, def, collision = null, textures = nul
   return {
     group,
     update,
+    // Keeps the grass under the floors of these vehicles (before each picture).
+    underFloors: (vehicles, eye) => { shared.uVegFloors.value = writeFloors(vehicles, eye, shared.uVegFloor.value); },
     setQuality,
     debug,
     stats,

@@ -1493,7 +1493,9 @@ export class SoldierAnimator {
     };
     let lean = { bicycle: 0.5, motorcycle: 0.3, sidecar: 0.05, pillion: 0.08 }[style] ?? 0.2;
     if (!free) {
-      const reach = (LEN.upperArm + LEN.forearm) * 0.86;
+      // (Elbows only a little bent, as one rides: drawn in to 0.86 they sat hunched over
+      // the bars and looked straight down on their own hands.)
+      const reach = (LEN.upperArm + LEN.forearm) * (style === 'bicycle' ? 0.97 : style === 'sidecar' ? 0.86 : 1);
       let lo = -0.3,
         hi = 1.3;
       for (let it = 0; it < 10; it++) {

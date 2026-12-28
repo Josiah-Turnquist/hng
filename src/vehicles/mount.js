@@ -117,6 +117,8 @@ const turning = (v) => (v.isBike || v._puppet ? v.yawRate : v.body.angular.y) ||
 
 const CANVAS = 1.7; // (m: under the roof of the GAZ-67)
 let LOOSE; // (his fingers with nothing in them)
+// And killed on the lorry's benches: so much longer sinking down, and turned so far as they go over (rad).
+const OWN_FALL = [[0, 0], [0.7, 0.3], [0.2, -0.35], [1.2, 0.15], [0.4, 0.45], [1.6, -0.2], [0.9, -0.5]];
 const OWN_TIME = [0, 0.08, 0.16, 0.24]; // (each seat's men take so much longer about it)
 const SITS = 0.13, // (his hips over an edge he sits on, m)
   OFF_FAST = 1.8, // (m/s: his gun off his back as he bends)
@@ -174,7 +176,7 @@ export class Mount {
       else if (this.known) {
         this.known = false;
         this._killed(s);
-      } else if (this.dying && (this.dying.t += dt) >= SLUMP + TUMBLE) this._letGo();
+      } else if (this.dying && (this.dying.t += dt * (this.dying.t < SLUMP ? this.dying.pace : 1)) >= SLUMP + TUMBLE) this._letGo();
       return;
     }
     this.dying = this.fell = null;
@@ -400,7 +402,9 @@ export class Mount {
     };
     const side = free(own) || !free(-own) ? own : -own;
     if (cab(v, this.seat)) (v.swings ??= [0, 0])[side < 0 ? 0 : 1] = SLUMP + TUMBLE;
-    this.dying = { v, seat: this.seat, t: 0, side, to: to(side), tight: !free(side) };
+    // (A full lorry blown up: its men went over the side like one man, all in a row.)
+    const fall = v.def.id !== 'opel_blitz' || cab(v, this.seat) ? OWN_FALL[0] : OWN_FALL[(this.seat + 1) % OWN_FALL.length];
+    this.dying = { v, seat: this.seat, t: 0, side, to: to(side), tight: !free(side), pace: 1 / (1 + fall[0]), turn: fall[1] };
   }
 
   // From here on he is a loose body (actors/soldierRagdoll.js), which wants him
@@ -1096,7 +1100,7 @@ export class Mount {
       if (v.isBike) at.y -= boat ? 0.15 * go ** 3 : 0.4 * go;
       root.position.copy(at.applyQuaternion(r.quaternion)).add(r.position);
       // (Rolling over his shoulder on that side.)
-      root.quaternion.premultiply(_q.copy(r.quaternion).multiply(_q2.setFromAxisAngle(AZ, -D.side * 0.9 * go)).multiply(_q2.copy(r.quaternion).invert()));
+      root.quaternion.premultiply(_q.copy(r.quaternion).multiply(_q2.setFromAxisAngle(AZ, -D.side * 0.9 * go)).multiply(_q2.setFromAxisAngle(AY, D.turn * go)).multiply(_q2.copy(r.quaternion).invert()));
       for (const b of [B.thighL, B.thighR]) pose.q[b].slerp(NONE, 0.45 * u);
       for (const b of [B.thighL + 1, B.thighR + 1]) pose.q[b].slerp(NONE, 0.35 * u);
     }
