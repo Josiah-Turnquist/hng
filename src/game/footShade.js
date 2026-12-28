@@ -10,10 +10,11 @@
 //
 //   shade.add(s, dist);   // each soldier, each frame, once he is posed
 //   shade.add(null);      // (a man who is not to be seen)
+//   shade.under(v, dist); // each vehicle, each frame: what it stands on is dark too
 import * as THREE from 'three';
 import { B, BIND } from '../actors/soldierRig.js';
 
-const MAX = 160; // soldiers
+const MAX = 224; // soldiers and vehicles
 const CLEAR = 0.4; // m: this far off the ground he shades it no more
 const FAR = 140; // m: beyond this the patch is smaller than a pixel or two
 
@@ -87,15 +88,69 @@ export class FootShade {
     this.drawn = false;
     this.mesh.onAfterRender = () => (this.drawn = true);
     world.add(this.mesh);
+    world.footShade = this;
+  }
+
+  _over() {
+    if (!this.drawn) return;
+    this.drawn = false;
+    this.geo.instanceCount = 0;
+  }
+
+  // v: a vehicle, as it stands or drives. In the shade, where the sun draws no shadow
+  // of it, a jeep hung over the cobbles as if it had been stuck on the picture.
+  under(v, dist = 0) {
+    this._over();
+    const i = this.geo.instanceCount,
+      far = 1 - THREE.MathUtils.smoothstep(dist, FAR, FAR * 1.4);
+    if (!(far > 0) || i >= MAX || !v.model.root.visible) return;
+    const hf = this.world.hf,
+      { position: at, quaternion: q } = v.body,
+      [wide, , long] = v.def.dims,
+      up = 1 - 2 * (q.x * q.x + q.z * q.z);
+    // Along it and across it, over the ground.
+    let fx = 2 * (q.x * q.z + q.w * q.y),
+      fz = 1 - 2 * (q.x * q.x + q.y * q.y);
+    const l = Math.hypot(fx, fz);
+    if (up < 0.5 || l < 0.3) return;
+    fx /= l;
+    fz /= l;
+    // (Its middle, not where its weight is: that lies further forward, or back.)
+    const car = v.rig ? v.partPivots?.wheelS?.x || 0 : 0, // (an outfit: how far out its sidecar's wheel is)
+      mid = _v.set(car / 2, 0, 0).applyMatrix4(v.model.root.matrixWorld),
+      x = mid.x,
+      z = mid.z,
+      a = long * 0.36,
+      b = v.isBike && !v.rig ? 0.02 : car ? Math.abs(car) / 2 - 0.2 : wide * 0.36;
+    // The ground under it: a flat piece laid through the heights at its four corners.
+    const h = (s, o) => hf.getHeight(x + fx * a * s + fz * b * o, z + fz * a * s - fx * b * o);
+    const A = h(1, 1),
+      C = h(1, -1),
+      D = h(-1, 1),
+      E = h(-1, -1),
+      y = (A + C + D + E) / 4,
+      along = (A + C - D - E) / (4 * a),
+      across = b > 0.1 ? (A - C + D - E) / (4 * b) : 0;
+    // (On a bridge, in the air or in the river it has none.)
+    const off = Math.abs(mid.y - y);
+    const k = far * (1 - THREE.MathUtils.smoothstep(off, 0.12, CLEAR)) * (v.waterDepth > 0.05 ? 0 : 1) * (this.world.quality?.ssao ? 0.85 : 1);
+    if (k <= 0) return;
+    const { iAt, iA, iB, iLook, iSlope } = this.attrs;
+    const bump = Math.min(0.06, Math.abs(A - C - D + E) / 4);
+    iAt.setXYZW(i, x, y + bump, z, Math.hypot(long, wide) * 0.72 + 0.3);
+    iSlope.setXY(i, along * fx + across * fz, along * fz - across * fx);
+    iA.setXYZW(i, -fx * a - fz * b, -fz * a + fx * b, fx * a - fz * b, fz * a + fx * b);
+    iB.setXYZW(i, -fx * a + fz * b, -fz * a - fx * b, fx * a + fz * b, fz * a - fx * b);
+    if (v.isBike && !v.rig) iLook.setXYZW(i, 0.08, 0.35 * k, 0.35 * k, 0.3 * k);
+    else iLook.setXYZW(i, wide * 0.11, 0.34 * k, 0.34 * k, 0.5 * k);
+    for (const o of [iAt, iA, iB, iLook, iSlope]) o.needsUpdate = true;
+    this.geo.instanceCount = i + 1;
   }
 
   // s: the soldier (his model posed for this frame), or null for one not seen.
   // dist: how far off he is (m).
   add(s, dist = 0) {
-    if (this.drawn) {
-      this.drawn = false;
-      this.geo.instanceCount = 0;
-    }
+    this._over();
     const i = this.geo.instanceCount;
     if (!s || dist > FAR || i >= MAX) return;
     const m = s.model;

@@ -55,6 +55,7 @@ const HOLD_SPEED = 0.05; // m/s: slower than this, standing still, its tires hol
 const HOLD_TURN = 0.05; // rad/s: turning slower than this, the same
 const HAND_LEAN = 0.08; // rad a solo machine walked by hand leans toward the man beside it
 const _v = new THREE.Vector3();
+const _off = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
 const _n = new THREE.Vector3();
@@ -2093,6 +2094,7 @@ export class Bike extends Vehicle {
       if (s.grips) {
         out.handL = this._modelToWorld(anchors.pillionGripL ? _v.copy(anchors.pillionGripL) : _v.set(...s.grips[0]), P.handL);
         out.handR = this._modelToWorld(anchors.pillionGripR ? _v.copy(anchors.pillionGripR) : _v.set(...s.grips[1]), P.handR);
+        if (R.hand) out.handL.add(_v2.set(R.hand[0], R.hand[1], R.hand[2]).applyQuaternion(this.body.quaternion)), out.handR.add(_v2.set(R.hand[3], R.hand[4], R.hand[5]).applyQuaternion(this.body.quaternion));
       }
       if (s.feet) {
         out.footL = foot(anchors.pillionFootL || _v.set(...s.feet[0]), 0, P.footL);
@@ -2281,6 +2283,37 @@ export class Bike extends Vehicle {
   }
 
   // ------------------------------------------------------------------ the model
+  // Lying by a wall it is drawn clear of it: what stops it are a few balls inside its
+  // wheels and engine, so a tyre or a grip lay up to a hand's breadth in the wall.
+  // (Drawn only, and gently: where it lies in the game stays the same.)
+  _offWall(root, dt) {
+    const d = this.def,
+      rF = d.wheelRadiusF ?? d.wheelRadius,
+      rR = d.wheelRadius,
+      off = (this.aside ??= new THREE.Vector3()),
+      want = _off.set(0, 0, 0);
+    if (this.fallen) {
+      const L = d.wheelbase / 2,
+        k = Math.SQRT1_2;
+      const at = [[0.36, 0.95, -0.3], [-0.36, 0.95, -0.3], [0.12, 0.75, L + 0.2], [-0.12, 0.75, L + 0.2]]; // (grips, rack)
+      for (const [r, s] of [[rF, -1], [rR, 1]]) for (const [y, z] of [[0, 1], [k, k], [-k, k], [1, 0], [-1, 0]]) at.push([0, r + r * y, s * (L + r * z)]);
+      for (const [x, y, z] of at) {
+        const p = _v.set(x, y, z).applyMatrix4(root.matrixWorld).add(want);
+        for (const box of this.game.world.collision.query(p.x - 0.04, p.y - 0.04, p.z - 0.04, p.x + 0.04, p.y + 0.04, p.z + 0.04, _boxes, FLAG_SOLID)) {
+          if (box.owner?.isVehicle) continue;
+          const deep = sphereBox(p, 0.04, box, _n);
+          // (Not up off a kerb, nor through to the other side of a thin wall.)
+          if (deep > 0 && Math.abs(_n.y) < 0.5 && deep < 0.3) want.x += _n.x * deep, want.z += _n.z * deep;
+        }
+      }
+      if (want.length() > 0.25) want.setLength(0.25);
+    }
+    off.lerp(want, 1 - Math.exp(-14 * dt));
+    root.position.add(off);
+    root.updateMatrixWorld(true);
+    if (!this.fallen && off.lengthSq() < 1e-6) this.aside = null;
+  }
+
   syncModel(dt = 0) {
     if (this.rig && dt > 0) {
       // (A man leans with the turn, not with each knock: the sideways push jumps
@@ -2312,7 +2345,8 @@ export class Bike extends Vehicle {
     }
     // Parked: nothing moves (one last update after it settled).
     if (this.asleep && this._synced) return;
-    super.syncModel();
+    const placed = super.syncModel();
+    if (placed && !this.rig && (this.fallen || this.aside)) this._offWall(root, dt);
     this._synced = !!this.asleep;
     const parts = this.model.parts || {};
     if (lod === 0) {

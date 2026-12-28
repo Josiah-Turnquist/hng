@@ -13,6 +13,7 @@ import { G, clamp, RNG, Noise } from '../core/math.js';
 import { CollisionWorld, RayHit, Box } from '../physics/collision.js';
 import { weatherVehicleMaterial } from './weather.js';
 
+const _out = new THREE.Vector3();
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 // How much dust each ground gives, 0..1 (SURF, world/heightfield.js): a dirt road
@@ -85,9 +86,29 @@ export function updateVehicleEffects(game, v, dt) {
       }
     }
   }
+  // Through water it pushes a wave before it: spray thrown out low from its front
+  // corners and its sides, in drops, and froth behind. (It was a puff or two a frame
+  // from anywhere about it: balls of cotton wool hung over the river, still there
+  // when the whole machine had gone under.)
   if (v.waterDepth > 0.15 && speed > 1) {
-    const p = b.position;
-    fx.spawn('water', p.x + (Math.random() - 0.5) * 2, p.y - v.cg.y + v.waterDepth, p.z + (Math.random() - 0.5) * 2, { count: 2, dir: [0, 2 + speed * 0.3, 0], spread: 1, speed: 1 });
+    const [wide, high, long] = v.def.dims,
+      under = v.waterDepth > high * 0.95,
+      top = b.position.y - v.cg.y + v.waterDepth,
+      ahead = _v.set(0, 0, 1).applyQuaternion(b.quaternion).dot(b.velocity) > 0 ? 1 : -1; // (the end that goes first)
+    v._wetAcc = Math.min(6, (v._wetAcc || 0) + dt * Math.min(45, 8 + speed * 6) * (under ? 0.35 : 1));
+    while (v._wetAcc > 1) {
+      v._wetAcc -= 1;
+      const side = Math.random() < 0.5 ? -1 : 1,
+        back = Math.random() ** 2,
+        p = _v.set(side * wide * (0.35 + 0.15 * Math.random()), 0, ahead * long * (0.5 - back)).applyQuaternion(b.quaternion).add(b.position);
+      if (!under) {
+        const out = _out.set(side, 0, 0).applyQuaternion(b.quaternion).multiplyScalar(0.7 + 0.22 * speed),
+          up = (0.8 + 0.28 * speed) * (1 - 0.6 * back);
+        fx.spawn('drops', p.x, top + 0.03, p.z, { count: 3, dir: [out.x + b.velocity.x * 0.45, up * 1.3, out.z + b.velocity.z * 0.45], spread: 0.6 });
+        fx.spawn('spray', p.x, top + 0.02, p.z, { count: 1, dir: [out.x + b.velocity.x * 0.35, up, out.z + b.velocity.z * 0.35], spread: 0.25, scale: 0.7 + speed * 0.05 });
+      }
+      fx.spawn('froth', p.x - b.velocity.x * 0.1, top, p.z - b.velocity.z * 0.1, { count: 1, spread: 0.3, scale: Math.min(1.3, 0.6 + speed * 0.1) });
+    }
   }
   // A hurt engine smokes, by damage stage (a fire, below, makes its own).
   if (v.alive && !(v.fire > 0)) damageSmoke(game, v, dt, damageStage(v));

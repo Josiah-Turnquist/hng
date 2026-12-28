@@ -305,7 +305,7 @@ export class WheeledVehicle extends Vehicle {
     if (up > 0.8 && !open) this.ajar = this.swings = null;
   }
 }
-const DOOR = 1.4, // how far a door stands open (rad),
+const DOOR = 1.7, // how far a door stands open (rad),
   DOOR_FAST = 14; // and how fast it goes there (rad/s)
 
 // How far the drawn steering wheel turns at full lock (rad).

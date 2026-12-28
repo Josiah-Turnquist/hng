@@ -1088,7 +1088,10 @@ export class Game {
     // The map key opens and closes the battle map (hud.js).
     if (input.hit('map')) this.hud.mapOpen = !this.hud.mapOpen;
     input.endFrame();
-    for (const v of this.vehicles) v.syncModel(frameDt);
+    for (const v of this.vehicles) {
+      v.syncModel(frameDt);
+      this.world.footShade?.under(v, v.body.position.distanceTo(this.camera.position));
+    }
     if (this.cameraMode === 'first') this.player.render(frameDt);
     else this.camera.updateMatrixWorld();
 

@@ -55,6 +55,31 @@ test('a man shades the ground he stands on, and none when he is off it', () => {
   assert.equal(patch(6).y, 6);
 });
 
+test('a vehicle shades the ground it stands on, and none in the air, on its side or in the river', () => {
+  const world = { hf: { getHeight: (x) => 3 + 0.1 * x }, add() {}, quality: {} };
+  const shade = new FootShade(world);
+  assert.equal(world.footShade, shade);
+  const slope = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, Math.atan(0.1)));
+  const patch = (y, more = {}, q = slope) => {
+    const root = new THREE.Object3D();
+    root.position.set(10, y, 10);
+    root.quaternion.copy(q);
+    root.updateMatrixWorld(true);
+    shade.geo.instanceCount = 0;
+    shade.under({ body: { position: root.position, quaternion: root.quaternion }, model: { root }, def: { dims: [1.6, 1.8, 3.4] }, waterDepth: 0, ...more }, 10);
+    const { iAt, iLook, iSlope } = shade.attrs;
+    return shade.geo.instanceCount ? { x: iAt.getX(0), y: iAt.getY(0), slope: iSlope.getX(0), wide: iLook.getW(0) } : null;
+  };
+  const stands = patch(4);
+  assert.ok(stands.wide > 0.3 && stands.wide < 0.6, `soft, not black (${stands.wide})`);
+  assert.ok(Math.abs(stands.y - 4) < 1e-3 && Math.abs(stands.slope - 0.1) < 1e-3, 'along the slope');
+  assert.equal(patch(4.6), null, 'over a jump');
+  assert.equal(patch(4, { waterDepth: 0.5 }), null, 'in the river');
+  assert.equal(patch(4, {}, new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, 1.5))), null, 'on its side');
+  // (An outfit's lies between the machine and its sidecar's wheel, not under the machine alone.)
+  assert.ok(patch(4, { isBike: true, rig: {}, partPivots: { wheelS: { x: 1.2 } } }).x > 10.5);
+});
+
 test('the sides and the waist of the clothes are not black', () => {
   for (const faction of ['US', 'GE', 'SU'])
     for (const lod of [0, 1]) {

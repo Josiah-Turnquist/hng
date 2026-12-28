@@ -125,3 +125,48 @@ test('the two on a motorcycle do not get off into one another', () => {
   const [a, b] = r.men.map((s) => s.body);
   assert.ok(Math.hypot(a.x - b.x, a.z - b.z) > 0.7, `they stand ${(100 * Math.hypot(a.x - b.x, a.z - b.z)).toFixed(0)} cm apart`);
 });
+
+test('run into a wall, a machine that falls over is not drawn lying in it', async () => {
+  const { Box } = await import('../src/physics/collision.js');
+  const V = THREE.Vector3;
+  for (const id of ['bicycle', 'wla', 'm72']) {
+    const r = new Ride(id, [{ army: 'US', cls: 'infantry', gun: 'm1_garand' }]),
+      { v } = r;
+    r.run(0.4);
+    const f = new V(0, 0, -1).applyQuaternion(v.body.quaternion),
+      n = f.clone().applyAxisAngle(new V(0, 1, 0), 0.8),
+      c = v.body.position.clone().addScaledVector(f, 6),
+      wall = new Box(c.x, c.y + 1, c.z, 8, 2.5, 0.2, Math.atan2(n.x, n.z)),
+      face = c.clone().addScaledVector(n, -0.2);
+    r.game.world.collision.add(wall);
+    v.vx = f.x * 9;
+    v.vz = f.z * 9;
+    v.u = 9;
+    r.run(3.2, 0.6, 0, { draw: true });
+    assert.ok(v.fallen, `${id} fell`);
+    let deep = 0;
+    v.model.root.updateMatrixWorld(true);
+    v.model.root.traverse((o) => {
+      if (!o.isMesh || o.parent?.name === 'far') return;
+      const P = o.geometry.attributes.position;
+      for (let i = 0; i < P.count; i += 11) deep = Math.max(deep, new V().fromBufferAttribute(P, i).applyMatrix4(o.matrixWorld).sub(face).dot(n));
+    });
+    assert.ok(deep < 0.03, `${id}: ${(deep * 100).toFixed(0)} cm in the wall`);
+    r.game.world.collision.remove(wall);
+  }
+});
+
+test('a full lorry is not climbed by all in the same instant, and one alone does not wait', () => {
+  const r = new Ride('opel_blitz', Array.from({ length: 14 }, () => ({ army: 'GE', cls: 'infantry', gun: 'mp40' })));
+  r.run(0.3).run(0.2, 0, 0, { draw: true });
+  for (const s of r.men) r.v.exit(s);
+  r.draw(1 / 60);
+  const waits = r.men.slice(2).map((s) => s.model.anim.mount.hold);
+  assert.ok(new Set(waits.map((w) => w.toFixed(3))).size >= 5, waits.map((w) => w.toFixed(2)).join(' '));
+  assert.ok(Math.max(...waits) < 0.45, 'and nobody for long');
+  for (let k = 0; k < 120; k++) r.draw(1 / 60);
+  for (const s of r.men) assert.ok(!(s.model.anim.mount.t < s.model.anim.mount.T), 'all of them down');
+  r.v.enter(r.men[5], 5);
+  r.draw(1 / 60);
+  assert.equal(r.men[5].model.anim.mount.hold, 0);
+});

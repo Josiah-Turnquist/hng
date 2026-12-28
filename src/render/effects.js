@@ -271,6 +271,10 @@ const P = {
   spark: { color: [9, 5, 1.6], alpha: 1, size: [0.015, 0.03], grow: 0, life: [0.15, 0.35], g: 1.0, drag: 0.3, rise: 0, add: true },
   blood: { color: [0.2, 0.015, 0.01], alpha: 0.85, size: [0.12, 0.25], grow: 0.8, life: [0.25, 0.5], g: 0.4, drag: 4, rise: 0 },
   water: { color: [0.62, 0.67, 0.7], alpha: 0.75, size: [0.1, 0.22], grow: 0.6, life: [0.6, 1.1], g: 1.0, drag: 0.6, rise: 0 },
+  // What a machine throws up as it goes through water: drops, thin spray, and froth on top.
+  drops: { color: [0.6, 0.66, 0.68], alpha: 0.7, size: [0.025, 0.06], grow: 0, life: [0.5, 0.9], g: 1.0, drag: 0.4, rise: 0 },
+  spray: { color: [0.55, 0.61, 0.63], alpha: 0.5, size: [0.14, 0.3], grow: 1.1, life: [0.35, 0.65], g: 0.8, drag: 1.4, rise: 0, wisp: true },
+  froth: { color: [0.5, 0.56, 0.56], alpha: 0.3, size: [0.3, 0.55], grow: 0.35, life: [0.9, 1.7], g: 0, drag: 2.5, rise: 0, wisp: true },
   glass: { color: [0.7, 0.8, 0.85], alpha: 0.9, size: [0.02, 0.04], grow: 0, life: [0.5, 0.9], g: 1.0, drag: 0.3, rise: 0 },
   // Powder smoke: thin and pale, it drifts up and is gone in a second or so.
   muzzleSmoke: { color: [0.37, 0.38, 0.39], alpha: 0.3, size: [0.08, 0.16], grow: 0.9, life: [0.9, 1.8], g: 0, drag: 3, rise: 0.3, wisp: true },

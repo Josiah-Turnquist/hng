@@ -31,6 +31,7 @@ export const CLEAR = 0.1,
   BOW = 0.22; // (and so much further ahead looking straight down)
 // On the lorry's benches his gun stands right before his face: there he looks out past it.
 export const PAST_GUN = 0.224;
+const OVER_GUN = 0.2; // (and so much further looking down)
 const OVER_PAN = 0.12; // (m: a DP's gunner lifts his head so far to see along it)
 const HEAD_MIDDLE = new THREE.Vector3(0, 1.648, 0); // (level with his eyes, in the space his model is made in)
 
@@ -347,6 +348,14 @@ export class VehicleController {
         const bow = (BOW * at.y * at.y) / (Math.hypot(at.x, at.z) || 1);
         cam.position.x += at.x * bow;
         cam.position.z += at.z * bow;
+      }
+      // (On a bench he leans out over his gun to look down: held upright before him,
+      // it would be cut open where the camera starts to draw.)
+      if (at.y < 0 && bench) {
+        const flat = Math.hypot(at.x, at.z),
+          over = _v.set(-Math.sign(this._eyeLocal?.x || 0), 0, 0).applyQuaternion(v.body.quaternion),
+          his = Math.max(0, (over.x * at.x + over.z * at.z) / (flat || 1)); // (not to his neighbour's side)
+        cam.position.addScaledVector(over, his * (PAST_GUN * (1 - flat) - OVER_GUN * at.y));
       }
       // A rider sees the lamp, bars and tank at the edge of his vision: a little
       // more of it on the screen than the usual field of view gives.
