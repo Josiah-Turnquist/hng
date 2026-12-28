@@ -11,7 +11,7 @@ const smooth = (a, b, t) => ((t = Math.min(1, Math.max(0, (t - a) / (b - a)))), 
 // How long the gun takes down and the hands up, and back again (s, for the
 // game's 3.2 s of a bandage; a shorter one goes quicker).
 export const DRESS = { down: 0.3, up: 0.3, away: 0.26, back: 0.4 };
-const WRIST = V(0.075, -0.072, -0.47), // the left wrist, in camera space (m)
+const WRIST = V(0.06, -0.1, -0.52), // the left wrist, in camera space (m)
   ALONG = 0.105, // how far up the arm from it the bandage goes
   WIDE = 0.055, // the bandage's width
   ROLL = 0.017, // the roll's radius, full
@@ -20,10 +20,10 @@ const WRIST = V(0.075, -0.072, -0.47), // the left wrist, in camera space (m)
 const LOW = 0.42; // m the hands come up from below the picture
 // Each arm in camera space: its shoulder, and which way the elbow bends.
 export const DRESS_ARM = {
-  [1]: { shoulder: V(0.24, -0.4, -0.02), pole: V(0.5, -1, 0.1) },
+  [1]: { shoulder: V(0.24, -0.4, -0.02), pole: V(1, -0.35, 0.1) },
   [-1]: { shoulder: V(-0.26, -0.36, 0.02), pole: V(-1, -0.5, 0.1) },
 };
-const CURL = { [1]: [0.62, 0.5, 0.55], [-1]: [0.72, 0.62, 0.5] };
+const CURL = { [1]: [0.8, 0.68, 0.62], [-1]: [0.95, 0.88, 0.7] };
 
 const _x = V(0, 0, 0),
   _y = V(0, 0, 0),
@@ -118,7 +118,7 @@ export class Dressing {
     // (His fingers point to it across the arm, the palm turned some of the way
     // to it as the hand goes round.)
     const n = _w.set(-0.25, -0.76, 0.02).addScaledVector(O, -0.35);
-    turnHand(1, _y.set(-0.72, 0.44, -0.42).addScaledVector(O, -0.2), n, R.q);
+    turnHand(1, _y.set(-0.82, 0.2, -0.42).addScaledVector(O, -0.2), n, R.q);
     // (The roll between the thumb and the first fingers' ends.)
     R.p.copy(this.at).addScaledVector(gripCenter(1, 0.016, _z).setY(-0.118).applyQuaternion(R.q), -1);
     // (It comes in from his right, and goes away there.)

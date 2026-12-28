@@ -912,6 +912,7 @@ export class SoldierArms {
     this.loose = false; // his gun is on its way over by itself, drawn where G has it, not fixed to a hand (_swap)
     this.easeK = [0, 1].map(() => ({ q: new THREE.Quaternion(), n: -1 })); // the turn each hand on the gun makes to spare its wrist (_easeWrist)
     this.handAt = [0, 1].map(() => ({ q: new THREE.Quaternion(), n: -9 })); // how each hand was turned last frame (_gestureArm)
+    this.short = [0, 0]; // how much of its full length each arm at work keeps back (m)
     this.palmOff = [0, 1].map(() => ({ p: new THREE.Vector3(), v: 0, n: -9 })); // how far each free hand was pushed off his body last frame, and how fast
     this.satFor = 0; // how long he has sat with nothing to do (s)
     this.took = 1; // how far the left hand has taken the gun over for an action
@@ -978,7 +979,7 @@ export class SoldierArms {
   _loadGrip3(side, g) {
     if (g.length <= 4) return this.grip(side, ...g);
     // (Round a magazine it opens on the way there, and closes on it from outside.)
-    if (side < 0) this.grip(side, 0.25, 0.2, 0.2);
+    if (side < 0) this.grip(side, 0.36, 0.3, 0.2);
     else this.grip(side, 0.6, 0.5, 0.5);
     this.workRow[handOf(side)] = g;
     this.workT[handOf(side)] = 1;
@@ -1450,7 +1451,8 @@ export class SoldierArms {
       out.p.add(_v.set(0, 0.006, info.shouldered ? lerp(0.018, 0, Math.max(prone, anim.info.kneel || 0)) : 0.045).applyQuaternion(out.q).multiplyScalar(r));
     }
     anim.lieTurn = info.lieTurn;
-    anim.bladeAngle = info.shouldered ? (info.kind === 'launcher' ? 0.45 : 0.72) : 0;
+    // (Behind a gun held far out he stands more across its line: that shoulder is nearer, and the arm not out straight.)
+    anim.bladeAngle = info.shouldered ? (info.kind === 'launcher' ? 0.45 : 0.72 + 0.35 * (info.lieTurn || 0) * (1 - Math.max(prone, anim.info.crouch))) : 0;
     anim.hipsUnder = info.kind === 'launcher' ? 0.6 : 1; // (under a tube on his shoulder less, or its sight left his eye)
     // (Kneeling to shoot he rests his left elbow on his knee; not under a tube on
     // the shoulder, too high for that; with his hand on a magazine or a drum it
@@ -1699,7 +1701,7 @@ export class SoldierArms {
     o.chest = anim.mp.p[B.chest];
     o.aim = aim;
     o.free = act === 'bolt' || this.hotT > 1.2 ? 0 : 1 - aim; // (hotT: 1.5 s from his last shot)
-    o.k = (1 - smooth(0, 0.5, prone)) * (1 - seated);
+    o.k = prone > 0 ? (1 - smooth(0, 0.5, prone)) * (1 - seated) : 1 - seated;
     o.speed = anim.sm.speed;
     o.dt = this.dt;
     o.crouch = crouch;
@@ -1713,7 +1715,7 @@ export class SoldierArms {
     const was = (this._wallWas || (this._wallWas = new THREE.Vector3())).copy(G.p);
     // (Off his own body: worked out every other frame, as in _gunPose, now and
     // then once his gun is where he wants it and he stands, and eased.)
-    const e = clamp(Math.max(W.back / 0.1, Math.abs(W.tilt) / 0.3), 0, 1) * o.k;
+    const e = Math.min(1, Math.max(W.back / 0.1, Math.abs(W.tilt) / 0.3)) * o.k;
     const busy = o.speed > 0.2 || Math.abs(W.backV) > 0.02 || Math.abs(W.tiltV) > 0.05 || Math.abs(aim - W.aim) > 0.01;
     if (--W.turn < 0 || (busy && W.turn > 1)) {
       W.turn = busy ? 1 : 7;
@@ -2356,8 +2358,12 @@ export class SoldierArms {
     // (Nor does a hand turn over in one frame: from how it was last time.)
     const was = this.handAt[handOf(side)],
       most = HAND_PACE * this.dt;
-    const go = was.n === this.frame - 1;
+    const go = was.n === this.frame - 1,
+      h = handOf(side);
     was.n = this.frame;
+    // (Kept a little bent while the hand is turned to suit the wrist, or is on its way.)
+    const easy = fix > 0.999 && bendOf(mp.q[f], H.q, side) <= WRIST_MOST;
+    this.short[h] = !go ? (easy ? 0 : 0.027) : easy ? Math.max(0, this.short[h] - LET_OUT * this.dt) : Math.min(0.027, this.short[h] + LET_OUT * this.dt);
     for (let i = 0; i < 3; i++) {
       T.q.copy(mp.q[f]).slerp(H.q, fix);
       // (Bent no further than a wrist goes.)
@@ -2366,12 +2372,15 @@ export class SoldierArms {
       if (bend > WRIST_MOST) T.q.slerp(mp.q[f], Math.min(1, (bend - WRIST_MOST) / a + 0.02));
       const far = go ? was.q.angleTo(T.q) : 0;
       if (far > most) T.q.slerp(was.q, 1 - most / far);
-      else if (bend <= WRIST_MOST && fix > 0.999) break;
+      else if (bend <= WRIST_MOST && fix > 0.999 && !(this.short[h] > 0 && T.p.distanceTo(S) > FARTHEST)) break;
       T.p.copy(grip).applyQuaternion(T.q).negate().add(at);
       // (Further off than he can reach, the arm stays a little bent: out quite
       // straight, its elbow flicked to and fro with every small turn of the hand.)
       const r = T.p.distanceTo(S);
-      if (r > FARTHEST) T.p.sub(S).multiplyScalar(FARTHEST / r).add(S);
+      // (At the gun again it is where that hand holds it; and it is let out to
+      // its full length over a moment, not in one frame.)
+      const longest = FARTHEST + Math.max(0.03 * this.homing, 0.027 - this.short[h]);
+      if (r > longest) T.p.sub(S).multiplyScalar(longest / r).add(S);
       this._solveArm(pose, side, T, out);
     }
     // (Lying down with a Panzerschreck nor bent too far, whatever pace that takes.)
@@ -2727,7 +2736,11 @@ export class SoldierArms {
       const e = env(t, 0.12, 0.86);
       const R = this.tmp3 || (this.tmp3 = new Xf());
       if (work.hold) {
-        G.lerp(loadHold(this, work, R), e);
+        loadHold(this, work, R);
+        // (Under a pan the gun comes up as his left hand goes back to it, or that forearm would go through the pan.)
+        const T = work.then;
+        if (T && T.hold !== work.hold && t > T.from - 0.13) R.lerp(loadHold(this, T, this._thenHold || (this._thenHold = new Xf())), smooth(T.from - 0.13, T.from - 0.03, t));
+        G.lerp(R, e);
         // (A spent Panzerfaust goes round the front of him.)
         if (work.hold === 'spent') {
           const F = this._workFrame();
@@ -2932,7 +2945,7 @@ if (!drive) this._keepOff(G, e * (1 - anim.info.prone * (1 - info.far)), t < 0.0
           was.q.copy(tL.q);
           was.n = this.frame;
           this._solveArm(pose, -1, tL, poleL);
-        } else this._easeWrist(pose, -1, tL, poleL);
+        } else this._easeWrist(pose, -1, tL, this._elbowBeside(G, tL, poleL, this.dt));
         this.G.copy(G);
       } else {
         this._solveArm(pose, -1, tL, poleL);
@@ -3032,6 +3045,8 @@ if (!drive) this._keepOff(G, e * (1 - anim.info.prone * (1 - info.far)), t < 0.0
     const pace = act === 'throw' || act === 'melee' ? 2 : 1;
     this._elbowPace(pose, 0, pace);
     this._elbowPace(pose, 1, pace);
+    // (An elbow still on its way round bends that wrist further than was reckoned.)
+    if (work && !this.far && info.shouldered) this._wristIn(pose, -work.keep);
     this.loose = false;
     if (this.swap > 0) this._swap(pose, holder);
     if (!this.lastArms) {
@@ -3061,6 +3076,7 @@ if (!drive) this._keepOff(G, e * (1 - anim.info.prone * (1 - info.far)), t < 0.0
     const onGun = !(handRT && wR > 0.5);
     this.cupped = !!info.hold && !(handLT && wL > 0.5) && this.trail < 0.3 && this.letGo < 0.3;
     if (info.kind === 'grenade') this.grip(1, this.released ? 0.2 : 0.85, this.released ? 0.15 : 0.8, this.released ? 0.2 : 0.8);
+    else if (!onGun && act === 'throw' && t > 0.15 && !(this.released && t > 0.7)) this.grip(1, this.released ? 0.2 : 0.85, this.released ? 0.15 : 0.8, this.released ? 0.2 : 0.8);
     else if (!onGun) this.grip(1, act === 'bandage' || act === 'use' ? 0.55 : 0.7, act === 'bandage' ? 0.45 : 0.62, 0.62);
     else {
       // (The finger lies along the stock, off the trigger, until he aims or fires.)
@@ -3579,12 +3595,13 @@ const TIP_LOW = 0.06; // how near the ground the end of a bat comes (m)
 const SWAPS = [B.shoulderR, B.upperArmR, B.forearmR, B.handR, B.shoulderL, B.upperArmL, B.forearmL, B.handL];
 const SLING_PACE = 0.45; // how fast he slings his weapon when he must hurry (shares of a bandage a second)
 const SWAP = 0.28; // how long his arms take over to another weapon (s)
-const NEAREST = 0.2; // (m)
+const NEAREST = 0.206; // (m)
 const FARTHEST = 0.955 * (LEN.upperArm + LEN.forearm); // (m)
 const PUSH_PACE = 2.4, // how fast a hand is pushed off his body (m/s)
   PUSH_GAIN = 40; // and how fast it gathers that speed (m/s each second)
 const EASE_PACE = 8; // how fast a hand on the gun turns to spare its wrist (rad/s)
 const HAND_PACE = 16; // how fast a hand turns over (rad/s)
+const LET_OUT = 0.15; // how fast an arm that was kept a little bent is let out straight (m/s)
 const WRIST_MOST = 1.2; // the furthest a hand is bent off the line of its forearm (rad)
 const _gc = V(0, 0, 0),
   _bq = new THREE.Quaternion(),

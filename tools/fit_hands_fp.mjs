@@ -20,7 +20,7 @@ import { handMesh } from '../src/actors/handMesh.js';
 import { HAND_JOINTS, THUMB, thumbRotations } from '../src/actors/soldierRig.js';
 import { handAngles, handFaults } from './hand_check.mjs';
 import { armIK, FITTED } from '../src/actors/soldierFP.js';
-import { ARMS, jobOf, workPoint, workPose } from '../src/weapons/viewmodel.js';
+import { ARMS, HANGS, jobOf, workPoint, workPose } from '../src/weapons/viewmodel.js';
 import { weaponInfo } from '../src/actors/soldierArms.js';
 import { loadOf, coverTurn } from '../src/actors/soldierReload.js';
 import { kindOf } from './pose_check.mjs';
@@ -209,7 +209,9 @@ function fingerCost(f, [a1, a2], X, J) {
   const even = J.seen ? 60 * over(a2, 1.35) + (by ? 40 * over(Math.abs(a1 + a2 - by[0] - by[1]), 0.35) : 0) : 0;
   // (A knob is pulled with bent fingers, not with a flat hand laid beside it.)
   const bent = J.fist ? 90 * over(J.fist - a1 - a2, 0) : 0;
-  return bent + even + 6 * over(t.deep, 1.2) + w * (1.3 * near2(t.gap) + 1.5 * t.off) + 6 * claw * claw + (1 - w) * 25 * (a1 - 0.45) ** 2;
+  // (The first finger round a magazine with the others, not pointing up along it.)
+  const point = J.round && f === 'index' ? 60 * over(J.round - a1 - a2, 0) : 0;
+  return point + bent + even + 6 * over(t.deep, 1.2) + w * (1.3 * near2(t.gap) + 1.5 * t.off) + 6 * claw * claw + (1 - w) * 25 * (a1 - 0.45) ** 2;
 }
 function line(name, [R1, R2]) {
   const J = HAND_JOINTS[name];
@@ -271,6 +273,8 @@ function armCost(H, W, J) {
   // faces up, in or down, never out.)
   const out = V(-W.side, 0, 0).applyQuaternion(H.q).applyQuaternion(J.G.q).x * W.side;
   c += 60 * over(out, 0.35);
+  // (A bolt's handle is taken from above or beside, not from under with an open palm to him.)
+  if (J.down) c += 60 * over(V(-W.side, 0, 0).applyQuaternion(H.q).applyQuaternion(J.G.q).y, 0);
   if (J.gun) {
     const back = arm.negate().applyQuaternion(J.G.q.clone().invert());
     for (const d of [0.035, 0.07, 0.11, 0.16, 0.21]) {
@@ -534,6 +538,7 @@ function fitWeapon(id) {
       ways = [{ name: 'as it was', side: -1, q: w.q.clone(), at: PALM, c: V(-PALM[0], PALM[1], PALM[2]).applyQuaternion(w.q).add(w.p).add(V(...(SHIFT[id] || [0, 0, 0]))) }];
     } else if (key === 'mag') {
       part = 'mag';
+      if (def.type !== 'pistol') J.round = /carbine/.test(id) ? 1.1 : 1.6;
       const b = boxOf(P.mag),
         m = b.getCenter(V(0, 0, 0)),
         s = b.getSize(V(0, 0, 0));
@@ -650,6 +655,7 @@ function fitWeapon(id) {
     const best = [];
     const tried = lifts.map((lift) => {
       if (key === 'bolt') {
+        J.down = true;
         reset();
         P.bolt.rotateZ((meta.boltLift ?? Math.PI / 2) * lift);
         root.updateMatrixWorld(true);
@@ -686,11 +692,13 @@ function fitWeapon(id) {
       // Where the gun and the arm are in the player's view, at this work.
       if (holds || key === 'pin') J.G = hip;
       const G = { p: V(0, 0, 0), q: new THREE.Quaternion() };
-      if (!holds && workPose(job, gun, def, G.p, G.q)) J.G = G;
+      const at = holds ? null : workPose(job, gun, def, G.p, G.q);
+      if (at) J.G = G;
+      const [er, eu] = at?.elbow || HANGS;
       return ways.map((w) => {
         const set = w.side < 0 && leftFore ? ARMS.fore : ARMS[w.side];
         J.shoulder = V(set.shoulder[0], set.shoulder[1], -set.shoulder[2]);
-        J.pole = w.side < 0 && !holds ? V(-0.25, -1, 0) : V(set.pole[0], set.pole[1], -(set.pole[2] || 0));
+        J.pole = w.side < 0 && !holds ? V(er, eu, 0) : V(set.pole[0], set.pole[1], -(set.pole[2] || 0));
         return fit(w, J);
       });
     });

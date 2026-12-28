@@ -120,8 +120,9 @@ export const AT_WORK = {
   // right (time: such a long thing is not swung about in a moment).
   round: { at: [0.09, -0.12, -0.44], turn: [0.16, 0.3, 0.12] },
   roundSide: { at: [0.09, -0.12, -0.44], turn: [0.16, 0.3, 0.12] },
-  pistolClip: { at: [0.06, -0.12, -0.42], turn: [0.2, 0.3, -0.15] },
-  pistolRound: { at: [0.06, -0.12, -0.42], turn: [0.2, 0.3, -0.15] },
+  // (elbow: out to the left, or that forearm would stand straight up through the picture.)
+  pistolClip: { at: [0.06, -0.165, -0.44], turn: [0.2, 0.3, -0.15], elbow: [-1, -0.45] },
+  pistolRound: { at: [0.06, -0.165, -0.44], turn: [0.2, 0.3, -0.15], elbow: [-1, -0.45] },
   gate: { at: [0.07, -0.09, -0.36], turn: [0.3, 0.7, 0.15] },
   crane: { at: [0.05, -0.09, -0.36], turn: [0.4, -0.1, -0.35] },
   moon: { at: [0.05, -0.09, -0.36], turn: [0.4, -0.1, -0.35] },
@@ -278,6 +279,7 @@ export function workPoint(job, gun, def, out) {
   const a = gun.meta?.magAxis;
   return a ? out.addScaledVector(_wk.fromArray(a), 0.05) : out;
 }
+export const HANGS = [-0.25, -1]; // which way his left elbow is while he works at a gun (right, up)
 const _wk = new THREE.Vector3(),
   _wp = new THREE.Vector3();
 // How the gun stands while it is worked at (camera space): p, q.
@@ -379,6 +381,7 @@ export class ViewModel {
     this.kickRoll = new Spring(140, 14);
     this.dip = new Spring(170, 17); // the gun sinks a little as he lands (m, drawn only)
     this.air = 0; // how long he has been off the ground (s)
+    this.workElbow = HANGS;
     this.workK = 0; // how far the gun is brought in front of him to work on it
     this.workP = null; // where to, and how turned
     this.workQ = new THREE.Quaternion();
@@ -862,6 +865,7 @@ export class ViewModel {
       Q = _q2;
     const W = job && workPose(job, this.gun, this.def, P, Q);
     if (W) {
+      this.workElbow = W.elbow || HANGS;
       // From one part of the work to the next smoothly.
       const k = this.workP && this.workK > 0 ? 1 - Math.exp(-9 * dt) : 1;
       (this.workP ||= new THREE.Vector3()).lerp(P, k);
@@ -1166,7 +1170,7 @@ export class ViewModel {
       const S = shoulder(sgn);
       let [pr, pu, pf = 0] = set(sgn).pole;
       // (With the gun out in front of him that elbow hangs, below the picture.)
-      if (sgn < 0 && !old) (pr += (-0.25 - pr) * this.workK), (pu += (-1 - pu) * this.workK), (pf -= pf * this.workK);
+      if (sgn < 0 && !old) (pr += (this.workElbow[0] - pr) * this.workK), (pu += (this.workElbow[1] - pu) * this.workK), (pf -= pf * this.workK);
       const pole = new THREE.Vector3().addScaledVector(camRight, pr).addScaledVector(camUp, pu).addScaledVector(camFwd, pf);
       if (sgn < 0 && leftWorld) arms.place(sgn, S, leftG || G, { mode: 'point', on: G, at: hanging ? 'rest' : 'part', point: leftWorld, pole, curl: hanging ? rest : pinch }, dt);
       else if (work[sgn]) arms.place(sgn, S, G, { mode: 'work', at: work[sgn].at, hold: work[sgn], pole }, dt);

@@ -74,6 +74,12 @@ export const HOLDS = {
     { turn: 0.5, rise: 0, roll: 0.2, x: 0.18, y: -0.12, z: -0.16 },
     { turn: 0.3, rise: 0, roll: 0.1, x: 0.12, y: -0.08, z: -0.44 },
   ],
+  // (And while the bolt is drawn after it, his left forearm under the pan.)
+  panBolt: [
+    { turn: 0.45, rise: 0.1, roll: 0.3, x: 0.16, y: -0.1, z: -0.2 },
+    { turn: 0.5, rise: 0, roll: 0.2, x: 0.18, y: -0.050, z: -0.16 },
+    { turn: 0.3, rise: 0, roll: 0.1, x: 0.12, y: -0.08, z: -0.44 },
+  ],
   pistol: [
     { turn: 0.589, rise: 0.162, roll: -0.729, x: 0.1, y: 0.06, z: -0.333 },
     { turn: 0.108, rise: 0.288, roll: -0.267, x: 0.086, y: 0.173, z: -0.362 },
@@ -182,7 +188,7 @@ const thrown = (t0) => (o, t) => {
   o.rotation.set(-7 * s, 0, -11 * s);
 };
 
-const OPEN = [0.25, 0.2, 0.3],
+const OPEN = [0.4, 0.33, 0.3],
   HALF = [0.45, 0.4, 0.4],
   ROUND = [0.55, 0.5, 0.6],
   PINCH = [0.7, 0.55, 0.62],
@@ -219,32 +225,48 @@ export function loadOf(info) {
     if (rocket) info.rocketBox = info.boxOf('rocket');
     const f = feedOf(info);
     info.load = f ? LOADS[f](info) : null;
-    // (Not the Grease Gun's crank, low down beside its grip: no hand can follow that round.)
     const knob = info.anchors.boltHandle;
-    if (FED.has(f) && info.straightPull && info.boltRest && knob?.x > 0.01 && knob.y > -0.02) drawAfter(info, info.load);
+    if (FED.has(f) && info.straightPull && info.boltRest && knob?.x > 0.01) drawAfter(info, info.load, knob.y < -0.02);
     if (info.load) info.load.feed = f;
   }
   return info.load;
 }
 // (Not one with a pan on top: his left forearm would be in it.)
-const FED = new Set(['box', 'drum', 'side', 'belt']);
+const FED = new Set(['box', 'drum', 'side', 'belt', 'pan']);
 // A gun whose bolt is drawn by a handle on its right: once the left hand is
 // back on its grip it has the gun, and the shooting hand leaves its own, draws
 // the handle and goes back. The left hand's work is done that much sooner.
+const CRANK = 0.8; // how far a crank goes round (rad)
+const NOT_DRAWN = [0, 0];
 const DRAW = 0.8; // (from here on, of the whole)
-function drawAfter(info, L) {
+// (crank: the Grease Gun's, low down beside its trigger, turned back and let go.)
+function drawAfter(info, L, crank = false) {
   const k = DRAW / 0.98;
-  for (const K of L.path) K[0] = Math.min(DRAW, K[0] * k);
+  // (All but its way to the pouch, which was his fastest already: that time is
+  // taken from the moment his hand waits there.)
+  const [a, b] = L.path.filter((K) => K[1] === 'pouch').map((K) => K[0]),
+    a2 = b > a ? Math.min(b * k - 0.025, 0.92 * a) : 0;
+  const f = (t) => Math.min(DRAW, !(b > a) || t >= b ? t * k : t <= a ? (t * a2) / a : a2 + ((t - a) * (b * k - a2)) / (b - a));
+  const back = (t) => (!(b > a) || t >= b * k ? t / k : t <= a2 ? (t * a) / a2 : a + ((t - a2) * (b - a)) / (b * k - a2));
+  for (const K of L.path) K[0] = f(K[0]);
   L.path[L.path.length - 1][0] = 1;
-  for (const c of L.carry) for (const i of [1, 2, 4, 5]) if (c[i] !== undefined) c[i] *= k;
-  for (const g of L.gone) (g[1] *= k), (g[2] *= k);
+  for (const c of L.carry) for (const i of [1, 2, 4, 5]) if (c[i] !== undefined) c[i] = c[i] >= 1 ? c[i] * k : f(c[i]);
+  for (const g of L.gone) (g[1] = f(g[1])), (g[2] = f(g[2]));
   const open = L.openAt;
-  if (open) L.openAt = (t) => open(t / k);
-  const D = withBolt({ keep: -1, hold: L.hold, from: DRAW, openAt: L.openAt }, [[0, 0, 0], [0.88, 0, 0], [0.92, 0, 1], [0.945, 0, 0], [1, 0, 0]]);
+  if (open) L.openAt = (t) => open(back(t));
+  const D = withBolt({ keep: -1, hold: L.hold === 'pan' ? 'panBolt' : L.hold, from: DRAW, openAt: L.openAt }, [[0, 0, 0], [0.883, 0, 0], [0.923, 0, 1], [0.947, 0, 0], [1, 0, 0]]);
   // (As he takes any knob: the hand fitted to it for the own view comes from the
   // player's shoulder, and brought another man's forearm into the gun.)
-  const knob = knobPlace(info, D, 1),
-    row = HOOK;
+  const row = HOOK;
+  let knob = knobPlace(info, D, 1);
+  if (crank) {
+    const H = moved(knobHand(info, 1), V(0.012, 0, 0)),
+      c = info.anchors.boltHandle.clone().add(V(0, 0.011, -0.04)),
+      out = xf(),
+      round = D.boltAt;
+    D.boltAt = () => NOT_DRAWN;
+    knob = (t) => turned(H, c, AX, CRANK * round(t)[1], out);
+  }
   // (There and back round the side of the gun, his forearm clear of the stock;
   // let go of as it flies forward, his hand stays back.)
   const off = (t, x, y) => {
@@ -254,9 +276,9 @@ function drawAfter(info, L) {
     out.p.copy(H.p).add(V(x, y, 0));
     return out;
   };
-  const near = off(DRAW, 0.065, -0.02),
-    left = off(0.92, 0.065, -0.02);
-  D.path = [[0, 'grip', null], [DRAW, 'grip', null], [0.855, near, OPEN, 1], [0.88, knob, row], [0.92, knob, row], [0.938, left, HALF, 1], [0.985, 'grip', null], [1, 'grip', null]];
+  const near = off(DRAW, 0.065, crank ? 0.02 : -0.02),
+    left = off(0.925, 0.065, crank ? 0.03 : -0.02);
+  D.path = [[0, 'grip', null], [DRAW, 'grip', null], [0.86, near, OPEN, 1], [0.883, knob, row], [0.923, knob, row], [0.94, left, HALF, 1], [0.985, 'grip', null], [1, 'grip', null]];
   L.then = D;
 }
 export function boltOf(info) {

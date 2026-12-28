@@ -9,6 +9,8 @@ import { FLAG_SOLID } from '../physics/collision.js';
 import { stanceNow } from '../actors/body.js';
 import { roleOf, carryOf, carryKey } from '../actors/soldierKit.js';
 import { looseKit } from '../actors/soldierReload.js';
+import { weaponInfo } from '../actors/soldierArms.js';
+import { B } from '../actors/soldierRig.js';
 import { buildGun, gunLodForDistance, MODELS } from '../weapons/models/index.js';
 import { makeGunMaterials } from '../weapons/models/kit.js';
 import { doingOf, poseOf, watchHits, struck, REPAIR, RELOAD, THROW } from '../net/doing.js';
@@ -186,6 +188,37 @@ export function setSoldierWeapon(game, s, dist = 0) {
   }
   m.setWeapon(gun, KIND[w.def.type] || 'rifle');
 }
+
+// He throws a grenade with another weapon in his hands (every soldier the game
+// moves does): the grenade is in his fist until it flies. Only near by, and
+// nothing else is then drawn in his hands but his weapon (as with a clip).
+export function grenadeInFist(game, s, st) {
+  const m = s.model,
+    V = s.view;
+  const w = m.arms && st.action === 'throw' && st.alive && st.actionT > FROM_BELT && !m.arms.released && m.arms.near && m.weaponKind !== 'grenade' ? s.throwing?.w || (s.weapons || []).find((x) => x?.def.type === 'grenade') : null;
+  const id = w && modelOf(w.def ? w : { def: w });
+  if (V.fist && V.fist.id !== id) V.fist.root.visible = false;
+  if (!id || !MODELS[id]) return;
+  if (V.fist?.id !== id) {
+    // (Not the one he has when it is his weapon: that one is laid in his hand by his model.)
+    const key = `${id}@fist`;
+    let gun = V.guns.get(key);
+    if (!gun) {
+      gun = builtGun(game, id, 1);
+      game.world.shadows.prepare(gun.root);
+      V.guns.set(key, gun);
+    }
+    const info = weaponInfo(gun.root, 'grenade');
+    V.fist = { id, root: gun.root, q: info.qHG, p: info.tHG };
+  }
+  const { root, q, p } = V.fist;
+  const hand = m.bones[B.handR];
+  if (root.parent !== hand) hand.add(root);
+  root.visible = true;
+  root.quaternion.copy(q);
+  root.position.copy(p);
+}
+const FROM_BELT = 0.1; // (of the throw: his hand has it by then)
 
 const _doing = {};
 const _state = {
@@ -483,6 +516,7 @@ export function updateSoldierView(game, s, dt, camPos, firstPersonPlayer) {
   m.anim.steps = onFoot && !s.isPlayer && !!s.view.under?.boxes.length;
   if (m.arms) m.arms.near = lod === 0; // (the clip or round in his hand is only shown that near)
   m.update(dt, st);
+  if (st.action === 'throw' || s.view.fist) grenadeInFist(game, s, st);
   // (The flash of a shot he has just fired, at the muzzle as it is now.)
   if (!v && s.view.recoil > 0.5 && game.effects?.flashes?.length) game.effects.flashAt(s, m.eyeWorld, m.muzzleWorld, m.aimDir);
   if (!hidden) footShade(game.world).add(v ? null : s, d);

@@ -692,7 +692,7 @@ export class SoldierAnimator {
     // (Aiming on his feet: a stride's width between the feet, the left one ahead.)
     // (And no two men stand quite alike: wider or closer, one foot more or less ahead.)
     const own = this._own; // (fresh this frame: update)
-    const x = side * (0.105 + 0.03 * c + (0.068 + 0.02 * own[0]) * free - 0.02 * (r - free) + 0.055 * blade - CLOSER * sm.aim * (1 - sm.moving) * (1 - c) + 0.014 * own[0] * r);
+    const x = side * (0.105 + 0.03 * c + (0.068 + 0.02 * own[0]) * free - 0.02 * (r - free) + 0.055 * blade - CLOSER * this.standIn + 0.014 * own[0] * r);
     const z = (side < 0 ? -0.02 : 0.03) * (1 - blade) + (side < 0 ? -0.09 : 0.07) * blade - (0.108 + 0.035 * own[1]) * free;
     const cy = Math.cos(sm.hipYaw),
       sy = Math.sin(sm.hipYaw);
@@ -922,7 +922,10 @@ export class SoldierAnimator {
     pose.hips.set(swayX + leanS * cy + 0.032 * wt * Math.cos(hy), h, 0.03 * c - leanS * sy - 0.032 * wt * Math.sin(hy));
     // (Aiming on his feet his hips are forward over bent knees: _aimTorso has how
     // far that puts them, his eye where it was.)
-    this.standIn = aimK * up;
+    // (Into it and out of it in its own time: all at once as he lowers his gun,
+    // it made the gun faster still.)
+    const now = aimK * up;
+    this.standIn = this.dtNow > 0 ? Math.min(Math.max(now, this.standIn - STAND_OUT * this.dtNow), this.standIn + STAND_IN * this.dtNow) : now;
     if (this.standIn > 0) pose.hips.addScaledVector(this.hipsIn, 1);
     pose.hips.x -= act[0] * up * sy;
     pose.hips.z -= act[0] * up * cy;
@@ -1732,6 +1735,8 @@ export class SoldierAnimator {
   }
 }
 const PLAIN_RIDER = { toe: 0, knee: 0.25 };
+const STAND_IN = 5, // how fast he gets into his stance as he aims, and out of it (1/s)
+  STAND_OUT = 2;
 const HIPS_IN = 0.08; // aiming on his feet: how far his trunk straightens over his hips (rad)
 const CLOSER = 0.055; // and how much nearer each foot is to the middle for it (m)
 const EYE_BIND = new THREE.Vector3(0.032, 1.648, -0.084);
