@@ -402,7 +402,7 @@ function fitIndex(spots, X, S, on, from) {
 const SHIFT = 60; // the furthest a hand is moved off its plain place (mm)
 // One hold: the hand's shift and its fingers. from: a hold near it already fitted.
 // row: this hold as it was fitted before, of which only the thumb is fitted again.
-function fitHold(S, H, side, { spots, want, from, slack = [8, 6], indexOn = false, row = null }) {
+function fitHold(S, H, side, { spots, want, from, slack = [8, 6], indexOn = false, row = null, back = 0 }) {
   const kinds = spots ? ['middle', 'ring', 'pinky'] : FINGERS;
   const fist = !!spots;
   if (row) {
@@ -437,7 +437,7 @@ function fitHold(S, H, side, { spots, want, from, slack = [8, 6], indexOn = fals
     if (Math.abs(s[1]) > slack[0] || Math.abs(s[2]) > slack[1] || Math.abs(s[0]) > SHIFT) return 1e6;
     const X = placed(H, side, s);
     const p = palmOn(X, S);
-    let c = 5 * over(p.deep, 1.8) + 1.5 * p.off + p.gap * p.gap + 0.1 * s[1] * s[1] + (spots ? 0.03 : 0.1) * s[2] * s[2];
+    let c = 5 * over(p.deep, 1.8) + 1.5 * p.off + p.gap * p.gap + 0.1 * s[1] * s[1] + (spots ? 0.03 : 0.1) * (s[2] - back) ** 2;
     for (const f of kinds) {
       const r = climb(now[f], [0.08, 0.08], (q) => closed(f, q, X, S, fist), 2);
       now[f] = r.p;
@@ -461,7 +461,7 @@ function fitHold(S, H, side, { spots, want, from, slack = [8, 6], indexOn = fals
     }
     return c;
   };
-  const r = climb([sx, from ? from.shift[1] : 0, from ? from.shift[2] : 0], [2, 3, 3], cost, 3);
+  const r = climb([sx, from ? from.shift[1] : 0, from ? from.shift[2] : back], [2, 3, 3], cost, 3);
   const X = placed(H, side, r.p);
   fit = { shift: r.p, fingers: {}, cost: r.cost };
   for (const f of kinds) {
@@ -505,6 +505,8 @@ function indexCost(spots, [a1, a2, sp], X, S) {
 
 // ---------------------------------------------------------------------------
 const KIND = { atRifle: 'lmg', smg: 'smg', lmg: 'lmg', pistol: 'pistol', revolver: 'pistol', launcher: 'launcher', grenade: 'grenade', melee: 'melee', binoculars: 'binoculars' };
+// How far back along the handle the fist sits (mm): clear of the arm of the guard that sweeps back over the hand.
+const BACK = { knife_nr40: 9 };
 const arms = SoldierArms.prototype;
 
 // was: the holds it has now (handHolds.js), to fit only the thumbs again.
@@ -538,7 +540,7 @@ export function fitWeapon(id, gun = buildGun(id, mats), log = () => {}, was = nu
   for (const i of order) {
     handFromGun(G, info.qHG, info.tHG, H);
     arms._rollAboutGrip.call({ info }, H, G, HOLD.rolls[i]);
-    right[i] = fitHold(S, H, 1, { spots, want: wantR, from: right[i + (i > mid ? -1 : 1)] || null, slack: [12, 36], indexOn: true, row: rowOf('R', i) });
+    right[i] = fitHold(S, H, 1, { spots, want: wantR, from: right[i + (i > mid ? -1 : 1)] || null, slack: [12, 36], indexOn: true, back: BACK[id] || 0, row: rowOf('R', i) });
     if (!spots && !was) right[i].on = right[i].along = [...right[i].fingers.index, 0];
   }
   oneWay(right, order, was ? was.turn : [mid - 2, mid + 1]);

@@ -8,7 +8,7 @@
 // where the weapon points).
 // Dimensions from docs/research/weapons.md, section 10; shapes and the sizes of
 // small parts est. from photos.
-import { S } from './parts.js';
+import { S, lathe } from './parts.js';
 import { bar, screw, crisp, sectionLoft, curve, superellipse } from './shapes.js';
 
 const PI = Math.PI;
@@ -69,8 +69,9 @@ function blade(b, { z0, z1, spine, edge, thick, ridge = 0.55, falseEdge = () => 
 }
 
 // A turned handle or bat along Z: profile [[r, z], ...] from end to end.
+// (Whichever end it starts at, its outside is out: two knives' handles were inside out.)
 function turned(b, profile, mat, seg = 24) {
-  b.lathe({ profile, mat, seg });
+  lathe(b, { profile, mat, seg });
 }
 
 // A spade's blade: a dished steel sheet in the Y-Z plane from z0 (the socket)

@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Shown } from '../src/net/shown.js';
 import { OnlineBattle } from '../src/net/online.js';
+import { THROW } from '../src/net/doing.js';
 import { B } from '../src/actors/soldierRig.js';
 import { man, STATES } from '../tools/pose_check.mjs';
 
@@ -96,4 +97,22 @@ test('wading over their hips a soldier has the gun out of the water', () => {
       for (let i = 0; i < 120; i++) m.update(1 / 60, { ...STATES.stand, water });
       for (const j of [B.handL, B.handR]) assert.ok(m.mp.p[j].y > water, `${gun}: hand ${m.mp.p[j].y.toFixed(2)} m up in ${water} m of water`);
     }
+});
+
+test('a throw told of late is still one whole swing, no quicker than an arm goes', () => {
+  // The word comes when the grenade has been in the air for 0.25 s already.
+  const s = { doing: null },
+    dt = 1 / 60,
+    arm = [];
+  for (let f = 0; f < 70; f++) {
+    const t = 0.25 + f * dt;
+    s.doing = f < 6 ? null : t < 0.55 ? { kind: THROW, t } : null;
+    OnlineBattle.prototype._catchUp.call({}, s, dt, true);
+    if (s.doing) arm.push(s.doing.kind === THROW ? 0.3 + s.doing.t : s.doing.t);
+  }
+  assert.ok(arm[0] < 0.05, `begins at ${arm[0]} of it`);
+  for (let i = 1; i < arm.length; i++) {
+    const swing = arm[i - 1] >= 0.3 && arm[i - 1] < 0.4;
+    assert.ok(arm[i] - arm[i - 1] < dt * (swing ? 1.05 : 2.05), `a jump from ${arm[i - 1]} to ${arm[i]}`);
+  }
 });

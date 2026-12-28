@@ -2128,6 +2128,8 @@ export function panzerfaust60(b) {
   // Launch tube with rolled mouth and nozzle rims.
   lathe(b, { mat: Y, seg: 32, profile: [[0.0232, -0.25], [0.0254, -0.25], [0.0258, -0.2488], [0.0258, -0.2445], [R, -0.2425], [R, 0.5395], [0.0256, 0.5415], [0.0256, 0.5488], [0.0252, 0.55], [0.0236, 0.55]] });
   if (b.detail(1)) b.cyl({ z0: 0.535, z1: 0.5502, r0: 0.0234, mat: 'black', seg: 20, open: true }); // inside of the nozzle
+  // The dark inside of the mouth: once the warhead is gone one looks into it.
+  b.lathe({ mat: 'black', seg: 20, profile: [[0.0234, -0.244], [0, -0.244]] });
   // Warning on both sides of the tube's rear end, along the tube.
   for (const side of [1, -1]) {
     stamp(b, {

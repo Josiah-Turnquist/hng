@@ -74,6 +74,21 @@ function worksOf(name) {
   return W;
 }
 
+// How far the upper arm (turned as U, along a) turns about itself so that little of
+// the turn of the forearm (F, along b) is left in the elbow (rad). What is left is
+// most where they are a quarter turn apart, and none half a turn apart, so that there
+// is no moment at which it goes over from one side to the other.
+const _t0 = new THREE.Quaternion(),
+  _t1 = new THREE.Quaternion(),
+  _t2 = new THREE.Vector3();
+const ELBOW_LEFT = 0.5;
+export function elbowTurn(U, F, a, b) {
+  _t0.copy(U).invert().multiply(F);
+  _t1.setFromUnitVectors(b, _t2.copy(b).applyQuaternion(_t0)).invert().multiply(_t0);
+  const t = 2 * Math.atan2(_t1.x * b.x + _t1.y * b.y + _t1.z * b.z, _t1.w);
+  return t - ELBOW_LEFT * Math.sin(t);
+}
+
 // Two-bone arm IK for the first-person arms: the elbow for wrist W, bending
 // toward pole. When W is out of the arm's reach (or too close), the shoulder,
 // which is never in view, is moved along the line to it, so the forearm always
@@ -392,7 +407,7 @@ export class FirstPersonArms {
   // dt: the time since the last frame (s).
   place(side, shoulder, G, target, dt = 1) {
     const info = this.info;
-    if (side > 0 || !this._occSet) this._occ(info ? G : null);
+    if (side > 0 || !this._occSet) this._occ(info && !target.open ? G : null); // (what he has let go of shades his palm no more)
     this._occSet = true;
     const hb = side > 0 ? B.handR : B.handL;
     const ua = side > 0 ? B.upperArmR : B.upperArmL;
@@ -524,11 +539,14 @@ export class FirstPersonArms {
     const d0 = new THREE.Vector3().copy(BIND[ua + 1]).sub(BIND[ua]),
       fwd = new THREE.Vector3(0, 0, -1);
     frameRotation(d0, fwd, new THREE.Vector3().copy(E).sub(S), new THREE.Vector3().copy(W).sub(E), qU);
-    set(ua, S, qU);
     // Forearm: twisted with the hand (its thumb side).
     const qF = new THREE.Quaternion();
-    d0.copy(BIND[ua + 2]).sub(BIND[ua + 1]);
-    frameRotation(d0, fwd, new THREE.Vector3().copy(W).sub(E), new THREE.Vector3(0, 0, -1).applyQuaternion(H.q), qF);
+    const d1 = new THREE.Vector3().copy(BIND[ua + 2]).sub(BIND[ua + 1]);
+    frameRotation(d1, fwd, new THREE.Vector3().copy(W).sub(E), new THREE.Vector3(0, 0, -1).applyQuaternion(H.q), qF);
+    // (An elbow does not twist: the upper arm turns in its shoulder, which is out of
+    // the picture, or the sleeve was wrung to a string there like a sweet's paper.)
+    qU.multiply(_q.setFromAxisAngle(d0.normalize(), elbowTurn(qU, qF, d0, d1.normalize())));
+    set(ua, S, qU);
     set(ua + 1, E, qF);
     set(hb, W, H.q);
     // Fingers: as fitted to the gun; working at a part, or on a thing with no

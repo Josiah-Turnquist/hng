@@ -138,7 +138,9 @@ export class Shown {
     // him, or he would run on the spot until the next one came.)
     const held = t * span >= span + AHEAD - 1e-6;
     const at = (body._shown ||= { on: false, x: 0, y: 0, z: 0, vx: 0, vz: 0, sx: 0, sz: 0, gx: 0, gz: 0 });
-    if (jumped) at.on = false;
+    if (jumped) (at.on = false), (at.lies = null);
+    // (Fallen a little further on than the server has them: they lie where they were seen to fall.)
+    if (at.lies) (x += at.lies.x), (z += at.lies.z);
     const high = at.on ? (at.y - y) * Math.exp(-EASE * dt) : 0;
     const near = glide(at, x, z, held ? 0 : vx, held ? 0 : vz, dt, 2.5, held);
     at.y = near ? y + high : y;
@@ -152,6 +154,20 @@ export class Shown {
     body.vz = vz;
     return jumped;
   }
+  // Killed while no word came: they had been carried on past where they fell, and
+  // sliding back there pulled a runner over backward. They lie where they are seen
+  // to fall instead. vx, vz: how they were going; free(x, z): nothing
+  // stands between there and x, z. Told at the frame of their death, after place().
+  fell(body, nb, vx, vz, free) {
+    const at = body._shown,
+      x = at.x - nb.x,
+      z = at.z - nb.z,
+      far = x * x + z * z;
+    if (x * vx + z * vz <= 0 || far > 1.2 * 1.2 || !free(at.x, at.z)) return;
+    at.lies = { x, z };
+    at.sx = at.sz = 0;
+  }
+
   // One vehicle: at x, y, z, turned as q (kept: it is changed), going vx, vz. It
   // slides over a late update's jump too, and turns over it (it leaped half a
   // meter and its driver with it). put: it was put somewhere new, there at once.

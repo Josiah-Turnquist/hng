@@ -131,10 +131,10 @@ export function looseFor(def, gun, mats, { lod = 0 } = {}) {
     const off = V(0.022, 0.004, 0.055);
     // (Held up beside the hammer, where he sees it, before it goes in.)
     const seen = V(0.036, 0.03, 0.062);
-    L.keys.gate = [[0, off], [0.29, 'near'], [0.32, 'near'], [0.54, seen], [0.6, seen], [0.74, V(0.008, 0, 0.044)], [0.9, V(0, 0, 0.004)], [0.92, V(0, 0, 0.004)], [1, off]];
+    L.keys.gate = [[0, off], [0.29, 'near'], [0.32, 'near'], [0.54, seen], [0.6, seen], [0.74, V(0.008, 0, 0.044)], [0.9, V(0, 0, 0.014)], [0.92, V(0, 0, 0.014)], [1, off]];
     L.from.gate = 0.31;
     L.left = 0.9;
-    L.moves.gate = [off, V(0.008, 0, 0.044), V(0.003, 0, 0.02), V(0, 0, 0.004)];
+    L.moves.gate = [off, V(0.008, 0, 0.044), V(0.003, 0, 0.02)];
     L.at.gate = V(x, y, z - 0.002);
     L.spin = (2 * Math.PI) / (gun.meta.cylinderRounds || 7);
   } else if (def.feed === 'moon' && P.cylinder) {

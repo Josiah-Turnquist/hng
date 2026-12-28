@@ -38,7 +38,8 @@ import { ACTION_LIST, encodeInput, readSnapshot, ammoOf, applyVehicleState, read
 import { badgeValue } from '../game/badges.js';
 import { token } from './auth.js';
 import { Shown, MIN_DELAY } from './shown.js';
-import { Seen, setSpent, hitCode, GRAZE, isThrow } from './doing.js';
+import { Seen, setSpent, hitCode, GRAZE, isThrow, DRAW_BACK, THROW } from './doing.js';
+import { WINDUP, SWING } from '../game/throwing.js';
 import { ListReader } from './shared.js';
 import { turnStance, STEP_HEIGHT } from '../actors/body.js';
 import { Soldier } from '../game/soldier.js';
@@ -783,16 +784,26 @@ export class OnlineBattle {
         s.alive = false;
         s.deathTime = 0;
         s.gunDropped = this._fell(nb.x, nb.z, nb.vehicle);
+        s.fallV = null;
         // (The fallen go no further on the server, but they fall here as they were
         // running: stopped dead, a runner stood bolt upright and then dropped.)
-        if (!nb.vehicle && !put) (bd.vx = vx), (bd.vz = vz);
+        if (!nb.vehicle && !put) {
+          s.fallV = { x: vx, z: vz };
+          this.shown.fell(bd, nb, vx, vz, (x, z) => this._free(nb, x, z));
+        }
       } else if (!s.alive && nb.alive) {
         s.alive = true;
         s.gunDropped = false;
         s.deathTime = 0;
         bd.vx = bd.vz = 0;
+        if (bd._shown) bd._shown.lies = null;
       }
-      if (!s.alive) s.deathTime += dt;
+      if (!s.alive) {
+        s.deathTime += dt;
+        // (Kept until the fall is drawn: the page takes more than one step to a
+        // picture, and at the next one they were standing still again.)
+        if (s.fallV && s.deathTime < 0.25) (bd.vx = s.fallV.x), (bd.vz = s.fallV.z);
+      }
       // What he is doing with his hands, from the moment he began it.
       s.doing = this.seen.at(s.id, this.shown.clock, this.shown.clock + this.shown.delay, (s._doing ??= {}));
       this._catchUp(s, dt, was);
@@ -813,14 +824,28 @@ export class OnlineBattle {
   }
 
   // Told of late, what he does with his hands had begun already: he is seen to begin
-  // it all the same, at twice the pace until he is where he should be in it. Not a
-  // throw: the grenade leaves his hand when it does, and he must be there by then.
+  // it all the same, at twice the pace until he is where he should be in it. A throw,
+  // the arm drawn back and then swung, is one long movement: the swing itself is as
+  // quick as an arm goes, and is never hurried.
   // One who was at it before he came in sight is where he is.
   _catchUp(s, dt, seen) {
     const d = s.doing,
-      c = (s._late ??= { kind: null, t: 0, lag: 0 });
+      c = (s._late ??= { kind: null, t: 0, lag: 0, arm: -1 });
+    if (d && isThrow(d.kind)) {
+      const to = d.kind === THROW ? WINDUP + d.t : Math.min(d.t, WINDUP);
+      const swing = c.arm >= WINDUP - 1e-6 && c.arm < WINDUP + SWING;
+      // (His next one: from the start.)
+      if (c.arm < 0 || c.arm > to + 0.1) c.arm = seen ? 0 : to;
+      c.arm = Math.min(to, c.arm + dt * (swing ? 1 : 2));
+      d.kind = c.arm < WINDUP ? DRAW_BACK : d.kind;
+      if (d.kind === THROW) d.t = c.arm - WINDUP;
+      else if (c.arm < WINDUP) d.t = c.arm;
+      c.kind = d.kind;
+      return;
+    }
+    c.arm = -1;
     if (!d) return (c.kind = null);
-    if (c.kind !== d.kind || d.t < c.t) c.lag = seen && !isThrow(d.kind) && d.t > 0.06 && d.t < 0.5 ? d.t : 0;
+    if (c.kind !== d.kind || d.t < c.t) c.lag = seen && d.t > 0.06 && d.t < 0.5 ? d.t : 0;
     else if (c.lag > 0) c.lag = Math.max(0, c.lag - dt);
     c.kind = d.kind;
     c.t = d.t;
@@ -845,6 +870,14 @@ export class OnlineBattle {
       row.air = y === null;
     }
     return row.air;
+  }
+
+  // Nothing a soldier would lie in or behind stands between a row's place and x, z.
+  _free(row, x, z) {
+    const dx = x - row.x,
+      dz = z - row.z,
+      d = Math.hypot(dx, dz) || 1e-6;
+    return !this.game.world.collision.raycast(row.x, row.y + 0.6, row.z, dx / d, 0, dz / d, d + 0.3, this.game.tmpHit, 1, true);
   }
 
   // A soldier the server stopped sending (server/sending.js): as a puppet

@@ -180,6 +180,19 @@ function onMag(info, H, grip) {
   return F ? { q: F.q, p: F.p, row: F.row, plain: H } : { ...H, row: grip, plain: H };
 }
 
+// The same fingers, all but the first, which would meet the thumb, closed a little
+// further on it. (A row of a fit: see ROW.)
+function closed(row) {
+  if (!row || row.length <= 4) return row;
+  const r = row.slice();
+  for (const f in CLOSED) {
+    r[ROW[f]] = Math.max(r[ROW[f]], CLOSED[f][0]);
+    r[ROW[f] + 1] = Math.max(r[ROW[f] + 1], CLOSED[f][1]);
+  }
+  return r;
+}
+const CLOSED = { middle: [0.55, 1.05], ring: [0.7, 1.15], pinky: [0.85, 1.15] }; // (more at the knuckles, and they go into the magazine)
+
 const DEEPER = 0.014; // (rounds pushed in go this much deeper than the thumb)
 // The empty strip of a clip, thrown up and out to the right from t0 on.
 const thrown = (t0) => (o, t) => {
@@ -536,10 +549,13 @@ const LOADS = {
     const p = w.clone().addScaledVector(ax, (box.min.y - w.y) / ax.y);
     const n = ax.clone().negate();
     const H = onMag(info, hand(-1, p.clone().addScaledVector(ax, -0.008), V(0.75, 0.1, -0.65), n, 0.008), PINCH);
+    // (Clear of the pistol the fingers close round its foot, which else stood as if
+    // balanced on an open hand; they open again to push it home.)
+    const held = closed(H.row);
     const L = { keep: 1, hold: 'pistol', pouch: 'belt' };
     const out = moved(H, ax.clone().multiplyScalar(0.13)),
       clear = moved(H, ax.clone().multiplyScalar(0.16).add(V(-0.03, 0, 0.02)));
-    L.path = [[0, 'grip', null], [0.12, H, OPEN], [0.16, H, H.row], [0.26, out, H.row, 1], [0.4, 'pouch', H.row], [0.49, 'pouch', H.row], [0.62, clear, H.row, 1], [0.68, out, H.row, 1], [0.77, H, H.row], [0.83, H, OPEN], [0.98, 'grip', null], [1, 'grip', null]];
+    L.path = [[0, 'grip', null], [0.12, H, OPEN], [0.16, H, H.row], [0.26, out, held, 1], [0.4, 'pouch', held], [0.49, 'pouch', held], [0.62, clear, held, 1], [0.68, out, held, 1], [0.77, H, H.row], [0.83, H, OPEN], [0.98, 'grip', null], [1, 'grip', null]];
     L.carry = [['mag', 0.16, 0.79, H, 0.73, 0.79]];
     L.gone = [['mag', 0.36, 0.46]];
     return L;
@@ -797,7 +813,14 @@ export function loadHand(arms, L, t, G, out) {
     if (K0[1] === 'grip' || K1[1] === 'grip') fix *= 1 - 0.6 * Math.sin(Math.PI * u) * Math.min(1, _pa.distanceTo(_pz) / 0.15);
   }
   out.fix = fix;
-  out.grip = (u < 0.45 ? K0 : K1)[2] || OPEN;
+  const g0 = K0[2] || OPEN,
+    g1 = K1[2] || OPEN;
+  out.grip = u < 0.45 ? g0 : g1;
+  if (g0 !== g1 && g0.length > 4 && g1.length > 4) {
+    // (From one fitted hold to another by degrees.)
+    out.grip = out.between ||= new Float32Array(g0.length);
+    for (let k = 0; k < g0.length; k++) out.grip[k] = lerp(g0[k], g1[k], f);
+  }
   out.near = K0[1] === 'grip' ? 1 - f : K1[1] === 'grip' ? f : 0; // (how near its usual hold it is)
   out.q.premultiply(G.q);
   out.palm.applyQuaternion(G.q).add(G.p);

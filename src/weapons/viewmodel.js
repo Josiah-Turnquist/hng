@@ -1034,9 +1034,10 @@ export class ViewModel {
     if (parts.pin) {
       const th = this.throwState;
       const u = th ? (th.phase === 'windup' ? Math.min(1, th.t / WINDUP) : 1) : 0;
-      const k = smooth(clamp((u - 0.25) / 0.2, 0, 1));
+      const k = smooth(clamp((u - 0.42) / 0.18, 0, 1));
       parts.pin.position.add(_v.set(-0.05 * k, 0.03 * k, -0.02 * k));
-      parts.pin.visible = u < 0.5;
+      parts.pin.quaternion.copy(this.rest.pin.q);
+      parts.pin.visible = u < 1; // (down out of the picture with that hand: see below)
     }
     // A launcher's rocket (or the Panzerfaust's warhead) is gone once fired.
     for (const r of [parts.rocket, parts.warhead]) if (r) r.visible = !this.emptyTube;
@@ -1136,8 +1137,12 @@ export class ViewModel {
       const pin = toWorld(anchors.pin || grip.clone().add(new THREE.Vector3(-0.025, 0.06, 0)));
       const low = cam.position.clone().addScaledVector(camRight, -0.12).addScaledVector(camUp, -0.45).addScaledVector(camFwd, 0.3);
       const u = th.phase === 'windup' ? Math.min(1, th.t / WINDUP) : 1;
-      leftWorld = u < 0.45 ? low.lerp(pin, smooth(Math.min(1, u / 0.3))) : pin.lerp(low, smooth(Math.min(1, (u - 0.45) / 0.4)));
-      hanging = u >= 0.6;
+      const off = gun.parts.pin ? 0.6 : 0.45; // (when it goes: a ring takes a moment to pull)
+      leftWorld = u < off ? low.lerp(pin, smooth(Math.min(1, u / 0.3))) : pin.lerp(low, smooth(Math.min(1, (u - off) / 0.4)));
+      // (Clear of the grenade: from its side as it comes, and off to the side as it goes.)
+      if (gun.parts.pin) leftWorld.addScaledVector(camRight, -0.06 * (1 - smooth(clamp((u - 0.2) / 0.2, 0, 1))));
+      if (gun.parts.pin && u > off) leftWorld.addScaledVector(camRight, -0.03 * Math.sin(Math.PI * Math.min(1, (u - off) / 0.4)));
+      hanging = u >= (gun.parts.pin ? 1 : 0.6);
       // (The ring between his thumb and finger, as fitted, and out with it.)
       const W = !hanging && arms.workHold('pin', null, u);
       if (W) {
@@ -1179,6 +1184,16 @@ export class ViewModel {
       // (The right index round a handle too, where there is no trigger: a
       // close-combat weapon, a kit or the wrench in the fist.)
       else arms.place(sgn, S, G, { mode: 'grip', pole, curl: sgn > 0 ? (melee ? [1, 1, 0.85] : oneHand ? [1, 0.95, 0.7] : [1, 0.55, 0.82]) : [0.95, 0.9, 0.45], trigger, withMag: true, low: sgn > 0 ? low : 0 }, dt);
+    }
+    // The ring stays in the fingers that pulled it, wherever they have got to.
+    const pull = th?.phase === 'windup' && th.t > 0.45 * WINDUP && gun.parts.pin && arms.workOf('pin');
+    if (pull && arms.now?.[-1]) {
+      const { is } = arms.now[-1],
+        P = gun.parts.pin,
+        at = this.rest.pin;
+      _q.copy(is.q).multiply(_q2.copy(pull.q).invert());
+      P.position.copy(at.p).sub(pull.p).applyQuaternion(_q).add(is.p);
+      P.quaternion.copy(at.q).premultiply(_q);
     }
   }
 }

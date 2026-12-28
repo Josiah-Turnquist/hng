@@ -156,7 +156,8 @@ function lay(name, R, X, J) {
     }
     if (inner) {
       // (The place it is to be held at, where the part is longer than that.)
-      const far = J.near ? Math.max(0, Math.hypot(gx - J.near.x, gy - J.near.y, gz - J.near.z) * mm - J.reach) : 0;
+      const N = J.nearOf?.[name] || J.near;
+      const far = N ? Math.max(0, Math.hypot(gx - N.x, gy - N.y, gz - N.z) * mm - (J.nearOf?.[name] ? 9 : J.reach)) : 0;
       const g = Math.max(0, d) + far;
       if (g < gap) gap = g;
       off += Math.min(15, g);
@@ -387,7 +388,7 @@ function trianglesOf(o) {
 }
 // Weapons whose plain holds (handHolds.js) do not fit them in his own view: 1 the right hand, -1 the left.
 // (And the binoculars, grenades, kits and the wrench, below.)
-const HELD = { panzerfaust60: [1, -1], m3_greasegun: [-1], pps43: [-1], ppsh41: [-1], mp34: [-1] };
+const HELD = { mp40: [-1], m1a1_carbine: [1], panzerfaust60: [1, -1], m3_greasegun: [-1], pps43: [-1, 1], ppsh41: [-1], mp34: [-1], beretta_1934: [1], korovin_tk: [1] };
 // How dear it is to turn another man's hand on the magazine (magSeen) from how his
 // arm comes to it, or less where the hand finds no hold that way.
 const TURNED = { m1_carbine: 250, m1a1_carbine: 500, m2_carbine: 250, ppsh41: 6000, ppd40: 6000, korovin_tk: 6000 };
@@ -467,6 +468,7 @@ function fitWeapon(id) {
       const D = def.type === 'binoculars';
       if (id === 'ppsh41') J.near = V(-0.031, -0.15, -0.15);
       if (id === 'mp34') J.reach = 90;
+      if (s > 0 && (id === 'm1a1_carbine' || id === 'pps43' || short)) J.nearOf = { index: A.trigger };
       ways = id === 'ppsh41'
         ? [way('against the drum', s, [1, 0.2, 0], [0, 0.35, -1], R, J.near), way('against the drum, lower', s, [0.8, 0.6, 0], [0.1, 0.2, -1], R, V(-0.02, -0.2, -0.14)), way('against the drum, from below', s, [1, 0.3, 0], [0, 1, -0.5], R, J.near)]
         : D
@@ -477,6 +479,9 @@ function fitWeapon(id) {
         ? [way('its edge in the fist', 1, [-1, 0, 0], [0, 0, -1], R, g), way('its edge, the thumb in front', 1, [-0.8, 0.2, -0.6], [-0.7, 0.2, -0.7], R, g), way('its edge, from below', 1, [-0.8, 0.6, 0], [-0.3, 0.3, -1], R, g), way('its edge, the thumb in front, higher', 1, [-0.9, 0, -0.4], [-0.4, 0.5, -0.8], R, g)]
         : id === 'panzerfaust60'
           ? [way('from below', s, [-0.3 * s, 1, 0], [-0.9 * s, 0.1, -0.4], R, V(0, 0, g.z)), way('from below, beside', s, [-0.8 * s, 0.6, 0], [-0.3 * s, 0.5, -0.8], R, V(0, 0, g.z)), way('from below, along', s, [-0.5 * s, 1, 0], [-0.4 * s, 0.1, -0.9], R, V(0, 0, g.z))]
+          : id === 'm1a1_carbine'
+          // (Below the hinge of the wire stock, whose bars ran through the hand behind the grip.)
+          ? [-0.02, -0.028, -0.036].flatMap((d) => [[0, 0.25], [0.3, 0.45], [0.5, 0.45], [0.3, 0.1]].map(([in_, up]) => way(`below the hinge ${d} ${in_} ${up}`, s, [-1, 0, -in_], [-in_, up, -1], R, g.clone().add(V(0, d, -d * 0.45)))))
           : [way('in the fist', s, [-s, 0, 0], [0, 0, -1], R, g), way('in the fist, slanting', s, [-s, 0, 0], [0, 0.5, -0.9], R, g), way('in the fist, from behind', s, [-0.8 * s, 0, -0.6], [-0.6 * s, 0, -0.8], R, g)];
     } else if (key === 'pin') {
       // The ring (or the cord, or the lever) between his thumb and finger.
@@ -619,7 +624,7 @@ function fitWeapon(id) {
         J.hold = { index: 1, middle: 0.8, ring: 0.1, pinky: 0, thumb: 1, palm: 0 };
         J.reach = key === 'shell' ? 25 : 12;
         ways = key === 'gate'
-          ? [way('from behind', s, [-0.6, -0.4, -0.5], [-0.6, 0.1, -0.8], TIP, at), way('from behind, over it', s, [-0.2, -0.9, -0.4], [-0.5, -0.2, -0.8], TIP, at), way('from the right', s, [-0.5, 0, -0.8], [-0.9, 0.1, 0.1], TIP, at), way('from below', s, [-0.5, 0.1, -0.8], [-0.6, 0.7, -0.4], TIP, at)]
+          ? [way('from behind', s, [-0.6, -0.4, -0.5], [-0.6, 0.1, -0.8], TIP, at), way('from behind, over it', s, [-0.2, -0.9, -0.4], [-0.5, -0.2, -0.8], TIP, at), way('from the right', s, [-0.5, 0, -0.8], [-0.9, 0.1, 0.1], TIP, at), way('from below', s, [-0.5, 0.1, -0.8], [-0.6, 0.7, -0.4], TIP, at), way('over it, its end', s, [-0.2, -1, 0], [-0.4, -0.2, -0.9], TIP, at.clone().add(V(0, 0, 0.006))), way('from the right, its end', s, [-0.6, -0.8, 0], [-0.6, -0.4, -0.7], TIP, at.clone().add(V(0, 0, 0.006))), way('from the right, along', s, [-0.9, -0.3, 0], [-0.3, 0, -1], TIP, at.clone().add(V(0, 0, 0.006)))]
           : [way('over it', s, [-0.2 * s, -1, 0], [-0.4 * s, -0.2, -0.9], TIP, at), way('over it, across', s, [-0.1 * s, -1, 0], [-0.9 * s, -0.3, -0.3], TIP, at), way('from the right', s, [-0.6 * s, -0.8, 0], [-0.6 * s, -0.4, -0.7], TIP, at), way('from behind', s, [-0.3 * s, -0.7, -0.6], [-0.3 * s, -0.8, -0.5], TIP, at)];
       } else if (key === 'moon') {
         J.hold = { index: 1, middle: 1, ring: 0.4, pinky: 0, thumb: 1, palm: 0 };

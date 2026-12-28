@@ -119,3 +119,39 @@ test('the flash of another man\'s shot is at the muzzle that is drawn', () => {
   g.flashAt({}, new THREE.Vector3(0, 1.6, 0), new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -1));
   assert.ok(g.add.list.every((p) => p.y > 1), 'and no other man takes it');
 });
+
+test('his left sleeve is not wrung thin at the elbow', async () => {
+  const own = await ownArms();
+  const { BIND } = await import('../src/actors/soldierRig.js');
+  const b = BIND[B.handL].clone().sub(BIND[B.forearmL]).normalize();
+  for (const id of ['kar98k', 'thompson_m1a1', 'mg42']) {
+    own.play(id, () => {}, ['hold']);
+    const A = own.vm.fpArms.bones;
+    // How far the forearm is turned about its own length against the upper arm.
+    const q = A[B.upperArmL].quaternion.clone().invert().multiply(A[B.forearmL].quaternion);
+    const t = new THREE.Quaternion().setFromUnitVectors(b, b.clone().applyQuaternion(q)).invert().multiply(q);
+    const turn = Math.abs(2 * Math.atan2(t.x * b.x + t.y * b.y + t.z * b.z, t.w)) * DEG;
+    assert.ok(Math.min(turn, 360 - turn) < 50, `${id}: ${turn.toFixed(0)} degrees`);
+  }
+});
+
+test('a knife is held by its handle, which is right side out, below the guard', async () => {
+  const { WEAPONS } = await import('../src/weapons/defs.js');
+  const { buildGun } = await import('../src/weapons/models/index.js');
+  const { gunShape } = await import('../tools/gunShape.mjs');
+  const mats = new Proxy({}, { get: (t, k) => (t[k] ??= new THREE.MeshStandardMaterial()) });
+  for (const id of ['knife_m3', 'knife_nr40']) {
+    assert.ok(WEAPONS[id]);
+    const S = gunShape(buildGun(id, mats), [-0.1, -0.14, -0.17], [0.1, 0.16, 0.13], 0.002);
+    assert.ok(S.at(0, 0, 0) < -0.005, `${id}: the handle is hollow`);
+  }
+  const own = await ownArms();
+  const { fitOf, ROW_R } = await import('../src/actors/handFit.js');
+  for (const id of ['knife_m3', 'knife_nr40']) {
+    own.play(id, () => {}, ['hold']);
+    const A = own.vm.fpArms;
+    // (The thumb as it was fitted to it, not by an older hand's.)
+    const mid = fitOf(id).R.slice(3 * ROW_R + 3, 3 * ROW_R + 6);
+    [...A.rowR.slice(3, 6)].forEach((x, i) => assert.ok(Math.abs(x - mid[i]) < 0.15, `${id}: the thumb is bent ${x.toFixed(2)}, fitted ${mid[i].toFixed(2)}`));
+  }
+});

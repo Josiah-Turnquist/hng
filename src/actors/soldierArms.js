@@ -86,8 +86,6 @@ const THUMBS = {
   ppd40: { 0: [-0.2, -0.14, -0.07], 1: [-0.21, -0.14, 0.04], 2: [-0.23, -0.18, 0.15], 3: [-0.22, -0.2, 0.22] },
   ppsh41: { 0: [-0.2, -0.3, -0.17], 1: [-0.2, -0.16, -0.15], 2: [-0.21, -0.03, -0.08], 3: [-0.21, -0.03, -0.03] },
   svt40: { 1: [-0.1, -0.39, 0.05], 2: [-0.21, 0.05, 0.31], 3: [-0.2, -0.01, 0.35], 4: [-0.2, -0.44, 0.45] },
-  knife_m3: { 3: [0.34, -0.35, 0.76], 4: [0.34, -0.35, 0.72], 5: [0.34, -0.42, 0.85] },
-  knife_nr40: { 2: [0.3, -0.42, 0.87], 3: [0.29, -0.43, 0.87], 4: [0.33, -0.45, 0.87], 5: [0.34, -0.38, 0.81] },
   m1c_m81: 'm1_garand',
   m1c_m82: 'm1_garand',
   m2_carbine: 'm1_carbine',
@@ -127,6 +125,7 @@ export function weaponInfo(gun, kind, { fitted = true } = {}) {
     gripR: get('gripR', pistolLike ? [0, -0.05, 0.02] : [0, -0.045, 0.07]),
     gripL: get('gripL', null),
     shoulder: get('shoulder', null),
+    work: get('work', null), // (a kit's open top)
     muzzle: get('muzzle', [0, 0, kind === 'pistol' ? -0.12 : -0.8]),
     rearSight: get('rearSight', null),
     frontSight: get('frontSight', null),
@@ -1180,6 +1179,29 @@ export class SoldierArms {
     const q = this._workFrame().q;
     poleR.set(K.out, K.down + 0.25 * c, K.back).applyQuaternion(q);
     poleL.set(-0.75, -0.6, 0.25).applyQuaternion(q);
+  }
+  // At a kit: the right hand holds it out in front of him by its edge, its face
+  // up toward him, and the fingers of the left one are at its open top, as in
+  // his own view. (Wound round his arm like a bandage, the kit went through it.)
+  _kitHands(t, R, L, poleR, poleL) {
+    const { info } = this,
+      { prone, crouch } = this.anim.info,
+      F = this._workFrame(),
+      K = this._kit || (this._kit = new Xf()),
+      w = info.anchors.work;
+    const a = t * TAU * 5;
+    qAxis(K.q, AX, -0.75 + 0.35 * prone).premultiply(F.q);
+    // (Its top in the middle, before his chest.)
+    K.p.set(0, -0.1 + 0.12 * crouch + 0.05 * prone, -0.33 - 0.12 * prone).applyQuaternion(F.q).add(F.p).sub(_v.copy(w).applyQuaternion(K.q));
+    handFromGun(K, info.qHG, info.tHG, R);
+    // The other hand from the left and above, its fingertips over the edge.
+    const Y = _ra.set(0.75, -0.55, 0.05).normalize().negate(),
+      X = _rd.set(0.15, -0.3, -1); // (the back of it toward him)
+    X.addScaledVector(Y, -X.dot(Y)).normalize();
+    quatFromAxes(X, Y, _rh.crossVectors(X, Y), L.q).premultiply(K.q);
+    L.p.set(w.x + 0.012 * Math.cos(a), w.y - 0.01 + 0.01 * Math.sin(a), w.z + 0.01).addScaledVector(Y, 0.165).applyQuaternion(K.q).add(K.p);
+    poleR.set(0.7, -0.75, 0.3).applyQuaternion(F.q);
+    poleL.set(-0.75, -0.6, 0.25).applyQuaternion(F.q);
   }
   // Working at something in front of him: the left hand holds it, the right
   // hand turns and pushes, short strokes from the shoulder.
@@ -2889,7 +2911,8 @@ if (!drive) this._keepOff(G, e * (1 - anim.info.prone * (1 - info.far)), t < 0.0
       holder = e > 0.5 && !handheld ? 'sling' : 'right';
       handRT = this.handR;
       handLT = this.handL;
-      if (act === 'bandage') this._bandageHands(t, handRT, handLT, poleR, poleL);
+      if (info.meta.kind === 'kit' && !drive) this._kitHands(t, handRT, handLT, poleR, poleL);
+      else if (act === 'bandage') this._bandageHands(t, handRT, handLT, poleR, poleL);
       else if (drive) this._wheelHands(handRT, handLT, poleR, poleL);
       else this._useHands(t, handRT, handLT, poleR, poleL);
       this.steering = drive;

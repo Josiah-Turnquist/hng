@@ -40,6 +40,47 @@ test('killed while running: one gun, seen to fall when they do, and they fall on
   assert.equal(puppet.gunDropped, false);
 });
 
+test('killed while no word came: they fall on where they are seen, not dragged back', async () => {
+  const s = await scene();
+  const p = s.able.cli.online.puppets.get(s.baker.id),
+    go = s.boxes.get('A');
+  let kept = null;
+  s.boxes.set('A', (m) => (kept ? kept.push(m) : go(m)));
+  s.held = ['forward', 'sprint'];
+  s.run(1.2);
+  const vx = p.body.vx,
+    vz = p.body.vz,
+    going = Math.hypot(vx, vz);
+  assert.ok(going > 3, `running (${going.toFixed(1)} m/s)`);
+  kept = [];
+  s.run(0.02);
+  s.baker.die({ kind: 'bullet' });
+  s.run(0.38);
+  const late = kept;
+  kept = null;
+  late.forEach(go);
+  let fell = 0,
+    steps = 0,
+    back = 0,
+    x = 0,
+    z = 0;
+  s.run(0.6, () => {
+    // (The page draws every second step or so: still going a few steps on.)
+    if (!p.alive && steps < 5) fell = steps++ ? Math.min(fell, Math.hypot(p.body.vx, p.body.vz)) : Math.hypot(p.body.vx, p.body.vz);
+    if (!p.alive && steps > 1) back += Math.max(0, -((p.body.x - x) * vx + (p.body.z - z) * vz) / going);
+    x = p.body.x;
+    z = p.body.z;
+  });
+  assert.ok(fell > 0.8 * going, `falls on at ${fell.toFixed(1)} of ${going.toFixed(1)} m/s`);
+  assert.ok(back < 0.05, `dragged back ${(back * 100).toFixed(0)} cm`);
+  // (Back in, they are where the server has them.)
+  s.held = [];
+  s.put(s.baker, s.at.x, s.at.z);
+  s.run(0.8);
+  const off = Math.hypot(p.body.x - s.baker.body.x, p.body.z - s.baker.body.z);
+  assert.ok(p.alive && off < 0.03, `${(off * 100).toFixed(0)} cm off`);
+});
+
 test('a mouse thrown round is drawn as a turn, a common turn as it is', () => {
   const v = { stepY: 0, stepX: 0, stepZ: 0 },
     b = { x: 0, z: 0, yaw: 3 };

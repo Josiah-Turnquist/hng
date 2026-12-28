@@ -116,6 +116,8 @@ export function firstaid_us(b) {
     }
   }
   kitAnchors(b, { W, H, D });
+  // (Small: at its top edge the one hand would lie across the thumb of the other.)
+  b.anchor('work', 0.012 - W * 0.85, -H * 0.2, D * 0.5);
 }
 
 // Verbandpäckchen tin: a flat tinplate box in field grey with a hinged lid, a
@@ -138,6 +140,7 @@ export function firstaid_ge(b) {
   }
   redCross(b, { x: cx, y: 0.004, z: D / 2, r: 0.017 });
   kitAnchors(b, { W, H, D });
+  b.anchor('work', 0.012 - W * 0.85, -H * 0.15, D * 0.5); // (as the US pouch's)
 }
 
 // Soviet first aid sumka: a small khaki canvas pouch, the flap closed by a
