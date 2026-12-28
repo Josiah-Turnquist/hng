@@ -196,6 +196,7 @@ export class Mount {
     this.seat = s.seat;
     if (this.clear && v !== left) this.clear = null;
     if (moved && !this.clear) this._start(v, left), this._goesOn(v);
+    this._turnsAside(s, moved);
     const W = this.was;
     W.on = been; // (just come into sight, he was nowhere a frame ago)
     W.at.copy(this.m.root.position);
@@ -222,6 +223,26 @@ export class Mount {
       this.look += (look - this.look) * (1 - Math.exp(-5 * dt));
       if (!v && Math.abs(this.look) < 1e-3) this.look = 0;
     }
+  }
+
+  // The two of them stand up from a crash one behind the other, an arm's length apart,
+  // and he who sat behind had his long gun through the rider's back as he raised it.
+  // So he comes up turned a little to the side his gun points to, until he moves, looks
+  // round or aims. (Drawn only; not the player's own, who sees where he looks.)
+  _turnsAside(s, moved) {
+    const P = this.put,
+      T = this.tumble;
+    if (moved) P.keep = 0;
+    const fast = Math.hypot(s.body.vx, s.body.vz);
+    if (moved && T && !T.out && this.other?.seats[this.from.seat]?.style === 'pillion' && !s.isPlayer) {
+      P.keep = P.turn = TURNS_ASIDE;
+      P.faced = s.body.yaw;
+      P.slowest = fast;
+    }
+    if (!P.keep) return;
+    // (He still slides from the crash: off by himself he goes faster again.)
+    P.slowest = Math.min(P.slowest, fast);
+    if (fast > P.slowest + 0.4 || Math.abs(wrap(s.body.yaw - P.faced)) > 0.15 || s.aiming || s.view?.recoil > 0.1) P.keep = 0;
   }
 
   // A car that rolls over: the game keeps its men in their seats, whatever it does
@@ -296,6 +317,7 @@ export class Mount {
     F.at.copy(m.root.position);
     F.way.copy(m.root.quaternion);
     F.fresh = true;
+    this.lifts = null;
     (F.round = false), (F.by = ARMS.map(() => false));
     F.on = false;
     if (base) {
@@ -610,20 +632,26 @@ export class Mount {
       m.arms.holderOut = 'seat';
       const free = lies ? 0 : Math.min(1, 5 * (1 - k));
       m.arms.G.p.addScaledVector(F.aside, free);
-      // (Nor through his back or his head as he bends: moved off him, a little more or less each frame.)
-      if (!lies && F.over) {
-        const off = F.clear,
-          turn = _q3.copy(off).applyQuaternion(m.mp.q[B.chest]).multiplyScalar(0.8);
-        outOfHim(m.arms.info, m.gun, m.arms.G, m.mp, turn).clampLength(0, 0.15).applyQuaternion(_q.copy(m.mp.q[B.chest]).invert());
-        off.add(turn.sub(off).clampLength(0, OFF_FAST * this.was.dt));
-        m.arms.G.p.addScaledVector(_q3.copy(off).applyQuaternion(m.mp.q[B.chest]), Math.min(1, 5 * k, free));
-      }
+      if (F.cab && !lies) this._throughDoor(F, r ? 1 - u : u);
+      if (!lies && (F.over || F.cab)) this._offHim(F, Math.min(1, 5 * k, free));
       if (F.over?.roof && !lies) this._underRoof(m.arms, root, free);
       this._hands(pose, F, k, down);
       if (free) this._offArms(F.aside);
       if (down) _m.compose(root.position, root.quaternion, ONE).invert().multiply(lies).decompose(m.arms.G.p, m.arms.G.q, _p);
     }
     root.updateMatrixWorld(true);
+  }
+
+  // Nor does his gun go through his back or his head as he bends: it is moved off him,
+  // a little more or less each frame.
+  _offHim(F, all) {
+    const { arms, gun, mp } = this.m,
+      off = F.clear,
+      chest = mp.q[B.chest],
+      turn = _q3.copy(off).applyQuaternion(chest).multiplyScalar(0.8);
+    outOfHim(arms.info, gun, arms.G, mp, turn).clampLength(0, F.cab ? 0.35 : 0.15).applyQuaternion(_q.copy(chest).invert());
+    off.add(turn.sub(off).clampLength(0, OFF_FAST * this.was.dt));
+    arms.G.p.addScaledVector(_q3.copy(off).applyQuaternion(chest), all);
   }
 
   // Under the canvas of a car he keeps his gun below it: its upper end came out
@@ -639,6 +667,47 @@ export class Mount {
       up = Math.max(up, (_p2.y - CANVAS) * smooth(clamp01((0.8 - Math.abs(_p2.x)) / 0.15)) * smooth(clamp01((_p2.z + 0.6) / 0.25)));
     }
     if (up > 0) arms.G.p.addScaledVector(_p2.set(0, -up * free, 0).applyQuaternion(_q.copy(root.quaternion).invert().multiply(r.quaternion)), 1);
+  }
+
+  // Through the door of the lorry's cab his gun goes lengthwise, in front of him:
+  // it stood upright beside him, and went out through the door post and the roof.
+  // (o: how far out of it he is, 0 to 1.)
+  _throughDoor(F, o) {
+    const { arms, root } = this.m,
+      { G } = arms,
+      a = arms.info.anchors,
+      w = smooth(clamp01((o - 0.02) / 0.4)) * (1 - smooth(clamp01((o - 0.5) / 0.3)));
+    if (w <= 0) return;
+    root.updateMatrixWorld(true);
+    // (All of it as the cab has it.)
+    const car = this.other.model.root;
+    _m2.copy(car.matrixWorld).invert().multiply(root.matrixWorld);
+    const end = G.point(a.muzzle, _p).applyMatrix4(_m2),
+      butt = G.point(a.shoulder || a.gripR, _p2).applyMatrix4(_m2),
+      mid = _q3.copy(end).add(butt).multiplyScalar(0.5),
+      along = end.sub(butt).normalize();
+    // (The barrel first on the driver's side, the butt on the other: as he will hold it.)
+    _q.slerpQuaternions(NONE, _q2.setFromUnitVectors(along, _side.set(-1, 0.47, 0).normalize()), w);
+    const to = _goal.set(mid.x, 1.4, -0.7).sub(mid).multiplyScalar(w);
+    // (Back in his own space.)
+    _m2.invert();
+    _q4.setFromRotationMatrix(_m2);
+    mid.applyMatrix4(_m2);
+    to.applyQuaternion(_q4);
+    _q.premultiply(_q4).multiply(_q4.invert());
+    G.p.sub(mid).applyQuaternion(_q).add(mid).add(to);
+    G.q.premultiply(_q);
+    // (And no further off than the hand that keeps hold of it can reach.)
+    let most = 0.02;
+    _along.set(0, 0, 0);
+    for (const [arm, i] of HANDS) {
+      const H = F.held[i];
+      if (H.on + H.takes < 1.5) continue;
+      const far = _side.copy(H.on > H.takes ? H.was.p : H.to.p).applyQuaternion(G.q).add(G.p).sub(this.m.mp.p[arm]),
+        d = far.length();
+      if (d - WITHIN > most) (most = d - WITHIN), _along.copy(far).multiplyScalar(-most / d);
+    }
+    G.p.addScaledVector(_along, w);
   }
 
   // A machine gun's bipod, in a seat, on his back and on the way there: its legs
@@ -715,7 +784,8 @@ export class Mount {
         most = TURN_FAST * dt;
       if (Math.abs(by) > most) P.turn = wrap(P.turn - by + Math.sign(by) * most);
       const still = P.off.length() < 0.005 && P.go.length() < 0.1;
-      P.turn -= Math.sign(P.turn) * Math.min(Math.abs(P.turn), most, Math.abs(P.turn) * (1 - Math.exp(-12 * dt)) + 0.002);
+      const over = P.turn - (P.keep || 0);
+      P.turn -= Math.sign(over) * Math.min(Math.abs(over), most, Math.abs(over) * (1 - Math.exp(-12 * dt)) + 0.002);
       if (still) P.off.set(0, 0, 0), P.go.set(0, 0, 0);
       if (!(this.t < this.T) && !P.turn && still) P.on = false;
     }
@@ -1099,6 +1169,13 @@ export class Mount {
         const top = STEP_LOW + STEP_SILL * smooth(clamp01((1.2 - out) / 0.17));
         lift = Math.max(lift, Math.min(MOST_UP, top + r - _sp.y) * smooth(clamp01((STEP_UP - out) / (STEP_UP - 1.1))));
       }
+      // (As a foot is lifted: never at once.)
+      const H = ((this.lifts ??= [])[s > 0 ? 1 : 0] ??= { at: 0, go: 0 }),
+        dt = this.was.dt || 0,
+        c = H.go + LIFTS * (H.at - lift),
+        e = Math.exp(-LIFTS * dt);
+      H.go = (H.go - LIFTS * c * dt) * e;
+      H.at = lift = Math.max(0, lift + (H.at - lift + c * dt) * e);
       if ((lift *= stands) < 1e-3) continue;
       _sq.copy(mp.q[th + 2]);
       const goal = _sg.copy(mp.p[th + 2]).addScaledVector(up, lift),
@@ -1246,7 +1323,8 @@ const SOLE = [[0.1, 0.05, 0.045, 0.05], [0.104, 0.04, -0.165, 0.04]],
   STEP_LOW = 0.9,
   STEP_SILL = 0.095,
   MOST_UP = .5,
-  STEP_UP = 2.1;
+  STEP_UP = 2.1,
+  LIFTS = 60; // (1/s: how fast a foot follows)
 const _sm = new THREE.Matrix4(),
   [_sa, _sg, _sp, _sb] = [0, 0, 0, 0].map(() => new THREE.Vector3()),
   [_sq, _sr] = [0, 0].map(() => new THREE.Quaternion());
@@ -1263,6 +1341,8 @@ const OPEN = 0.3, // (s: how long he keeps the door open)
   CAB_AHEAD = -0.15; // (m)
 const CABIN = { roof: true, door: -0.49 }; // (killed there: where along it he falls out)
 const short = (a) => a && (a.shoulder || a.gripR).z - a.muzzle.z < 0.85;
+const WITHIN = 0.56; // (m, from his shoulder)
+const TURNS_ASIDE = 0.6; // (rad)
 const _q3 = new THREE.Vector3();
 const _qy = new THREE.Quaternion(),
   _ey = new THREE.Euler();

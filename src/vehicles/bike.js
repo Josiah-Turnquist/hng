@@ -2114,6 +2114,8 @@ export class Bike extends Vehicle {
         out.footR = foot(anchors.sideFootR || _v.set(...s.feet[1]), 1, P.footR);
       }
     }
+    // (Drawn aside from a wall, its people go with it.)
+    if (this.aside) for (const p of [out.hip, out.handL, out.handR, out.footL, out.footR]) p?.add(this.aside);
     return out;
   }
 
@@ -2285,33 +2287,56 @@ export class Bike extends Vehicle {
   // ------------------------------------------------------------------ the model
   // Lying by a wall it is drawn clear of it: what stops it are a few balls inside its
   // wheels and engine, so a tyre or a grip lay up to a hand's breadth in the wall.
-  // (Drawn only, and gently: where it lies in the game stays the same.)
+  // An outfit is drawn clear of it standing or driving too, its people with it
+  // (riderPose): at a slant its boat stood a hand's length in the wall.
+  // (Drawn only, and gently: where it is in the game stays the same: updateArmor.)
   _offWall(root, dt) {
     const d = this.def,
       rF = d.wheelRadiusF ?? d.wheelRadius,
       rR = d.wheelRadius,
       off = (this.aside ??= new THREE.Vector3()),
       want = _off.set(0, 0, 0);
-    if (this.fallen) {
+    if (this.rig) {
+      const sc = d.sidecar,
+        L = d.wheelbase / 2,
+        at = [[0, rF, -L - rF], [-0.5, 0.35, -0.37], [-0.42, 1, -0.42], [0.42, 1, -0.42], [0, 0.6, L + rR + 0.03], [0, 0.31, L + rR + 0.02], [sc.bodyX, 0.52, sc.nose], [sc.bodyX + 0.15, 0.6, sc.nose + 0.15], [sc.bodyX + 0.38, 0.4, 0.2], [sc.bodyX + 0.38, 0.35, sc.tail - 0.05], [sc.bodyX + 0.2, 0.55, sc.tail + 0.08]];
+      this._clear(root, at, want);
+    } else if (this.fallen) {
       const L = d.wheelbase / 2,
         k = Math.SQRT1_2;
       const at = [[0.36, 0.95, -0.3], [-0.36, 0.95, -0.3], [0.12, 0.75, L + 0.2], [-0.12, 0.75, L + 0.2]]; // (grips, rack)
       for (const [r, s] of [[rF, -1], [rR, 1]]) for (const [y, z] of [[0, 1], [k, k], [-k, k], [1, 0], [-1, 0]]) at.push([0, r + r * y, s * (L + r * z)]);
-      for (const [x, y, z] of at) {
-        const p = _v.set(x, y, z).applyMatrix4(root.matrixWorld).add(want);
-        for (const box of this.game.world.collision.query(p.x - 0.04, p.y - 0.04, p.z - 0.04, p.x + 0.04, p.y + 0.04, p.z + 0.04, _boxes, FLAG_SOLID)) {
-          if (box.owner?.isVehicle) continue;
-          const deep = sphereBox(p, 0.04, box, _n);
-          // (Not up off a kerb, nor through to the other side of a thin wall.)
-          if (deep > 0 && Math.abs(_n.y) < 0.5 && deep < 0.3) want.x += _n.x * deep, want.z += _n.z * deep;
-        }
-      }
-      if (want.length() > 0.25) want.setLength(0.25);
+      this._clear(root, at, want);
     }
     off.lerp(want, 1 - Math.exp(-14 * dt));
     root.position.add(off);
     root.updateMatrixWorld(true);
     if (!this.fallen && off.lengthSq() < 1e-6) this.aside = null;
+  }
+  // How far these points of it have to go to be out of the walls they are in (at most 25 cm).
+  _clear(root, at, want) {
+    for (const [x, y, z] of at) {
+      const p = _v.set(x, y, z).applyMatrix4(root.matrixWorld).add(want);
+      for (const box of this.game.world.collision.query(p.x - 0.04, p.y - 0.04, p.z - 0.04, p.x + 0.04, p.y + 0.04, p.z + 0.04, _boxes, FLAG_SOLID)) {
+        if (box.owner?.isVehicle) continue;
+        const deep = sphereBox(p, 0.04, box, _n);
+        // (Not up off a kerb, nor through to the other side of a thin wall.)
+        if (deep > 0 && Math.abs(_n.y) < 0.5 && deep < 0.3) want.x += _n.x * deep, want.z += _n.z * deep;
+      }
+    }
+    if (want.length() > 0.25) want.setLength(0.25);
+  }
+  // Is an outfit near anything it could stand in?
+  _byWall() {
+    const p = this.body.position;
+    for (const box of this.game.world.collision.query(p.x - 1.5, p.y - 0.1, p.z - 1.5, p.x + 1.5, p.y + 0.6, p.z + 1.5, _boxes, FLAG_SOLID)) if (!box.owner?.isVehicle) return true;
+    return false;
+  }
+  // (What stops a bullet is where the machine is in the game, not where it is drawn.)
+  updateArmor() {
+    super.updateArmor();
+    const by = this.aside;
+    if (by) for (const list of [this.plates, this.internals]) for (const pl of list || []) (pl.box.cx -= by.x), (pl.box.cz -= by.z);
   }
 
   syncModel(dt = 0) {
@@ -2346,7 +2371,7 @@ export class Bike extends Vehicle {
     // Parked: nothing moves (one last update after it settled).
     if (this.asleep && this._synced) return;
     const placed = super.syncModel();
-    if (placed && !this.rig && (this.fallen || this.aside)) this._offWall(root, dt);
+    if (placed && !this.game.headless && (this.aside || (this.rig ? this._byWall() : this.fallen))) this._offWall(root, dt);
     this._synced = !!this.asleep;
     const parts = this.model.parts || {};
     if (lod === 0) {

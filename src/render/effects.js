@@ -31,12 +31,15 @@ const QUALITY = {
 const PARTICLE_VERT = /* glsl */ `
 attribute vec3 iPos;
 attribute vec4 iColor;
-attribute vec4 iParams; // size, rotation, seed, age (0 new to 1 gone; below 0: a solid bit, not a puff)
+// size, rotation, seed, age (0 new to 1 gone; below 0: a solid bit, not a puff).
+// (The dust of a burst has its height over the ground in the seed's whole part: overGround.)
+attribute vec4 iParams;
 uniform float uAdditive;
 varying vec4 vColor;
 varying vec2 vUv;
 varying float vSeed;
 varying float vAge;
+varying float vOver; // how high this dot is over the ground, against what the puff fades over
 varying vec3 vWorld;
 varying float vViewZ;
 varying vec3 vRight;
@@ -63,6 +66,12 @@ void main() {
   vUp = -s * camR + c * camU;
   vBack = vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
   vWorld = iPos + (vRight * position.x + vUp * position.y) * size;
+  vOver = 9.0;
+  if (uAdditive < 0.5 && vSeed >= 1.0) {
+    float whole = floor(vSeed);
+    vSeed -= whole;
+    vOver = ((whole - 1.0) / 32.0 + vWorld.y - iPos.y) / min(0.28 * size, 0.75);
+  }
   gl_Position = projectionMatrix * mv;
 }`;
 
@@ -80,6 +89,7 @@ varying vec4 vColor;
 varying vec2 vUv;
 varying float vSeed;
 varying float vAge;
+varying float vOver; // how high this dot is over the ground, against what the puff fades over
 varying vec3 vWorld;
 varying float vViewZ;
 varying vec3 vRight;
@@ -125,6 +135,12 @@ void main() {
       noise = f1 * 0.35 + f2 * 0.4 + f3 * 0.25;
       float thin = mix(0.22, 0.7, vAge);
       a = body * smoothstep(thin, thin + 0.3, noise + body * 0.25) * smoothstep(1.0, 0.8, r);
+      // The dust of a burst thins out toward the ground, over a good part of its
+      // height and more in some places than in others. (Every puff of it stands
+      // upright through the same spot, so where they all met the ground there was
+      // one straight line. This only ever takes dust away: what stands in the
+      // cloud is hidden no more for it.)
+      if (vOver < 3.0) a *= smoothstep(0.0, 1.0, vOver - f1 * 0.9 + 0.1);
     }
     // Light the puff like a soft ball: sun from its side, sky from above; light
     // also comes through thin smoke when looking toward the sun.
@@ -292,6 +308,9 @@ const P = {
   column: { color: [0.16, 0.13, 0.1], alpha: 0.85, size: [0.8, 1.4], grow: 2.2, life: [2.5, 4.5], g: 0.02, drag: 1.2, rise: 0.3, wisp: true },
 };
 
+// A puff's seed with its height over the ground (m, in steps of 1/32) as the whole part.
+const overGround = (seed, up) => Math.floor(seed * 4095) / 4096 + 1 + Math.round(clamp(up, 0, 30) * 32);
+
 class ParticleLayer {
   constructor(additive) {
     const geo = new THREE.InstancedBufferGeometry();
@@ -386,7 +405,7 @@ class ParticleLayer {
       this.col[n * 4 + 3] = p.a * fade;
       this.par[n * 4] = p.size;
       this.par[n * 4 + 1] = p.rot;
-      this.par[n * 4 + 2] = p.seed;
+      this.par[n * 4 + 2] = p.floor === undefined ? p.seed : overGround(p.seed, p.y - p.floor);
       this.par[n * 4 + 3] = p.wisp ? t : -1;
       n++;
     }
@@ -429,7 +448,7 @@ export class Effects {
     this.lightIndex = 0;
   }
 
-  spawn(type, x, y, z, { count = 1, speed = 1, dir = null, spread = 1, scale = 1, ground = undefined, color = null } = {}) {
+  spawn(type, x, y, z, { count = 1, speed = 1, dir = null, spread = 1, scale = 1, ground = undefined, floor = undefined, color = null } = {}) {
     const p = P[type];
     if (!p) return;
     const layer = p.add ? this.add : this.alpha;
@@ -472,6 +491,8 @@ export class Effects {
         star: !!p.star,
         wisp: !!p.wisp,
         ground,
+        floor, // (the ground a puff thins out toward)
+        smoke: type === 'smoke',
       });
     }
   }
@@ -583,20 +604,33 @@ export class Effects {
     const gy = this.world.hf.getHeight(x, z);
     this.spawn('flash', x, y + 0.3, z, { count: 1, scale: size });
     this.spawn('fireball', x, y + 0.4, z, { count: Math.round(5 * size), spread: 1.2, speed: 2.5, scale: Math.sqrt(size) });
-    this.spawn('smoke', x, y + 0.5, z, { count: Math.round(8 * size), spread: 1.6, speed: 1.2, scale: size });
-    this.spawn('dust', x, y + 0.2, z, { count: Math.round(12 * size), dir: [0, 0.6, 0], spread: 3, speed: 2, scale: size * 1.5 });
+    this.spawn('smoke', x, y + 0.5, z, { count: Math.round(8 * size), spread: 1.6, speed: 1.2, scale: size, floor: gy });
+    this.spawn('dust', x, y + 0.2, z, { count: Math.round(12 * size), dir: [0, 0.6, 0], spread: 3, speed: 2, scale: size * 1.5, floor: gy });
     // The burst throws up a fountain of earth: fast, narrow jets up the middle,
     // slower and wider at the sides, so it rises as a column rather than a ball.
     const k = Math.sqrt(size);
     for (let i = 0; i < 4; i++) {
       const f = 0.35 + (0.65 * i) / 3;
-      this.spawn('column', x, y + 0.5, z, { count: Math.round(3 * size), dir: [0, 12 * k * f, 0], spread: 1.7 * (1.25 - f), speed: 1, scale: k * (1.3 - 0.45 * f) });
+      this.spawn('column', x, y + 0.5, z, { count: Math.round(3 * size), dir: [0, 12 * k * f, 0], spread: 1.7 * (1.25 - f), speed: 1, scale: k * (1.3 - 0.45 * f), floor: gy });
     }
     this.spawn('clods', x, y + 0.3, z, { count: Math.round(14 * size), dir: [0, 10 * k, 0], spread: 4, speed: 1.2, ground: gy, scale: k });
     this.spawn('debris', x, y + 0.2, z, { count: Math.round(30 * size), dir: [0, 6, 0], spread: 5, speed: 1.3, ground: gy });
     this.spawn('spark', x, y + 0.4, z, { count: Math.round(10 * size), dir: [0, 4, 0], spread: 6, speed: 1.5, ground: gy });
     // The flash of the burst: bright, but over in about a tenth of a second.
     this.flashLight(x, y + 1, z, 40 * size, 20 * size, 0.12);
+  }
+
+  // The grey smoke of the burst darkens where a wreck burns under it (color, by k),
+  // the less the further off: it stood out among the black as one pale puff.
+  soot(x, z, near, far, color, k) {
+    for (const p of this.alpha.list) {
+      if (!p.smoke) continue;
+      const by = k * clamp((far - Math.hypot(p.x - x, p.z - z)) / (far - near), 0, 1);
+      if (by <= 0) continue;
+      p.r += (Math.min(p.r, color[0]) - p.r) * by;
+      p.gc += (Math.min(p.gc, color[1]) - p.gc) * by;
+      p.b += (Math.min(p.b, color[2]) - p.b) * by;
+    }
   }
 
   flashLight(x, y, z, intensity, distance, time) {

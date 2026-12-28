@@ -23,6 +23,7 @@ const DUSTY = [0, 0.35, 0.85, 0, 0, 0.7, 0.05, 0, 1, 1, 0, 0.35];
 // The most puffs a second one machine raises, however fast it goes.
 const DUST_MOST = 17;
 const OILY = [0.03, 0.029, 0.027]; // (burning fuel, rubber and paint: black smoke)
+const SMOKED = [0.09, 0.087, 0.082];
 const MUDDY = new Set([3]);
 
 export function updateVehicleEffects(game, v, dt) {
@@ -116,6 +117,8 @@ export function updateVehicleEffects(game, v, dt) {
   if (v.fire > 0 || !v.alive) {
     const burning = v.fire > 0;
     v._fireAcc = (v._fireAcc || 0) + dt * (burning ? 10 : 2);
+    // (What hangs right over it from the burst darkens in its first moments.)
+    if (!v.alive && (v._sootT = (v._sootT || 0) + dt) < 1.5) fx.soot?.(b.position.x, b.position.z, 0.6, 2.2, SMOKED, 1 - Math.exp(-2 * dt));
     while (v._fireAcc > 1) {
       v._fireAcc -= 1;
       // (From the engine, where it began; from all over a wreck, half of the time.)

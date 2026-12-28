@@ -155,3 +155,21 @@ test('stone lying about is dirty and broken, and nothing is in the way of it', (
   for (const o of pale) assert.ok(o.color && Math.max(...o.color) < 0.65, 'not as pale as a clean wall');
   for (const o of made) assert.ok(o.broken > 0.2 && !o.col);
 });
+
+test('the dust of a burst knows the ground it thins out toward, and its smoke darkens over a burning wreck', async () => {
+  const { Effects } = await import('../src/render/effects.js');
+  const fx = Object.create(Effects.prototype);
+  Object.assign(fx, { world: { hf: { getHeight: () => 7 } }, q: { count: 1 }, alpha: { list: [] }, add: { list: [] }, lights: [] });
+  fx.explosion(0, 7.1, 0, 1.6);
+  const puffs = fx.alpha.list.filter((p) => p.wisp);
+  assert.ok(puffs.length > 10 && puffs.every((p) => p.floor === 7));
+  const smoke = puffs.filter((p) => p.smoke);
+  assert.ok(smoke.length && smoke.every((p) => p.r > 0.15));
+  smoke[0].x = 9;
+  const [far, dust] = [smoke[0].r, puffs.find((p) => !p.smoke)],
+    was = dust.r;
+  for (let i = 0; i < 90; i++) fx.soot(0, 0, 0.6, 2.2, [0.09, 0.087, 0.082], 1 - Math.exp(-2 / 60));
+  assert.ok(smoke[1].r < 0.12, 'over it: dark');
+  assert.equal(smoke[0].r, far, 'far off: as it was');
+  assert.equal(dust.r, was, 'dust stays dust');
+});
