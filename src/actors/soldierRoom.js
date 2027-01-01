@@ -90,13 +90,20 @@ export class Room {
 // his ribs, or a tube on his shoulder until the grip is by his chest.
 export const BACK = { rifle: 0.28, smg: 0.24, lmg: 0.24, launcher: 0.26, pistol: 0.18 };
 // Aiming, a stock goes on back under his arm, his hand past his ribs.
-const ARM = { rifle: 0.14, smg: 0.14, lmg: 0.14 };
+export const ARM = { rifle: 0.14, smg: 0.14, lmg: 0.14 };
+const SINK = 0.12; // m: how much lower it goes back there
 const SHIELD = 0.06; // (the shield of a Panzerschreck is in front of his face already)
 const CLEAR = 0.03, // m: the muzzle stays this far off
   LEAD = 0.2, // s: how long before he gets there he sees to it
   UP = 1.35, // rad: the steepest he carries it, up
   DOWN = 0.85, // and down
   DIP = 0.2; // and how far down he turns it from where he has it: with more to go it goes up
+// Aiming with no room to draw a long gun back level, he raises it, once and all
+// the way, and lowers it again only when there is clearly room for it.
+const WIDE = 0.07, // m: how far the widest part stands out from the barrel
+  RAISED = 0.95, // rad: how steeply at the least
+  SLACK = 0.1, // m: how much more room there must be before it comes down
+  STAY = 0.5; // s: and for how long
 const AHEAD = 0.08; // m: how far a gun with its magazine out to the left goes ahead, turned up
 // Where the gun goes besides, drawn all the way back (m: right, up): the butt of
 // one at the shoulder under his arm, a pistol to his chest, a tube off his head.
@@ -108,6 +115,7 @@ const _o = new THREE.Vector3(),
   _wd = new THREE.Vector3(),
   _c = new THREE.Vector3(),
   _n = new THREE.Vector3(),
+  _l = new THREE.Vector3(),
   _s = new THREE.Vector3(),
   _t = new THREE.Quaternion();
 
@@ -117,6 +125,11 @@ export class GunRoom {
     this.back = this.backV = 0; // m, m/s
     this.tilt = this.tiltV = 0; // rad (up over 0)
     this.way = 0; // 1 up, -1 down, while there is a wall
+    this.up = false; // raised while he aims (see RAISED),
+    this.steep = this.easy = 0; // how steeply (rad), and how long there has been room for it level (s)
+    this.level = false; // he fires, or has just now
+    this.over = false; // he can shoot over or past what the barrel meets,
+    this.sink = 1; // and then his gun does not go down to his side (0..1, see SINK)
     this.by = new THREE.Vector3(); // how far his gun was moved in all, not counting its turning
     this.dir = new THREE.Vector3(); // his gun's line last frame, in the world
     this.on = false;
@@ -132,6 +145,7 @@ export class GunRoom {
   }
   clear() {
     this.toBack = this.toTilt = this.wait = 0;
+    this.up = false;
     this.offTo.set(0, 0, 0);
     this.side.set(0, 0, 0, 0);
     this.back = this.backV = this.tilt = this.tiltV = this.way = 0;
@@ -141,10 +155,13 @@ export class GunRoom {
 
   // What the wall asks: how far back and how far up or down (toBack, toTilt).
   // True while his gun is being swung round.
-  _look(G, room, at, anchors, kind, chest, free, aim, k, speed, crouch, pushed, far, left) {
+  _look(G, room, at, anchors, kind, chest, free, aim, k, speed, crouch, pushed, far, left, level, eye, sm) {
     let back = 0,
       tilt = 0,
-      turns = false;
+      turns = false,
+      tight = false, // (no room to hold it level)
+      over = false; // (but he can shoot over or past it)
+    const long_ = !!ARM[kind] && aim > 0.5;
     const most = far > 0.5 ? SHIELD : left > 0.15 && kind === 'smg' && aim < 0.5 ? 0.1 : BACK[kind] + (ARM[kind] || 0) * aim;
     if (k > 0 && most) {
       // The line of the barrel, from beside him to the muzzle.
@@ -172,19 +189,42 @@ export class GunRoom {
       if (met) {
         // (Under his arm it is lower too, and so further into a slope.)
         const w = room.n,
-          lower = kind === 'launcher' ? 0 : (-ASIDE[kind][1] * aim * Math.max(0, w.y)) / Math.max(0.3, -_wd.dot(w));
+          lower = kind === 'launcher' || w.y <= 0 ? 0 : ((SINK - ASIDE[kind][1]) * aim * Math.max(0, w.y)) / Math.max(0.3, -_wd.dot(w));
         const need = long + CLEAR + lead + lower - room.t;
         back = Math.min(need, most) * k;
-        this.side.set(w.x, w.y, w.z, w.dot(_c.copy(_wo).addScaledVector(_wd, room.t)));
+        // (Level there is no room, and his own line of fire, from his eye, is
+        // blocked too: over low cover, out of a window and past a corner he
+        // shoots, so there it stays level.)
+        if (long_ && need > BACK[kind] - 0.1) {
+          const { t } = room,
+            { x, y, z } = w;
+          // (Where he aims, not where his gun points: that is still on its way there.)
+          const e = at.elements,
+            c = Math.cos(sm.pitch),
+            lx = -Math.sin(sm.yaw) * c,
+            lz = -Math.cos(sm.yaw) * c,
+            h = eye - (this.up ? 0.04 : 0);
+          (_l.x = e[0] * lx + e[8] * lz), (_l.y = Math.sin(sm.pitch)), (_l.z = e[2] * lx + e[10] * lz);
+          (_s.x = e[12]), (_s.y = e[13] + h), (_s.z = e[14]);
+          tight = room.along(_s, _l, long + CLEAR + lead);
+          room.t = t;
+          (w.x = x), (w.y = y), (w.z = z);
+          over = !tight;
+          tight = tight && need + (this.up ? SLACK : Math.max(0, pushed.dot(_d))) > most;
+          if (tight && !level && !this.up) (this.up = true), (this.steep = RAISED);
+        }
+        const S = this.side;
+        (S.x = w.x), (S.y = w.y), (S.z = w.z);
+        S.w = w.x * (_wo.x + _wd.x * room.t) + w.y * (_wo.y + _wd.y * room.t) + w.z * (_wo.z + _wd.z * room.t);
         // (What his body pushes it forward again counts: an MG 42 came back out
         // of his belly into the wall.)
-        if (free > 0 && need + Math.max(0, pushed.dot(_d)) > most * 0.6) {
+        if ((free > 0 || this.up) && need + Math.max(0, pushed.dot(_d)) > most * 0.6) {
           // The side of the wall in the model's space, and how far the place he
           // turns the gun about is from it.
           const e = at.elements;
           _n.set(e[0] * w.x + e[1] * w.y + e[2] * w.z, w.y, e[8] * w.x + e[9] * w.y + e[10] * w.z);
           G.point(anchors.gripR, _c).addScaledVector(_d, -back).add(pushed);
-          const reach = G.point(anchors.muzzle, _s).addScaledVector(_d, -back).sub(_c).dot(_d) + CLEAR;
+          const reach = long - back + (_o.x - _c.x) * _d.x + (_o.y - _c.y) * _d.y + (_o.z - _c.z) * _d.z + CLEAR; // (to the muzzle)
           _s.copy(_o).addScaledVector(_d, room.t);
           // (over 0: he is on this side of it. An MP 34 turned up goes ahead a little: below.)
           const off = -_s.sub(_c).dot(_n) - lead * 0.5 - (left > 0.15 ? AHEAD * Math.max(0, _n.z) : 0);
@@ -204,41 +244,66 @@ export class GunRoom {
           // (Down there are the ground and, crouched, his own knee.)
           // (And his left hand does not reach the front of a gun held steeply down.)
           const low = down > DIP || now - down <= -DOWN || _c.y - reach * Math.sin(Math.max(0, down - now)) < 0.12;
-          if (!this.way) this.way = low || up <= down + (crouch > 0.3 ? 0.5 : 0) ? 1 : -1;
-          tilt = (this.way > 0 ? up : -down) * free * k;
+          // (Raised it is as steep as it has to be, and no less again while he stays there.)
+          // (Bipod and barrel jacket are wider than the barrel; and where no
+          // steepness is enough he holds it closer to him.)
+          if (this.up) {
+            const least = Math.acos(Math.max(-1, Math.min(1, (off - WIDE) / (reach * R)))) - phi;
+            this.steep = Math.min(UP, Math.max(this.steep, least));
+            back += Math.min(0.12, Math.max(0, reach * R * Math.cos(this.steep + phi) - off + WIDE)) * k;
+          } else if (!this.way) this.way = low || up <= down + (crouch > 0.3 ? 0.5 : 0) ? 1 : -1;
+          if (!this.up) tilt = (this.way > 0 ? up : -down) * free * k;
         }
       }
-    } else this.on = false;
+      if (this.up) {
+        // (Down again once there has been room for a while, or he fires.)
+        this.easy = tight ? 0 : this.easy + this.since;
+        if (!long_ || level || this.easy > STAY) this.up = false;
+        else {
+          this.way = 1;
+          tilt = Math.max(0, this.steep - Math.asin(Math.max(-1, Math.min(1, _d.y)))) * k;
+        }
+      }
+    } else {
+      this.on = this.up = false;
+    }
     this.toBack = back;
     this.toTilt = tilt;
+    this.over = over;
     return turns;
   }
 
   // G: his gun as he would have it (model space), changed here. at: root of the
   // model in the world (only turned about the upright). free: 0 while he aims
   // or fires .. 1. aim: 0..1. k: how much of all this (0 for a man lying).
-  take(G, { room, at, anchors, kind, chest, free, aim, k, speed, dt, crouch, pushed, far, left }) {
+  // level: he fires or has just now. eye: how high over his feet (m),
+  // sm: how far up and to the left he aims (pitch, yaw). flat: filled in with his gun
+  // as it would be, were it not turned (null: nobody asks).
+  take(G, { room, at, anchors, kind, chest, free, aim, k, speed, dt, crouch, pushed, far, left, level, eye, sm, flat }) {
     this.since += dt;
     if (!room) {
       this.toBack = this.toTilt = this.wait = 0;
-      this.on = false;
-    } else if (--this.wait < 0 || Math.abs(free - this.free) > 0.2 || Math.abs(k - this.k) > 0.2) {
+      this.on = this.over = false;
+    } else if (--this.wait < 0 || Math.abs(free - this.free) > 0.2 || Math.abs(k - this.k) > 0.2 || level !== this.level) {
       // (Not every frame: every other one while he moves or turns, now and then
       // while he stands. In between his gun goes on to where that look sent it.)
-      const turns = this._look(G, room, at, anchors, kind, chest, free, aim, k, speed, crouch, pushed, far, left);
+      const turns = this._look(G, room, at, anchors, kind, chest, free, aim, k, speed, crouch, pushed, far, left, level, eye, sm);
       this.wait = turns || speed > 0.2 ? 1 : 3;
       this.since = 0;
       this.free = free;
+      this.level = level;
       this.k = k;
     }
     const back = this.toBack,
       tilt = this.toTilt;
     if (tilt === 0 && Math.abs(this.tilt) < 0.02) this.way = 0;
+    this.sink += ((this.over ? 0 : 1) - this.sink) * (this.back < 0.05 ? 1 : 1 - Math.exp(-8 * dt));
     // Eased: it gathers speed and loses it again, as an arm does.
     const go = (x, v, to, w) => v + (w * w * (to - x) - 2 * w * v) * dt;
     this.backV = go(this.back, this.backV, back, 18);
     this.back += this.backV * dt;
-    this.tiltV = go(this.tilt, this.tiltV, tilt, 12);
+    // (Down for a shot at once.)
+    this.tiltV = go(this.tilt, this.tiltV, tilt, level && tilt === 0 ? Math.min(30, 0.6 / dt) : 12);
     this.tilt += this.tiltV * dt;
     if (!room && back === 0 && tilt === 0 && Math.abs(this.back) < 5e-4 && Math.abs(this.tilt) < 1e-3) {
       this.clear();
@@ -261,12 +326,18 @@ export class GunRoom {
     if (far > 0.5 && this.tilt > 0.4) this.by.x += Math.min(0.08, 0.12 * (this.tilt - 0.4));
     // (And a gun with its magazine out to the left: ahead, or that is in his ribs.)
     if (left > 0.15 && this.tilt > 0.3) this.by.z -= Math.min(AHEAD, 0.1 * (this.tilt - 0.3));
+    // (Behind his ribs its butt goes on down to his side, or his elbow would be up beside his ear.)
+    if (ARM[kind]) this.by.y -= SINK * this.sink * aim * Math.min(1, Math.max(0, this.back - BACK[kind] + 0.1) / 0.24);
     G.p.add(this.by);
     if (this.tilt !== 0) {
       G.point(anchors.gripR, _c);
       _d.negate();
-      const flat = Math.hypot(_d.x, _d.z) || 1e-6;
-      _t.setFromAxisAngle(_s.set(-_d.z / flat, 0, _d.x / flat), this.tilt);
+      if (flat) {
+        flat.q.copy(G.q);
+        flat.p.copy(G.p).sub(this.by);
+      }
+      const l = Math.hypot(_d.x, _d.z) || 1e-6;
+      _t.setFromAxisAngle(_s.set(-_d.z / l, 0, _d.x / l), this.tilt);
       G.p.sub(_c).applyQuaternion(_t).add(_c);
       G.q.premultiply(_t);
     }

@@ -8,6 +8,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { checkAction, checkDeath, LET } from '../tools/action_check.mjs';
 import { man } from '../tools/pose_check.mjs';
+import * as THREE from 'three';
+import { B } from '../src/actors/soldierRig.js';
 
 // All the faults of a test added up (before this was looked after: 368 and 171).
 const SUMS = { load: 50, rest: 28 };
@@ -121,4 +123,37 @@ test('a reload broken off leaves the magazine in the gun', () => {
   go(60, (t) => ({ action: 'reload', actionT: 0.3 * t }));
   go(1, () => ({ alive: false, hitDir: { x: 0, z: 1 } }));
   assert.ok(mag.visible && mag.position.distanceTo(at) < 1e-6, 'or when he falls');
+});
+
+test('loading a Panzerschreck the left arm passes the edge of its shield, not through it', () => {
+  // (Up to 21 cm in from its edge before, in every picture of it.)
+  const M = manWith('panzerschreck'),
+    m = M.m,
+    { arms, mp } = m,
+    update = m.update;
+  const q = new THREE.Quaternion(),
+    v = new THREE.Vector3();
+  for (const stance of ['standing', 'crouched', 'lying']) {
+    let deep = 0,
+      seen = 0;
+    m.update = function (...a) {
+      const r = update.apply(this, a),
+        s = a.find((x) => x && x.actionT !== undefined);
+      if (s?.action === 'reload' && s.actionT > 0.2 && s.actionT < 0.8) {
+        seen++;
+        q.copy(arms.G.q).invert();
+        for (const [from, to, thick] of [[B.upperArmL, B.forearmL, 0.055], [B.forearmL, B.handL, 0.042]])
+          for (let i = 0; i <= 20; i++) {
+            v.lerpVectors(mp.p[from], mp.p[to], i / 20).sub(arms.G.p).applyQuaternion(q);
+            // (The shield: a plate 3 cm ahead of the grip, german.js.)
+            if (Math.abs(v.z + 0.03) < thick) deep = Math.max(deep, thick + Math.min(v.x + 0.29, 0.076 - v.x, v.y + 0.13, 0.3 - v.y));
+          }
+      }
+      return r;
+    };
+    checkAction('panzerschreck', 'reload', stance, { M, every: 3 });
+    m.update = update;
+    assert.ok(seen > 10, 'watched');
+    assert.ok(deep < 0.03, `${stance}: ${(deep * 100).toFixed(1)} cm of the arm in the shield`);
+  }
 });

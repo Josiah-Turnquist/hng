@@ -212,7 +212,9 @@ function fingerCost(f, [a1, a2], X, J) {
   const bent = J.fist ? 90 * over(J.fist - a1 - a2, 0) : 0;
   // (The first finger round a magazine with the others, not pointing up along it.)
   const point = J.round && f === 'index' ? 60 * over(J.round - a1 - a2, 0) : 0;
-  return point + bent + even + 6 * over(t.deep, 1.2) + w * (1.3 * near2(t.gap) + 1.5 * t.off) + 6 * claw * claw + (1 - w) * 25 * (a1 - 0.45) ** 2;
+  // (A finger with nothing to hold is half closed, not held out stiff.)
+  const easy = J.easy?.[f] ? 45 * over(J.easy[f] - a1 - a2, 0) : 0;
+  return easy + point + bent + even + 6 * over(t.deep, 1.2) + w * (1.3 * near2(t.gap) + 1.5 * t.off) + 6 * claw * claw + (1 - w) * 25 * (a1 - (J.easy?.[f] && J.knuckle ? 0.47 * J.easy[f] : 0.45)) ** 2;
 }
 function line(name, [R1, R2]) {
   const J = HAND_JOINTS[name];
@@ -245,7 +247,8 @@ function thumbCost(p, X, J, lines) {
   for (const a of L.slice(1)) for (const b of lines) apart = Math.min(apart, Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]));
   for (const [x, y, z] of L.slice(3)) if (z > -0.026 && y > -0.088) palm = Math.max(palm, x * mm + 22);
   const w = J.hold.thumb;
-  return (strict ? 60 * thumbIn(p) : 0) + 6 * over(t.deep, 1.2) + w * (1.2 * near2(t.gap) + 1.2 * t.off) + 4 * over(17, apart * mm) + 6 * over(palm, 0) + 8 * p[2] * p[2] + 4 * p[1] * p[1] + (1 - w) * 6 * (p[0] - 0.15) ** 2;
+  // (J.whole: how deep a thin thing may go into the thumb, seen from its other side.)
+  return (strict ? 60 * thumbIn(p) : 0) + (J.whole != null ? 60 * over(t.deep, J.whole) : 6 * over(t.deep, 1.2)) + w * (1.2 * near2(t.gap) + 1.2 * t.off) + 4 * over(17, apart * mm) + 6 * over(palm, 0) + 8 * p[2] * p[2] + 4 * p[1] * p[1] + (1 - w) * 6 * (p[0] - 0.15) ** 2;
 }
 
 // The hand taken as [shift x, y, z (mm), turned about x, y, z (rad)] from a way of holding.
@@ -598,7 +601,8 @@ function fitWeapon(id) {
     } else if (key === 'crane') {
       // The cylinder pushed out and in, from the left.
       part = 'cylinder';
-      J.hold = { index: 0.8, middle: 1, ring: 0.8, pinky: 0.4, thumb: 0.5, palm: 0.4 };
+      J.hold = { index: 0.8, middle: 1, ring: 0.3, pinky: 0, thumb: 0.5, palm: 0.4 };
+      J.easy = { index: 0.9, middle: 1.1, ring: 1.6, pinky: 1.8 };
       J.moves = [[0, 0, 0], CRANE.clone().multiplyScalar(0.5).toArray(), CRANE.toArray()];
       ways = [way('beside it', -1, [1, 0, 0], [0, 0.2, -1], CROOK, c), way('beside it, up', -1, [1, 0, 0], [0, 1, -0.4], CROOK, c), way('under it', -1, [0.6, 0.8, 0], [0.5, 0, -1], CROOK, c)];
     } else if (loose?.at[job]) {
@@ -623,11 +627,14 @@ function fitWeapon(id) {
       } else if (key.startsWith('round') || key === 'shell' || key === 'gate') {
         J.hold = { index: 1, middle: 0.8, ring: 0.1, pinky: 0, thumb: 1, palm: 0 };
         J.reach = key === 'shell' ? 25 : 12;
+        if (key === 'gate') (J.hold.middle = 0.3), (J.knuckle = true), (J.whole = 0.6), (J.easy = { index: 1.05, middle: 1.4, ring: 1.9, pinky: 2.1 });
         ways = key === 'gate'
           ? [way('from behind', s, [-0.6, -0.4, -0.5], [-0.6, 0.1, -0.8], TIP, at), way('from behind, over it', s, [-0.2, -0.9, -0.4], [-0.5, -0.2, -0.8], TIP, at), way('from the right', s, [-0.5, 0, -0.8], [-0.9, 0.1, 0.1], TIP, at), way('from below', s, [-0.5, 0.1, -0.8], [-0.6, 0.7, -0.4], TIP, at), way('over it, its end', s, [-0.2, -1, 0], [-0.4, -0.2, -0.9], TIP, at.clone().add(V(0, 0, 0.006))), way('from the right, its end', s, [-0.6, -0.8, 0], [-0.6, -0.4, -0.7], TIP, at.clone().add(V(0, 0, 0.006))), way('from the right, along', s, [-0.9, -0.3, 0], [-0.3, 0, -1], TIP, at.clone().add(V(0, 0, 0.006)))]
           : [way('over it', s, [-0.2 * s, -1, 0], [-0.4 * s, -0.2, -0.9], TIP, at), way('over it, across', s, [-0.1 * s, -1, 0], [-0.9 * s, -0.3, -0.3], TIP, at), way('from the right', s, [-0.6 * s, -0.8, 0], [-0.6 * s, -0.4, -0.7], TIP, at), way('from behind', s, [-0.3 * s, -0.7, -0.6], [-0.3 * s, -0.8, -0.5], TIP, at)];
       } else if (key === 'moon') {
-        J.hold = { index: 1, middle: 1, ring: 0.4, pinky: 0, thumb: 1, palm: 0 };
+        J.hold = { index: 1, middle: 0.5, ring: 0, pinky: 0, thumb: 1, palm: 0 };
+        J.knuckle = true;
+        J.easy = { index: 0.9, middle: 1.4, ring: 1.8, pinky: 2 };
         J.reach = 16;
         ways = [way('from behind', s, [0.6, -0.4, -0.5], [0.6, 0.1, -0.8], TIP, at), way('from behind, over it', s, [0.2, -0.9, -0.4], [0.5, -0.2, -0.8], TIP, at), way('from the left', s, [0.5, 0, -0.8], [0.9, 0.1, 0.1], TIP, at), way('from below', s, [0.5, 0.1, -0.8], [0.6, 0.7, -0.4], TIP, at)];
       } else if (key === 'rocket') {

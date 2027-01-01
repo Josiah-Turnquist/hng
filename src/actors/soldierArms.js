@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { FINGER_BONES, B, BIND, LEN, PALM_X, solveTwoBone, setModelRotation, quatFromAxes, poseHand, poseFitted, gripCenter } from './soldierRig.js';
 import { fitOf, rightRow, leftRow, ROW, ROW_R, ROW_L } from './handFit.js';
 import { loadOf, boltOf, loadHold, loadHand, loadParts, restParts, showLoose, hideLoose } from './soldierReload.js';
-import { GunRoom } from './soldierRoom.js';
+import { GunRoom, ARM } from './soldierRoom.js';
 import { clamp, lerp, smooth, ease, track, liftJoint, facing, AX, AY, AZ, qAxis, TAU, len2 } from './soldierAnim.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -791,6 +791,7 @@ const TIP = 1; // the way it goes: its top to his left, the magazine out to his 
 const CRAWL_REACH = 0.64; // from the left shoulder (before it goes forward with that arm) to the hand under the gun, crawling, at the most (m)
 const LIE_REACH = 0.43; // the same, lying down, so that elbow bends down to the ground (m)
 const KNEEL_REACH = 0.4; // from the left shoulder to the hand under the rifle, kneeling to shoot (m)
+const EYE = [1.64, 1.08]; // his eye in the game, standing and crouched (actors/body.js): what he can shoot over (m)
 const ELBOW_ON_KNEE = 0.08; // from that elbow's middle to the knee's, when one rests on the other (m)
 const HEEL_UP = 0.035; // the furthest his heel comes up for it (m)
 const SLIDE_PACE = 2.4; // how fast a hand slides along a gun (m/s)
@@ -829,17 +830,26 @@ function hasMoved(at, X, sh, pole, k) {
 export const BACK_CELL = 0.02,
   BACK_N = 48,
   BACK_LOW = 0.75;
-const SOFT = 0.03, // m: a sling is pressed flat against him by so much,
+const SOFT = 0.06, // m: a sling is pressed flat against them by so much,
+  SOFT_SEATED = 0.03, // or so much on a seat,
   GIVE = 0.008; // and so much of anything goes into his coat
-// How much further off his back a gun hangs for it to be on his pack and not in
-// it: G, the gun as it is slung, about the middle of his chest.
-function offBack(gun, G, back) {
+// How a gun lies on a soldier's back: how much further off it hangs than it is
+// slung (less when under 0; m) and how far it leans against them there (rad, its
+// muzzle toward them), so that it is on their pack or their coat, not in it, and
+// does not stand off it. G: the gun as it is slung, about the middle of the
+// chest; at: what it is slung and leans about.
+const LEANS = [-0.09, 0, 0.09, 0.18, 0.27, 0.36],
+  UPRIGHT = 1;
+function onBack(gun, G, at, back) {
   const v = new THREE.Vector3(),
     M = new THREE.Matrix4(),
-    at = new THREE.Matrix4().compose(G.p, G.q, new THREE.Vector3(1, 1, 1));
+    slung = new THREE.Matrix4().compose(G.p, G.q, new THREE.Vector3(1, 1, 1));
   const { sling } = gun.userData?.parts || {},
     chest = BIND[B.chest];
-  let most = 0;
+  const most = LEANS.map(() => -1),
+    gap = LEANS.map(() => 0),
+    seen = LEANS.map(() => 0);
+  let seat = 0;
   const walk = (o, soft) => {
     if (o.visible === false) return;
     soft ||= o === sling || /sling/i.test(o.name);
@@ -850,19 +860,36 @@ function offBack(gun, G, back) {
         q.updateMatrix();
         M.premultiply(q.matrix);
       }
-      M.premultiply(at);
+      M.premultiply(slung);
       for (let i = 0; i < P.count; i++) {
-        v.fromBufferAttribute(P, i).applyMatrix4(M).add(chest);
-        const x = Math.round(v.x / BACK_CELL + BACK_N / 2),
-          y = Math.round((v.y - BACK_LOW) / BACK_CELL);
-        if (x < 0 || y < 0 || x >= BACK_N || y >= BACK_N) continue;
-        most = Math.max(most, back[y * BACK_N + x] - v.z - (soft ? SOFT : GIVE));
+        v.fromBufferAttribute(P, i).applyMatrix4(M);
+        const x = Math.round((v.x + chest.x) / BACK_CELL + BACK_N / 2);
+        if (x < 0 || x >= BACK_N) continue;
+        for (let k = 0; k < LEANS.length; k++) {
+          const c = Math.cos(LEANS[k]),
+            n = Math.sin(LEANS[k]),
+            up = v.y - at.y,
+            off = v.z - at.z;
+          const y = Math.round((at.y + up * c + off * n + chest.y - BACK_LOW) / BACK_CELL);
+          if (y < 0 || y >= BACK_N) continue;
+          const b = back[y * BACK_N + x],
+            z = at.z + off * c - up * n + chest.z;
+          most[k] = Math.max(most[k], b - z - (soft ? SOFT : GIVE));
+          if (k === UPRIGHT) seat = Math.max(seat, b - z - (soft ? SOFT_SEATED : GIVE));
+          if (soft || b < -1) continue;
+          gap[k] += z - b;
+          seen[k]++;
+        }
       }
     }
     for (const c of o.children) walk(c, soft);
   };
   walk(gun, false);
-  return Math.min(most, 0.12);
+  // (The way it hangs nearest to them, all along it.)
+  let best = UPRIGHT;
+  const far = (k) => most[k] + gap[k] / (seen[k] || 1);
+  for (let k = 0; k < LEANS.length; k++) if (far(k) < far(best) - 0.002) best = k;
+  return { off: clamp(most[best], -0.08, 0.12), lean: LEANS[best], seat: Math.min(seat, 0.12) };
 }
 
 export class SoldierArms {
@@ -897,6 +924,9 @@ export class SoldierArms {
     this.besideN = null; // (when the left elbow's way round a magazine is next worked out)
     this.beside = this.besideTo = 0; // and that (rad)
     this.hot = 0; // just fired: the gun kept up at the hip
+    this.held = 0; // how far his arms aim, 0..1 (sm.aim, but for a gun raised at a wall)
+    this._levelG = new Xf(); // (at a wall: as it would be level. Made here, for every soldier alike.)
+    this.levelT = 0; // and level at a wall, for how long yet (s)
     this.trail = 0; // sprinting with the rifle in one hand
     this.frame = 0;
     this.wrapK = [0, 0]; // see applyFingers
@@ -1262,6 +1292,7 @@ export class SoldierArms {
     if (wade || this.deep) ease(this, this.v, 'deep', up * clamp(s.water - 0.9, 0, 0.32), 4, dt);
     ease(this, this.v, 'port', up * Math.max(wade, (1 - anim.info.crouch) * Math.max(g ? g.run : 0, sm.sprint) * sm.moving), 5.5, dt);
     this.hotT = s.recoil > 0.3 ? 1.5 : Math.max(0, (this.hotT || 0) - dt);
+    this.levelT = this.hotT > 1.45 ? 1.5 : Math.max(0, (this.levelT || 0) - (s.action === 'bolt' || s.action === 'reload' ? 0 : dt));
     this.hot += ((this.hotT > 0 ? 1 : 0) - this.hot) * (1 - Math.exp(-(this.hotT > 0 ? 20 : 4) * dt));
     this.easy = (sm.relax || 0) * up * (1 - wade);
     // (He looks down at a reload or a bandage, and up again before it is done.)
@@ -1729,7 +1760,13 @@ export class SoldierArms {
     o.kind = info.kind;
     o.chest = anim.mp.p[B.chest];
     o.aim = aim;
-    o.free = act === 'bolt' || this.hotT > 1.2 ? 0 : 1 - aim; // (hotT: 1.5 s from his last shot)
+    // (Once he fires his gun stays level until he has stopped for good: from his
+    // last shot, not counting the time he works the bolt or loads.)
+    o.level = this.levelT > 0;
+    o.free = act === 'bolt' || o.level ? 0 : 1 - aim;
+    o.eye = lerp(EYE[0], EYE[1], crouch);
+    o.sm = anim.sm;
+    o.flat = aim > 0 && ARM[info.kind] ? this._levelG : null;
     o.k = prone > 0 ? (1 - smooth(0, 0.5, prone)) * (1 - seated) : 1 - seated;
     o.speed = anim.sm.speed;
     o.dt = this.dt;
@@ -1787,7 +1824,8 @@ export class SoldierArms {
       y = side.y,
       z = e[8] * side.x + e[9] * side.y + e[10] * side.z,
       w = side.w - (e[12] * side.x + e[13] * side.y + e[14] * side.z);
-    const chest = this.anim.mp.p[B.chest];
+    const chest = this.anim.mp.p[B.chest],
+      clear = this.atWall?.up ? 0.03 : 0.01;
     let most = 0;
     for (; most < FOLDED; most += 0.1) {
       _bq.copy(q).multiply(foot.rest).multiply(qAxis(_q, AX, a - most));
@@ -1796,7 +1834,7 @@ export class SoldierArms {
         const v = _v3.copy(end).applyQuaternion(_bq).add(at);
         // (Those of a PTRD are close to him: no further than his chest.)
         if (v.distanceToSquared(chest) < 0.08) return Math.max(0, most - 0.1);
-        if (v.x * x + v.y * y + v.z * z < w + 0.01) in_ = true;
+        if (v.x * x + v.y * y + v.z * z < w + clear) in_ = true;
       }
       if (!in_) break;
     }
@@ -2024,9 +2062,9 @@ export class SoldierArms {
       _v.copy(t).sub(mp.p[sh + 1]).applyQuaternion(_q.copy(mp.q[B.chest]).invert());
       // (Kneeling to shoot, the left shoulder hangs, that elbow on the knee.)
       const { sm, info } = this.anim;
-      const kn = side < 0 ? sm.aim * (info.kneel || 0) * (this.anim.elbowRest || 0) : 0;
+      const kn = side < 0 ? this.held * (info.kneel || 0) * (this.anim.elbowRest || 0) : 0;
       const e = clamp(_v.y * 0.9 + 0.08, 0, 0.32 + (side < 0 ? 0.3 * info.prone : 0)) - 0.32 * kn;
-      const p = clamp(-_v.z * 0.35, -0.05, 0.22) + 0.2 * kn - (side > 0 ? 0.12 * sm.aim : 0);
+      const p = clamp(-_v.z * 0.35, -0.05, 0.22) + 0.2 * kn - (side > 0 ? 0.12 * this.held : 0);
       pose.q[sh].setFromAxisAngle(AZ, side * e).multiply(qAxis(_q, AY, side * p));
     }
     mp.fk(pose, B.shoulderL, B.handR);
@@ -2109,11 +2147,11 @@ export class SoldierArms {
   _bestGrip(G, H0, pole, out) {
     const mp = this.anim.mp;
     const sh = mp.p[B.upperArmR];
-    if (!hasMoved(this._gripAt, H0, sh, pole, this.anim.sm.aim)) return out;
+    const aim = this.held;
+    if (!hasMoved(this._gripAt, H0, sh, pole, aim)) return out;
     const l1 = LEN.upperArm,
       l2 = LEN.forearm;
     const fore = FORE_R;
-    const aim = this.anim.sm.aim;
     // Where the elbow is for each swing (the wrist taken where the unturned hand puts it).
     const u = _gu.copy(H0.p).sub(sh);
     let dist = u.length();
@@ -2190,7 +2228,8 @@ export class SoldierArms {
           const x = w.x - e.x,
             y = w.y - e.y,
             z = w.z - e.z;
-          let c = c0 + Math.acos(clamp((x * f.x + y * f.y + z * f.z) / (Math.sqrt(x * x + y * y + z * z) || 1), -1, 1));
+          const line = (x * f.x + y * f.y + z * f.z) / (Math.sqrt(x * x + y * y + z * z) || 1);
+          let c = c0 + Math.acos(line < -1 ? -1 : line > 1 ? 1 : line);
           if (S.in < 0 && c < bc) c += S.in = (1 - aim) * this._armIn(sh, e, H0.p);
           if (stock && c < bc) c += 60 * Math.max(0, beside - apart(e, w, a0, a1));
           if (c < bc) {
@@ -2427,7 +2466,7 @@ export class SoldierArms {
       f = side > 0 ? B.forearmR : B.forearmL;
     // (Aiming, or with a Panzerschreck on his shoulder, the shooting hand stays as
     // it is fitted, that finger on the trigger.)
-    const aim = side > 0 ? Math.max(this.anim.sm.aim, clamp(this.info.far || 0, 0, 1)) : 0;
+    const aim = side > 0 ? Math.max(this.held, clamp(this.info.far || 0, 0, 1)) : 0;
     const e = this.easeK[handOf(side)];
     const kept = e.n === this.frame - 1 || e.n < 0;
     if (!kept) e.q.identity();
@@ -2744,6 +2783,8 @@ export class SoldierArms {
     const G = this._gunPose(s, this.Gt);
     const wall = this.room || this.atWall; // (there is one near him, or was a moment ago)
     if (wall && act !== 'reload' && act !== 'bolt') this._offWall(G, act);
+    // (How far his arms aim: not with the gun raised at a wall.)
+    this.held = anim.sm.aim * (this.atWall?.tilt > 0 && ARM[info.kind] ? 1 - smooth(0.05, 0.7, this.atWall.tilt) : 1);
     let holder = 'right';
     // (How near a hand at work is to the gun it leaves or comes back to: there it is on it, however near his body.)
     this.homing = act === 'throw' ? smooth(0.86, 1, t) : act === 'reload' ? Math.max(smooth(0.88, 1, t), 1 - smooth(0, 0.08, t)) : 0;
@@ -2754,7 +2795,7 @@ export class SoldierArms {
     const an = info.anchors;
     const poleR = this.poleR || (this.poleR = new THREE.Vector3()),
       poleL = this.poleL || (this.poleL = new THREE.Vector3());
-    this._poles(anim.sm.aim, poleR, poleL);
+    this._poles(this.held, poleR, poleL);
     const restR = (this._restR || (this._restR = new THREE.Vector3())).copy(poleR),
       restL = (this._restL || (this._restL = new THREE.Vector3())).copy(poleL);
     this.gunVisible = true;
@@ -2885,7 +2926,7 @@ export class SoldierArms {
       // Sling the weapon over the back; both hands work in front. A kit or
       // tool (meta.handheld) is what they work with: it stays in the hand.
       const handheld = !!info.meta.handheld;
-      const S = this._sling(this.tmp3 || (this.tmp3 = new Xf()));
+      const S = this._sling(this.tmp3 || (this.tmp3 = new Xf()), anim.info.seated > 0.5);
       const drive = act === 'use' && anim.info.seated > 0.5;
       const e = drive ? 1 : env(t, 0.15, 0.85);
       if (!handheld) {
@@ -3141,16 +3182,18 @@ if (!drive) this._keepOff(G, e * (1 - anim.info.prone * (1 - info.far)), t < 0.0
     if (info.shouldered && (holder === 'right' || holder === 'left')) {
       const rs = an.rearSight,
         fs = an.frontSight;
+      // (Raised at a wall, he looks where he would along it level.)
+      const S = this.atWall?.tilt > 0 && anim.sm.aim > 0 && ARM[info.kind] ? this._levelG : this.G;
       if (rs && fs) {
-        this.G.point(rs, this.sight.p);
-        this.G.point(fs, _v).sub(this.sight.p).normalize();
+        S.point(rs, this.sight.p);
+        S.point(fs, _v).sub(this.sight.p).normalize();
         this.sight.d.copy(_v);
       } else {
-        this.G.point(V(0, 0.03, 0), this.sight.p);
-        this.sight.d.set(0, 0, -1).applyQuaternion(this.G.q);
+        S.point(V(0, 0.03, 0), this.sight.p);
+        this.sight.d.set(0, 0, -1).applyQuaternion(S.q);
       }
       // (Drawn back from a wall it is no longer at his eye, which stays where it was.)
-      if (this.atWall) this.sight.p.sub(this.atWall.by);
+      if (this.atWall && S === this.G) this.sight.p.sub(this.atWall.by);
       // (Resting on the ground it points higher than he looks: his eye is where it would be.)
       const R = this.rest;
       if (R?.a > 0) {
@@ -3178,7 +3221,8 @@ if (!drive) this._keepOff(G, e * (1 - anim.info.prone * (1 - info.far)), t < 0.0
 
   // The weapon slung on the back: muzzle up over the right shoulder, sights
   // facing back.
-  _sling(S) {
+  // (seated: on a seat, where it is upright, with room for the sling.)
+  _sling(S, seated = false) {
     const an = this.info.anchors;
     const m = _v.set(0.38, 0.92, 0.1).normalize();
     const yg = _v3.set(0, 0, 1);
@@ -3192,10 +3236,12 @@ if (!drive) this._keepOff(G, e * (1 - anim.info.prone * (1 - info.far)), t < 0.0
       this.slungOn = back;
       this.slungOf = this.info;
       S.placeAnchor(an.trigger, _v.set(0.03, -0.02, 0.2));
-      this.offPack = offBack(this.info.gun.root || this.info.gun, S, back);
+      this.onPack = onBack(this.info.gun.root || this.info.gun, S, _v.set(0.03, -0.02, 0.2), back);
     }
+    const P = this.onPack;
+    if (P?.lean && !seated) S.q.premultiply(qAxis(_q, AX, -P.lean));
     S.q.premultiply(this.anim.mp.q[B.chest]);
-    S.placeAnchor(an.trigger, this.cp(0.03, -0.02, 0.2 + (this.offPack || 0), _v));
+    S.placeAnchor(an.trigger, this.cp(0.03, -0.02, 0.2 + (P ? (seated ? P.seat : P.off) : 0), _v));
     const prone = this.anim.info.prone;
     if (prone > 0.01) {
       // Lying down he lays it on the ground beside him instead, on its side.
@@ -3240,7 +3286,7 @@ if (!drive) this._keepOff(G, e * (1 - anim.info.prone * (1 - info.far)), t < 0.0
     const rBar = mg ? 0.016 : 0.012;
     if (info) {
       this.gunVisible = true;
-      this._sling(this.G);
+      this._sling(this.G, true);
       this.holderOut = 'sling';
       restParts(info);
       this._bolt(0, 0);

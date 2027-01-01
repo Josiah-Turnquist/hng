@@ -414,6 +414,9 @@ const WOOD = {
 
 // How bright the steel of the player's own gun gets (GUN_SHEEN).
 const SHEEN = { steel: 0.065, bright: 0.32, paint: 0.6 };
+// And a tool's in another soldier's hand: its broad flat faces threw the whole
+// sun back at once and turned pure white. (A gun has few flat faces that size.)
+const TOOL = { toolSteel: 0.22, toolBright: 0.5 };
 
 // Average linear colors for the flat-colored far LOD (one vertex-colored material).
 const LOW = {
@@ -421,6 +424,8 @@ const LOW = {
   parkerized: [0.035, 0.038, 0.033],
   phosphate: [0.028, 0.029, 0.03],
   steelBright: [0.3, 0.3, 0.3],
+  toolSteel: [0.022, 0.024, 0.03],
+  toolBright: [0.3, 0.3, 0.3],
   steelDark: [0.018, 0.019, 0.022],
   walnut: [0.08, 0.03, 0.012],
   beech: [0.1, 0.032, 0.012],
@@ -496,6 +501,8 @@ export function makeGunMaterials(textures, { size = 512, firstPerson = false } =
     parkerized: steel('gunParkerized'),
     phosphate: steel('gunPhosphate'),
     steelBright: steel('gunBright'),
+    toolSteel: steel('gunBlued'),
+    toolBright: steel('gunBright'),
     walnut: wood('gunWalnut', 'walnut'),
     beech: wood('gunBeech', 'beech'),
     birch: wood('gunBirch', 'birch'),
@@ -560,9 +567,10 @@ export function makeGunMaterials(textures, { size = 512, firstPerson = false } =
       m.defines.GUN_ENV = ['vec2(1.2, 1.2)', 'vec2(1.3, 1.15)', 'vec2(1.35, 1.2)'][m.defines.GUN_KIND];
       m.defines.GUN_GROUND = '0.3';
       m.defines.GUN_FLAT = ['0.3', '0.6', '0.4'][m.defines.GUN_KIND];
-      const top = k === 'steelBright' ? SHEEN.bright : m.defines.GUN_KIND === 0 ? SHEEN.steel : m.defines.GUN_KIND === 1 ? SHEEN.paint : 0;
+      const top = k === 'steelBright' || k === 'toolBright' ? SHEEN.bright : m.defines.GUN_KIND === 0 ? SHEEN.steel : m.defines.GUN_KIND === 1 ? SHEEN.paint : 0;
       if (top) m.defines.GUN_SHEEN = `${top}`;
     }
+    if (!fp && TOOL[k]) m.defines.GUN_SHEEN = `${TOOL[k]}`;
     if (m.userData.texWorld === undefined) m.userData.texWorld = 0.3;
     m.userData.lowColor = LOW[k] || LOW[m.userData.perforated ? 'steel' : 'black'] || [0.05, 0.05, 0.05];
     m.name = `gun:${k}`;

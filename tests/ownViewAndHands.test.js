@@ -10,6 +10,8 @@ import { B } from '../src/actors/soldierRig.js';
 import { coverTurn } from '../src/actors/soldierReload.js';
 import { carried } from '../src/game/soldierView.js';
 import { Effects } from '../src/render/effects.js';
+import { HOLDS_FP } from '../src/actors/handHoldsFP.js';
+import { ROW, decode } from '../src/actors/handFit.js';
 import { makeGunMaterials } from '../src/weapons/models/materials.js';
 
 const DEG = 180 / Math.PI;
@@ -154,4 +156,51 @@ test('a knife is held by its handle, which is right side out, below the guard', 
     const mid = fitOf(id).R.slice(3 * ROW_R + 3, 3 * ROW_R + 6);
     [...A.rowR.slice(3, 6)].forEach((x, i) => assert.ok(Math.abs(x - mid[i]) < 0.15, `${id}: the thumb is bent ${x.toFixed(2)}, fitted ${mid[i].toFixed(2)}`));
   }
+});
+
+test('loading a revolver, the fingers that hold nothing are half closed, not spread stiff', () => {
+  for (const [gun, job] of [['m1917_revolver', 'crane'], ['m1917_revolver', 'moon'], ['nagant_m1895', 'gate']]) {
+    const row = decode(HOLDS_FP[gun][job][3]);
+    for (const f of ['ring', 'pinky']) {
+      const bend = (row[ROW[f]] + row[ROW[f] + 1]) * DEG;
+      assert.ok(bend > 80, `${gun}, ${job}: the ${f} finger is bent ${bend.toFixed(0)} degrees`);
+    }
+  }
+});
+
+test("a wrench in another soldier's hand does not flash white in the sun", async () => {
+  await ownArms(); // (a stand-in for the page, as above)
+  const mats = makeGunMaterials({ get: () => ({ map: null, normalMap: null, ormMap: null, world: 1 }) });
+  for (const k of ['toolSteel', 'toolBright']) assert.ok(+mats[k]?.defines.GUN_SHEEN <= 0.5, `${k}: ${mats[k]?.defines.GUN_SHEEN}`);
+});
+
+test('a rifle slung on the back lies against it, not a hand off it', () => {
+  // (26 cm behind the middle of the chest at the shoulder before; its muzzle
+  // stood away from them.)
+  const { m } = man('m1_garand', 0, { surface: false });
+  for (let i = 0; i < 90; i++) m.update(1 / 60, { ...STATES.stand, action: 'bandage', actionT: 0.5 });
+  const { arms, mp } = m;
+  arms._sling(arms.G);
+  const q = mp.q[B.chest].clone().invert(),
+    { trigger } = arms.info.anchors;
+  const off = arms.G.point(new THREE.Vector3(0, 0, trigger.z - 0.28), new THREE.Vector3()).sub(mp.p[B.chest]).applyQuaternion(q).z;
+  assert.ok(off > 0.08 && off < 0.2, `${(off * 100).toFixed(1)} cm behind the middle of the chest`);
+});
+
+test('firing right at a wall, the elbow of the shooting arm hangs below the shoulder', async () => {
+  // (It stood out sideways, up to 6 cm higher than the shoulder, like a sleeve cut off beside the ear.)
+  const { man } = await import('../tools/pose_check.mjs');
+  const { Box } = await import('../src/physics/collision.js');
+  const { Room } = await import('../src/actors/soldierRoom.js');
+  const { B: bones } = await import('../src/actors/soldierRig.js');
+  const wall = new Box(0, 1.5, -0.95, 3, 1.5, 0.5);
+  for (const gun of ['m1_garand', 'kar98k', 'svt40', 'ppsh41', 'bar_m1918a2', 'mg42'])
+    for (const stance of [0, 1]) {
+      const { m } = man(gun, 0, { surface: false });
+      m.setRoom(new Room((a, b, c, d, e, f, list) => void ((list.length = 0), list.push(wall))));
+      const state = { stance, stanceBlend: stance, speed: 0, localVelX: 0, localVelZ: 0, onGround: true, yaw: 0, aimPitch: 0, aimYawOffset: 0, aiming: true, recoil: 0, action: null, actionT: 0, alive: true };
+      for (let i = 0; i < 210; i++) m.update(1 / 60, { ...state, recoil: i > 140 && i < 147 ? 1 : 0 });
+      const up = m.mp.p[bones.forearmR].y - m.mp.p[bones.upperArmR].y;
+      assert.ok(up < -0.04, `${gun} ${stance ? 'crouched' : 'standing'}: elbow ${(up * 100).toFixed(1)} cm over the shoulder`);
+    }
 });

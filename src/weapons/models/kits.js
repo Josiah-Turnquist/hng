@@ -260,7 +260,7 @@ export function wrench(b) {
     [-0.005, -0.016],
     [-0.027, -0.016],
   ].map(([s, h]) => H(s, h));
-  b.extrude({ points: headPts, holes: b.detail(1) ? [win] : [], width: 0.016, mat: 'steel', bevel: 0.0018 });
+  b.extrude({ points: headPts, holes: b.detail(1) ? [win] : [], width: 0.016, mat: 'toolSteel', bevel: 0.0018 });
   // Handle: a little wider toward the end, rounded, with its hanging hole.
   const end = -0.046;
   const handle = [[0.0102, neck + 0.004], [0.0118, end + 0.012]];
@@ -271,7 +271,7 @@ export function wrench(b) {
   handle.push([-0.0118, end + 0.012], [-0.0102, neck + 0.004]);
   const hole = [];
   for (let k = 0; k < 12; k++) hole.push([Math.cos((k / 12) * 2 * PI) * 0.004, end + 0.012 + Math.sin((k / 12) * 2 * PI) * 0.004]);
-  b.extrude({ points: handle, holes: b.detail(1) ? [hole] : [], width: 0.009, mat: 'steel', bevel: 0.0015 });
+  b.extrude({ points: handle, holes: b.detail(1) ? [hole] : [], width: 0.009, mat: 'toolSteel', bevel: 0.0015 });
   // The sliding jaw (a part of its own), its rack running down into the head.
   b.part('jaw', [0, C[1], C[0]]);
   const jaw = [
@@ -283,17 +283,17 @@ export function wrench(b) {
     [-0.033, 0.012],
     [-0.034, -0.006],
   ].map(([s, h]) => H(s, h));
-  b.extrude({ points: jaw, width: 0.0145, mat: 'steelBright', bevel: 0.0012 });
+  b.extrude({ points: jaw, width: 0.0145, mat: 'toolBright', bevel: 0.0012 });
   b.body();
   // The worm across the head, under the sliding jaw.
   if (b.detail(1)) {
     const [wz, wy] = H(-0.016, -0.0235);
     const rot = [PI / 2 - tilt, 0, 0];
-    place(b, { pos: [0, wy, wz], rot }, () => b.cylAxis({ axis: 'z', len: 0.02, r: 0.0058, mat: 'steelBright', seg: 18 }));
+    place(b, { pos: [0, wy, wz], rot }, () => b.cylAxis({ axis: 'z', len: 0.02, r: 0.0058, mat: 'toolBright', seg: 18 }));
     if (b.detail(0))
       for (let k = 0; k < 10; k++) {
         const a = (k / 10) * 2 * PI;
-        place(b, { pos: [0, wy, wz], rot }, () => b.box({ x: Math.cos(a) * 0.0059, y: Math.sin(a) * 0.0059, z: 0, w: 0.0012, h: 0.0012, d: 0.0195, mat: 'steel', r: 0.0002 }));
+        place(b, { pos: [0, wy, wz], rot }, () => b.box({ x: Math.cos(a) * 0.0059, y: Math.sin(a) * 0.0059, z: 0, w: 0.0012, h: 0.0012, d: 0.0195, mat: 'toolSteel', r: 0.0002 }));
       }
   }
   const [jz, jy] = H(0, 0.016);

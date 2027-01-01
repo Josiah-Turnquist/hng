@@ -37,6 +37,7 @@ const _q = new THREE.Quaternion(),
   _y = V(0, 0, 0),
   _z = V(0, 0, 0);
 
+const SHIELD = -1.8; // (a launcher with a shield, turned about itself to be loaded: rad)
 // The gun while he loads it, on his feet, crouched and lying: the barrel turned
 // to his left and raised, rolled (its top to his left when over 0; rad), and
 // where the grip is ahead of the middle of his chest (m: x to his right, y up).
@@ -108,6 +109,13 @@ export const HOLDS = {
     { turn: 1.15, rise: -0.2, roll: 0, x: -0.18, y: 0.03, z: -0.5 },
     { turn: 1.3, rise: 0, roll: 0, x: -0.2, y: 0, z: -0.5 },
   ],
+  // (One with a shield, turned on its side: its handle toward the soldier, whose
+  // arm passes the edge of the shield there. The other way up it went through it.)
+  shielded: [
+    { turn: 1.15, rise: -0.55, roll: SHIELD, x: -0.16, y: -0.16, z: -0.34 },
+    { turn: 1.15, rise: -0.2, roll: SHIELD, x: -0.18, y: 0.11, z: -0.4 },
+    { turn: 1.3, rise: 0, roll: -0.3, x: -0.2, y: 0.03, z: -0.45 },
+  ],
   // (A spent Panzerfaust: down beside him, and a new one up again.)
   spent: [
     { turn: -0.153, rise: -0.403, roll: -0.605, x: 0.408, y: -0.359, z: -0.092 },
@@ -157,13 +165,18 @@ const OUTSIDE = {
   'm1903a1_unertl|roundSide': (r) => (r[ROW.thumb] += 0.045),
   'nagant_m1895|gate': (r) => ((r[ROW.index + 1] *= 0.7), (r[ROW.index + 2] *= 0.7)),
 };
+// (And held another way than in the player's own view, which looks down on it
+// from close by: from the side the arm comes in on. As the tool writes them.)
+const SEEN = {
+  'nagant_m1895|gate': [1, null, [543, -1300, 138, 0.9183, 0.0558, 0.3876, 0.0587], 'AAAAAAAAQAVnDkX/lBHKCFwQTB2UEUAf/AoHBAAA'],
+};
 function fittedHand(info, job) {
   const name = ((info.gun.root || info.gun).name || '').split('+')[0],
     key = `${name}|${job}`;
   if (!fitted.has(key)) {
     let h = HOLDS_FP[name];
     if (typeof h === 'string') h = HOLDS_FP[h];
-    h = h?.[job];
+    h = SEEN[key] || h?.[job];
     fitted.set(key, h ? { q: new THREE.Quaternion(...h[2].slice(3)).normalize(), p: V(...h[2]).multiplyScalar(1e-4), row: decode(h[3]) } : null);
     const own = OUTSIDE[key];
     if (own && h) own(fitted.get(key).row);
@@ -662,12 +675,15 @@ const LOADS = {
     const r = info.rocketBox,
       end = info.boxOf('body').max.z;
     const half = Math.max(0.16, end + 0.09 - lerp(r.min.z, r.max.z, 0.62)); // (how far back it lies while he changes his hold)
-    const M = hand(1, V(0, 0, lerp(r.min.z, r.max.z, 0.62)), V(-0.35, 0.2, -0.9), V(-0.9, -0.3, -0.1), 0.02),
-      H = hand(1, V(0, 0, Math.max(r.max.z, end) + 0.01), V(-0.6, 0.7, -0.3), V(0, 0, -1), 0.004);
+    // (The tube turned about itself, the hand comes to it as before.)
+    const back = info.meta.blastShield ? -SHIELD : 0,
+      U = (x, y, z) => V(x, y, z).applyAxisAngle(AZ, back);
+    const M = hand(1, V(0, 0, lerp(r.min.z, r.max.z, 0.62)), U(-0.35, 0.2, -0.9), U(-0.9, -0.3, -0.1), 0.02),
+      H = hand(1, V(0, 0, Math.max(r.max.z, end) + 0.01), U(-0.6, 0.7, -0.3), V(0, 0, -1), 0.004);
     const mid = moved(M, V(0, 0, half)),
       out = moved(M, V(0, 0, end - r.min.z + 0.02)),
       tail = moved(H, V(0, 0, half));
-    const L = { keep: -1, hold: 'tube', pouch: 'rocket', slide: half };
+    const L = { keep: -1, hold: back ? 'shielded' : 'tube', pouch: 'rocket', slide: half };
     L.path = [[0, 'grip', null], [0.2, 'pouch', ROUND], [0.27, 'pouch', ROUND], [0.48, out, ROUND], [0.58, mid, ROUND], [0.6, mid, OPEN], [0.67, tail, FLAT], [0.78, H, FLAT], [0.81, H, FLAT], [0.97, 'grip', null], [1, 'grip', null]];
     L.carry = [['rocket', 0.24, 0.59, M, 0.5, 0.56], ['rocket', 0.59, 0.67, null], ['rocket', 0.67, 0.79, H, 0, 0.1]];
     L.gone = [['rocket', 0, 0.24]];
